@@ -237,6 +237,7 @@ function startCountdown(room) {
     p.gameRole = plan.roles[p.id];
     p.caught = false;
     p.dist = 0;
+    p.budget = 0;
     p.lastAt = 0;
     p.racing = true;
     p.finished = false;
@@ -354,12 +355,18 @@ function handle(p, m) {
       if (!Array.isArray(m.p) || m.p.length !== 3 || !m.p.every((v) => isNum(v, 1e4))) return;
       if (!isNum(m.r, 1e4) || !isNum(m.s, MAX_SPEED_MS) || !isNum(m.prog, 1e7)) return;
       const now = Date.now();
-      // проверка скорости во время гонки: телепорт дальше разрешённого — отклоняем
+      // проверка скорости во время гонки. Через интернет сообщения часто приходят пачками
+      // (после паузы — сразу несколько), поэтому считаем «запас пути» за всё прошедшее время,
+      // а не по каждому сообщению отдельно: честный путь засчитывается полностью, телепорт — нет.
       if (room.phase === 'race' && p.racing && p.state && p.lastAt) {
-        const dt = Math.max(0.02, (now - p.lastAt) / 1000);
+        const dt = Math.max(0, (now - p.lastAt) / 1000);
+        p.budget = Math.min(MAX_SPEED_MS * 3, (p.budget || 0) + MAX_SPEED_MS * dt + 2);
         const d = Math.hypot(m.p[0] - p.state.p[0], m.p[2] - p.state.p[2]);
-        if (d > MAX_SPEED_MS * dt + MAX_JUMP_M) return;
-        if (d <= MAX_SPEED_MS * dt + 2) p.dist += d; // респаун в пройденный путь не идёт
+        if (d > p.budget + MAX_JUMP_M) return; // телепорт — отклоняем
+        if (d <= p.budget) {
+          p.dist += d;
+          p.budget -= d;
+        } else p.budget = 0; // возврат на трассу (R) в пройденный путь не идёт
       }
       p.lastAt = now;
       p.state = { p: m.p, r: m.r, s: m.s, prog: m.prog, n: m.n ? 1 : 0, b: m.b ? 1 : 0 };

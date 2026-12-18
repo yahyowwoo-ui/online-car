@@ -774,14 +774,26 @@ function showPreview() {
   updatePaintName();
   updateModeHint();
 }
+// в режиме «я полиция» в списке видна именно та машина, на которой поедете (только полицейские)
+function syncCopModel() {
+  if ($('modeSelect').value === 'cop' && !POLICE_MODELS.includes(modelSelect.value)) modelSelect.value = 'police-suv';
+}
 modelSelect.onchange = () => {
-  localStorage.setItem('nr_model', modelSelect.value);
+  if ($('modeSelect').value === 'cop' && !POLICE_MODELS.includes(modelSelect.value)) {
+    $('menuErr').textContent = 'В режиме «полиция» — только полицейские машины';
+    syncCopModel();
+  } else {
+    $('menuErr').textContent = '';
+    localStorage.setItem('nr_model', modelSelect.value);
+  }
   showPreview();
 };
 $('modeSelect').onchange = () => {
   localStorage.setItem('nr_mode', $('modeSelect').value);
+  syncCopModel();
   showPreview();
 };
+syncCopModel();
 $('playBtn').disabled = true;
 $('menuErr').textContent = 'Загрузка моделей…';
 loadCarModels().then(() => {

@@ -1,0 +1,2 @@
+Машины: Kenney Car Kit 3.1 (www.kenney.nl), лицензия CC0 1.0.
+Переведены в формат игры скриптом scripts/convert-cars.mjs.

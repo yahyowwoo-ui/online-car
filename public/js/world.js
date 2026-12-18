@@ -1,0 +1,707 @@
+// Внешний вид мира: дневная горная дорога из плоских цветных граней (low poly).
+// Вся статика собирается в несколько больших сеток с цветом в вершинах: один материал, мало вызовов отрисовки.
+import * as THREE from 'three';
+import { ROAD_HALF, CURB_W, WALL, smoothstep } from './track.js';
+
+// Единая палитра мира. Меняйте цвета здесь.
+export const PAL = {
+  skyTop: 0x0a6fe0, skyMid: 0x2f9cf4, skyLow: 0xa9dcf8, cloud: 0xffffff,
+  road: 0x5c5f66, roadDark: 0x53565d, shoulder: 0x7b7c7e, apron: 0x84878c, pave: 0xd3d2cb, paveDark: 0xc2c2bd, line: 0xffffff, center: 0xffc61a, ink: 0x1c2230,
+  red: 0xe0262e, white: 0xf7f4ec, rail: 0xc9d0d6, railDark: 0x8d97a0,
+  grass: 0x6fb23c, grassDark: 0x4f9632, grassDry: 0xa3bd4c, verge: 0x84c347, sand: 0xe6cf93, rock: 0x93826f, rockDark: 0x736658, snow: 0xfbfdff,
+  water: 0x19c3c6, waterDeep: 0x0c9db4,
+  poplar: 0x3f8f2f, poplarLight: 0x5cab35, trunk: 0x7a5233, pine: 0x2c7a45, bush: 0x57a136,
+  wallA: 0xf3d58a, wallB: 0xf0b48c, wallC: 0xf6ead0, wallD: 0xe58f6c, roof: 0xb5523a, window: 0x2a7f97, frame: 0x44608c, door: 0x8a5230,
+  dome: 0x16a7b5, tile: 0x1d6fb8, green: 0x2f8f4e,
+};
+
+// повторяемая случайность: мир одинаковый у всех игроков
+function seeded(s) {
+  return () => {
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function hash2(x, y) {
+  const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+  return s - Math.floor(s);
+}
+// плавный шум 0..1
+function noise(x, y) {
+  const xi = Math.floor(x), yi = Math.floor(y), u = x - xi, v = y - yi;
+  const a = u * u * (3 - 2 * u), b = v * v * (3 - 2 * v);
+  return (hash2(xi, yi) * (1 - a) + hash2(xi + 1, yi) * a) * (1 - b) + (hash2(xi, yi + 1) * (1 - a) + hash2(xi + 1, yi + 1) * a) * b;
+}
+
+const colCache = new Map();
+function rgb(hex) {
+  let c = colCache.get(hex);
+  if (!c) colCache.set(hex, (c = new THREE.Color(hex)));
+  return c;
+}
+
+// Копит цветные треугольники и отдаёт одну сетку.
+// Порядок вершин — против часовой стрелки, если смотреть снаружи.
+class Builder {
+  constructor() {
+    this.p = [];
+    this.c = [];
+  }
+  tri(a, b, c, hex, k = 1) {
+    const q = rgb(hex);
+    this.p.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+    for (let i = 0; i < 3; i++) this.c.push(q.r * k, q.g * k, q.b * k);
+  }
+  quad(a, b, c, d, hex, k = 1) {
+    this.tri(a, b, c, hex, k);
+    this.tri(a, c, d, hex, k);
+  }
+  // коробка в местной системе координат f(x, y, z) → мир; дно не рисуем
+  box(f, x0, x1, y0, y1, z0, z1, hex, top = hex) {
+    const a = f(x0, y0, z0), b = f(x1, y0, z0), c = f(x1, y0, z1), d = f(x0, y0, z1);
+    const e = f(x0, y1, z0), g = f(x1, y1, z0), h = f(x1, y1, z1), i = f(x0, y1, z1);
+    this.quad(d, c, h, i, hex);
+    this.quad(b, a, e, g, hex);
+    this.quad(c, b, g, h, hex);
+    this.quad(a, d, i, e, hex);
+    this.quad(i, h, g, e, top);
+  }
+  // фигура вращения: rings = [[радиус, высота], …] снизу вверх
+  lathe(f, n, rings, hexOf, twist = 0) {
+    const pt = (j, i) => {
+      const [r, y] = rings[j], a = ((i + (j % 2) * twist) / n) * Math.PI * 2;
+      return f(Math.cos(a) * r, y, Math.sin(a) * r);
+    };
+    for (let j = 0; j < rings.length - 1; j++)
+      for (let i = 0; i < n; i++) {
+        const a = pt(j, i), b = pt(j, i + 1), c = pt(j + 1, i + 1), d = pt(j + 1, i);
+        const hex = typeof hexOf === 'function' ? hexOf(j, i) : hexOf;
+        if (rings[j][0] > 0.001) this.tri(a, d, b, hex);
+        if (rings[j + 1][0] > 0.001) this.tri(b, d, c, hex);
+      }
+  }
+  mesh(mat) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3));
+    g.computeVertexNormals(); // вершины не общие — нормали плоские
+    g.computeBoundingSphere();
+    const m = new THREE.Mesh(g, mat);
+    m.matrixAutoUpdate = false;
+    return m;
+  }
+}
+
+const CHUNKS = 14; // участки дороги: то, что за камерой, не рисуется
+const STEP = 2; // одна грань дороги на 2 точки трассы (3 м)
+
+export class World {
+  constructor(track, scene, sunDir) {
+    this.track = track;
+    this.sunDir = sunDir;
+    this.rnd = seeded(20261218);
+    this.mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+    this.chunks = Array.from({ length: CHUNKS }, () => new Builder());
+    this.shade = new Builder();
+    this.groundY = Math.min(...track.pts.map((p) => p.y)) - 0.6;
+    this.lake = { x: -72, z: 2, r: 92, y: this.groundY - 1.2 };
+    this.taken = []; // занятые места: [x, z, радиус]
+
+    this.road();
+    this.rails();
+    this.signs();
+    this.start();
+    this.lamps();
+    this.skidArt();
+    this.bazaar();
+    this.village();
+    this.madrasa();
+    this.rocks();
+    this.trees();
+
+    const near = [...this.chunks.map((b) => b.mesh(this.mat)), this.ground()];
+    for (const m of near) m.receiveShadow = true;
+    scene.add(...near, this.water(), this.mountains(), this.sky(), this.clouds());
+    // «запечённые» тени деревьев и домов: лежат на дороге, в реальном времени не считаются
+    const sh = this.shade.mesh(
+      new THREE.MeshBasicMaterial({
+        color: 0x14203c, transparent: true, opacity: 0.36, depthWrite: false,
+        polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+        // там, где тени перекрываются, темнее не становится
+        stencilWrite: true, stencilFunc: THREE.EqualStencilFunc, stencilRef: 0, stencilZPass: THREE.IncrementStencilOp,
+      })
+    );
+    sh.renderOrder = 1;
+    scene.add(sh);
+    this.chunks = this.shade = null;
+  }
+
+  chunk(i) {
+    const N = this.track.N;
+    return this.chunks[Math.floor(((((i % N) + N) % N) / N) * CHUNKS)];
+  }
+  v(i, off, dy = 0) {
+    const N = this.track.N, k = ((i % N) + N) % N, p = this.track.pts[k], s = this.track.side[k];
+    return [p.x + s.x * off, p.y + dy, p.z + s.z * off];
+  }
+  // местная система координат у дороги: x — вдоль дороги, z — лицом к ней, y — вверх
+  frame(i, off, dy = 0, turn = 0) {
+    const N = this.track.N, k = ((i % N) + N) % N;
+    const o = this.v(k, off, dy), s = this.track.side[k], sg = -Math.sign(off) || 1;
+    const c = Math.cos(turn), n = Math.sin(turn), ax = s.x * sg, az = s.z * sg;
+    const zx = ax * c + az * n, zz = az * c - ax * n;
+    return (x, y, z) => [o[0] + zz * x + zx * z, o[1] + y, o[2] - zx * x + zz * z];
+  }
+  free(x, z, r, road = WALL + 3) {
+    if (Math.sqrt(this.track.nearestGlobal(x, z).bd) < road + r) return false;
+    return this.taken.every(([a, b, q]) => (a - x) ** 2 + (b - z) ** 2 > (q + r) ** 2);
+  }
+  // город и крутые повороты: вместо травы у дороги — широкий асфальт и светлый тротуар
+  paved(i) {
+    const t = this.track, N = t.N, k = ((i % N) + N) % N;
+    if (k < 196 || k > N - 34) return true;
+    for (let d = -24; d <= 24; d += 8) if (t.corner[(k + d + N) % N] > 0.3) return true;
+    return false;
+  }
+  curb(i) {
+    const N = this.track.N;
+    return this.track.isCurb(((i % N) + N) % N);
+  }
+
+  // ---------- дорога: разметка, поребрики и обочина — грани одной ленты, без наложений ----------
+  road() {
+    const { N } = this.track, E = ROAD_HALF, K = ROAD_HALF + CURB_W;
+    // границы полос поперёк дороги
+    const cols = [-27, -19.5, -WALL - 0.6, -12.2, -K, -E, -E + 0.35, -E + 0.7, -4.25, -4, -0.42, -0.16, 0.16, 0.42, 4, 4.25, E - 0.7, E - 0.35, E, K, 12.2, WALL + 0.6, 19.5, 27];
+    const dy = (o, i) => {
+      const a = Math.abs(o);
+      if (a === K && this.curb(i)) return 0.1; // поребрик чуть приподнят наружу
+      return a > 26 ? -5.5 : a > 19 ? -0.5 : a > WALL ? -0.3 : a > K - 0.01 ? -0.02 : 0;
+    };
+    const paint = (o, seg, i) => {
+      const a = Math.abs(o);
+      if (a > WALL) return [a > 19.5 ? PAL.grassDark : PAL.grass, 0.94 + hash2(seg, Math.sign(o) * 3) * 0.12];
+      if (a > K && this.paved(i)) return a < 12.2 ? [PAL.apron, 1] : [seg % 2 ? PAL.pave : PAL.paveDark, 1];
+      if (a > K) return [PAL.verge, 0.95 + hash2(seg, Math.sign(o)) * 0.1];
+      if (a > E) return this.curb(i) ? [seg % 2 ? PAL.red : PAL.white, 1] : [PAL.shoulder, 1];
+      if (a > E - 0.7 && a < E - 0.35) return [PAL.line, 1];
+      if (a > 4 && a < 4.25) return [seg % 4 < 2 ? PAL.line : PAL.road, 1];
+      if (a > 0.16 && a < 0.42) return [PAL.center, 1];
+      return [a > 1 && a < 3.9 ? PAL.road : PAL.roadDark, 1];
+    };
+    const M = Math.floor(N / STEP);
+    for (let s = 0; s < M; s++) {
+      const i0 = s * STEP, i1 = s === M - 1 ? N : i0 + STEP, b = this.chunk(i0);
+      for (let c = 0; c < cols.length - 1; c++) {
+        const o0 = cols[c], o1 = cols[c + 1], [hex, k] = paint((o0 + o1) / 2, s, i0);
+        b.quad(this.v(i0, o0, dy(o0, i0)), this.v(i1, o0, dy(o0, i1)), this.v(i1, o1, dy(o1, i1)), this.v(i0, o1, dy(o1, i0)), hex, k);
+      }
+    }
+  }
+
+  // ---------- отбойники: гнутый профиль и столбики ----------
+  rails() {
+    const { N } = this.track;
+    const prof = [[0.14, 0.42], [-0.04, 0.6], [0.06, 0.72], [-0.04, 0.84], [0.14, 1.02]];
+    for (const sd of [-1, 1]) {
+      for (let i = 0; i < N; i += STEP * 2) {
+        const j = Math.min(N, i + STEP * 2), b = this.chunk(i), o = sd * WALL;
+        // красно-белые секции в поворотах — издалека видно, куда уходит дорога
+        const hex = this.curb(i) ? ((i / (STEP * 2)) % 2 ? PAL.red : PAL.white) : PAL.rail;
+        const face = (a0, h0, a1, h1, front, col, k) => {
+          const A = this.v(i, o + sd * a0, h0), B = this.v(j, o + sd * a0, h0), C = this.v(j, o + sd * a1, h1), D = this.v(i, o + sd * a1, h1);
+          if (sd > 0 === front) b.quad(A, B, C, D, col, k);
+          else b.quad(A, D, C, B, col, k);
+        };
+        for (let k = 0; k < prof.length - 1; k++) face(...prof[k], ...prof[k + 1], true, hex, k % 2 ? 0.8 : 1);
+        face(0.15, 0.4, 0.15, 1.03, false, PAL.railDark, 1);
+        b.box(this.frame(i, o + sd * 0.25), -0.08, 0.08, -0.6, 0.95, -0.08, 0.08, PAL.railDark);
+      }
+    }
+  }
+
+  // ---------- большие щиты со стрелками перед крутыми поворотами ----------
+  signs() {
+    const t = this.track;
+    for (const [a, n] of t.ranges((i) => t.corner[i] > 0.3)) {
+      let m = 0;
+      for (let i = a; i < a + n; i++) if (Math.abs(t.curv[i]) > Math.abs(m)) m = t.curv[i];
+      const left = m > 0, out = left ? -1 : 1;
+      for (let k = 0; k < 5; k++) this.arrow(a - 2 + k * 8, out * (WALL + 2.6), left);
+      for (const sd of [-1, 1]) this.arrow(a - 34, sd * (WALL + 2.2), left); // заранее, с обеих сторон
+      // жёлто-белые бочки за отбойником на входе в поворот
+      for (let k = 0; k < 4; k++) {
+        const f = this.frame(a - 14 + k * 2, out * (WALL + 1.1), -0.3);
+        this.chunk(a).lathe(f, 8, [[0.55, 0], [0.6, 0.45], [0.6, 0.85], [0.55, 1.3], [0, 1.32]], (j) => (j === 1 ? PAL.white : PAL.center));
+      }
+    }
+  }
+  arrow(i, off, left) {
+    const N = this.track.N, k = ((i % N) + N) % N, t = this.track.tan[k], s = this.track.side[k];
+    const o = this.v(k, off, -0.3), b = this.chunk(i);
+    // щит смотрит навстречу машине и чуть к дороге; x — вправо для водителя
+    let nx = -t.x - s.x * Math.sign(off) * 0.35, nz = -t.z - s.z * Math.sign(off) * 0.35;
+    const L = Math.hypot(nx, nz);
+    nx /= L;
+    nz /= L;
+    const f = (x, y, z) => [o[0] + nz * x + nx * z, o[1] + y, o[2] - nx * x + nz * z];
+    const W = 2.1, y0 = 1.7, y1 = 5;
+    this.taken.push([o[0], o[2], 2.2]);
+    for (const x of [-W * 0.72, W * 0.72]) b.box(f, x - 0.11, x + 0.11, -0.8, y1 - 0.2, -0.32, -0.12, PAL.railDark);
+    b.box(f, -W, W, y0, y1, -0.1, 0.06, 0x9aa4ad);
+    b.quad(f(-W + 0.1, y0 + 0.1, 0.09), f(W - 0.1, y0 + 0.1, 0.09), f(W - 0.1, y1 - 0.1, 0.09), f(-W + 0.1, y1 - 0.1, 0.09), PAL.white, 2);
+    // изогнутая стрелка: ножка, дуга, наконечник
+    const q = left ? -1 : 1, cy = y0 + 0.45;
+    const P = (x, y) => f(x * q, cy + y, 0.14);
+    const T = (a, c, d, e) => (q > 0 ? b.quad(a, c, d, e, PAL.red, 1.4) : b.quad(e, d, c, a, PAL.red, 1.4));
+    T(P(-1.4, 0), P(-0.75, 0), P(-0.75, 0.7), P(-1.4, 0.7));
+    const cx = 0.05, yy = 0.7, ro = 1.45, ri = 0.8;
+    for (let e = 0; e < 4; e++) {
+      const a0 = Math.PI - (e * Math.PI) / 8, a1 = Math.PI - ((e + 1) * Math.PI) / 8;
+      const c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+      T(P(cx + ro * c0, yy + ro * s0), P(cx + ri * c0, yy + ri * s0), P(cx + ri * c1, yy + ri * s1), P(cx + ro * c1, yy + ro * s1));
+    }
+    T(P(cx, yy + ri), P(cx + 0.45, yy + ri), P(cx + 0.45, yy + ro), P(cx, yy + ro));
+    const h0 = P(cx + 0.45, yy + ri - 0.4), h1 = P(cx + 1.4, yy + (ri + ro) / 2), h2 = P(cx + 0.45, yy + ro + 0.4);
+    if (q > 0) b.tri(h0, h1, h2, PAL.red, 1.4);
+    else b.tri(h2, h1, h0, PAL.red, 1.4);
+    const R = (x, h) => this.drop(o[0] + nz * x, o[2] - nx * x, h);
+    this.shadowPoly([R(-W, y0), R(W, y0), R(W, y1), R(-W, y1)]);
+  }
+
+  // ---------- фонари вдоль дороги ----------
+  lamps() {
+    const H = 8.4;
+    for (let i = 8, k = 0; i < this.track.N - 6; i += 22, k++) {
+      const sd = k % 2 ? 1 : -1, b = this.chunk(i), f = this.frame(i, sd * (WALL + 0.9), -0.3), c = f(0, 0, 0);
+      this.taken.push([c[0], c[2], 0.5]);
+      b.lathe(f, 5, [[0.16, -0.6], [0.09, H]], PAL.railDark);
+      b.box(f, -0.07, 0.07, H - 0.12, H, 0, 2.6, PAL.railDark);
+      b.box(f, -0.16, 0.16, H - 0.3, H - 0.1, 2, 3.1, PAL.white);
+    }
+  }
+  // ---------- чёрные следы шин в поворотах и на старте: тем же слоем, что и тени ----------
+  skidArt() {
+    const t = this.track, r = this.rnd, N = t.N;
+    const line = (i0, n, off) => {
+      for (const w of [-0.82, 0.82])
+        for (let k = 0; k < n; k += 2) {
+          const a = i0 + k, b = i0 + k + 2, e = (q) => 0.14 * Math.min(1, q / 8, (n - q) / 8) + 0.02;
+          const P = (i, o) => this.v(i, o, 0.05);
+          const o0 = off(k / n) + w, o1 = off((k + 2) / n) + w;
+          this.shadowPoly([P(a, o0 - e(k)), P(b, o1 - e(k + 2)), P(b, o1 + e(k + 2)), P(a, o0 + e(k))]);
+        }
+    };
+    for (const [a, n] of t.ranges((i) => t.corner[i] > 0.3)) {
+      let m = 0;
+      for (let i = a; i < a + n; i++) if (Math.abs(t.curv[i]) > Math.abs(m)) m = t.curv[i];
+      const inn = Math.sign(m);
+      for (let q = 0; q < 3; q++) {
+        const o0 = -inn * (2 + r() * 4.5), o1 = inn * (1 + r() * 5), o2 = -inn * (1 + r() * 5), st = Math.floor(r() * 26);
+        line(a - 22 + st, 44 + Math.floor(r() * 26), (u) => (u < 0.5 ? o0 + (o1 - o0) * smoothstep(0, 0.5, u) : o1 + (o2 - o1) * smoothstep(0.5, 1, u)));
+      }
+    }
+    for (let q = 0; q < 6; q++) line(N - 34 + q * 6, 14 + Math.floor(r() * 10), () => (q % 2 ? 3.4 : -3.4));
+  }
+
+  // ---------- старт: клетка на асфальте и красная арка ----------
+  start() {
+    const b = this.chunk(0), n = 14, w = (ROAD_HALF * 2 - 1.4) / n, t = this.track.tan[0];
+    const A = (q, off) => {
+      const p = this.v(0, off, 0.03);
+      return [p[0] + t.x * q * w, p[1], p[2] + t.z * q * w];
+    };
+    for (let r = 0; r < 3; r++)
+      for (let c = 0; c < n; c++) {
+        const o = -ROAD_HALF + 0.7 + c * w;
+        b.quad(A(r, o), A(r + 1, o), A(r + 1, o + w), A(r, o + w), (r + c) % 2 ? PAL.ink : PAL.white);
+      }
+    const f = this.frame(1, 0.0001), H = 7.4, X = WALL + 1.4; // x вдоль дороги, z поперёк
+    for (const s of [-1, 1]) {
+      b.box(f, -0.9, 0.9, -0.5, H + 2, s * X - 0.7, s * X + 0.7, PAL.red);
+      b.box(f, -1.2, 1.2, -0.5, 1.2, s * X - 1, s * X + 1, PAL.white);
+    }
+    b.box(f, -0.7, 0.7, H, H + 2, -X, X, PAL.red);
+    for (const x of [-0.75, 0.75])
+      for (let c = 0; c < 20; c++)
+        for (let r = 0; r < 2; r++) {
+          const z0 = -7 + c * 0.7, y = H + 0.3 + r * 0.7, hex = (c + r) % 2 ? PAL.ink : PAL.white;
+          const q = [f(x, y, z0), f(x, y, z0 + 0.7), f(x, y + 0.7, z0 + 0.7), f(x, y + 0.7, z0)];
+          if (x > 0) q.reverse();
+          b.quad(...q, hex);
+        }
+    for (const s of [-1, 1]) this.flag(b, f, 0, H + 2, s * (X - 0.2), s > 0 ? PAL.center : PAL.dome);
+    for (const s of [-9, -5, 5, 9]) this.flag(b, f, 0, H + 2, s, PAL.white);
+    this.startPos = new THREE.Vector3(...this.v(0, 0));
+  }
+  flag(b, f, x, y, z, hex) {
+    b.box(f, x - 0.06, x + 0.06, y, y + 2.6, z - 0.06, z + 0.06, PAL.railDark);
+    const a = f(x, y + 2.6, z), c = f(x, y + 1.5, z), d = f(x - 0.4, y + 2.1, z + 1.9);
+    b.tri(a, c, d, hex);
+    b.tri(d, c, a, hex);
+  }
+
+  // дом: стены, окна, дверь, крыша. w — вдоль дороги, d — в глубину, fl — этажей
+  house(i, off, w, d, fl, hex, o = {}) {
+    const b = this.chunk(i), f = this.frame(i, off, -0.5, o.turn || 0), c = f(0, 0, 0);
+    const fh = 3.1, H = fl * fh + 0.5, x = w / 2, z = d / 2;
+    if (!this.free(c[0], c[2], Math.max(x, z) * 0.9, WALL + 1)) return;
+    this.taken.push([c[0], c[2], Math.hypot(x, z) * 0.8]);
+    b.box(f, -x, x, -4, H, -z, z, hex);
+    b.box(f, -x - 0.08, x + 0.08, -4, 0.9, -z - 0.08, z + 0.08, 0xb9aa95);
+    if (o.gable) {
+      const e = 0.5, hh = H + d * 0.28, y = H - 0.05;
+      const A = f(-x - e, y, z + e), B = f(x + e, y, z + e), C = f(x + e, y, -z - e), D = f(-x - e, y, -z - e), E = f(-x - e, hh, 0), F = f(x + e, hh, 0);
+      b.quad(A, B, F, E, o.roof || PAL.roof);
+      b.quad(C, D, E, F, o.roof || PAL.roof);
+      b.tri(B, C, F, hex);
+      b.tri(D, A, E, hex);
+      b.quad(B, A, D, C, 0x8a6a50);
+    } else b.box(f, -x - 0.35, x + 0.35, H, H + 0.45, -z - 0.35, z + 0.35, o.roof || PAL.frame, 0xcfc6b4);
+    const win = (P, u, y, W, hh, col) => {
+      const R = (g, e, q) => b.quad(P(u - W / 2 - g, y - g, e), P(u + W / 2 + g, y - g, e), P(u + W / 2 + g, y + hh + g, e), P(u - W / 2 - g, y + hh + g, e), q);
+      R(0.16, 0.06, PAL.frame);
+      R(0, 0.12, col);
+    };
+    const sides = [[(u, y, e) => f(u, y, z + e), w], [(u, y, e) => f(x + e, y, -u), d], [(u, y, e) => f(-x - e, y, u), d]];
+    sides.forEach(([P, L], s) => {
+      const n = Math.max(1, Math.floor(L / 3));
+      for (let k = 0; k < n; k++)
+        for (let r = 0; r < fl; r++) {
+          const u = (k - (n - 1) / 2) * (L / n);
+          if (s === 0 && r === 0 && k === n >> 1) win(P, u, 0.95, 1.4, 1.9, PAL.door);
+          else win(P, u, 1.35 + r * fh, 1.2, 1.4, hash2(k + i, r) > 0.8 ? 0x8fd6e0 : PAL.window);
+        }
+    });
+    this.shadowBox(f, x, z, H);
+  }
+
+  // торговый ряд: столбы, полосатый навес, ящики с фруктами
+  stall(i, off, hex) {
+    const b = this.chunk(i), f = this.frame(i, off, -0.4), c = f(0, 0, 0);
+    if (!this.free(c[0], c[2], 1.2, WALL + 0.6)) return;
+    this.taken.push([c[0], c[2], 2.6]);
+    const x = 2.6, z = 1.6;
+    for (const a of [-x, x]) for (const e of [-z, z]) b.box(f, a - 0.07, a + 0.07, -1, e > 0 ? 2.5 : 3.2, e - 0.07, e + 0.07, PAL.trunk);
+    const n = 8, w = (x * 2 + 0.6) / n;
+    for (let k = 0; k < n; k++) {
+      const u = -x - 0.3 + k * w, q = k % 2 ? PAL.white : hex;
+      const A = f(u, 2.45, z + 0.6), B = f(u + w, 2.45, z + 0.6), C = f(u + w, 3.3, -z - 0.2), D = f(u, 3.3, -z - 0.2);
+      b.quad(A, B, C, D, q);
+      b.quad(D, C, B, A, q, 0.6);
+      b.quad(f(u, 2.1, z + 0.62), f(u + w, 2.1, z + 0.62), B, A, q);
+    }
+    b.box(f, -x, x, -1, 1, 0.3, z, 0xb98248, 0x8a5c30);
+    const fruit = [0xf08a1c, PAL.red, 0xf4cf1f, 0x6bb52e, 0x7c2f7a];
+    for (let k = 0; k < 5; k++) {
+      const u = -x + 0.55 + k * 1.02;
+      b.lathe((a, y, e) => f(u + a, 1 + y, 0.95 + e), 6, [[0.46, 0], [0.34, 0.25], [0, 0.42]], fruit[(k + i) % 5]);
+    }
+    this.shadowBox(f, x, z, 2.9);
+  }
+
+  // ---------- базар вдоль стартовой прямой ----------
+  bazaar() {
+    const walls = [PAL.wallA, PAL.wallB, PAL.wallC, PAL.wallD], aw = [PAL.red, PAL.dome, PAL.center, PAL.green], r = this.rnd;
+    this.taken.push([...this.madrasaAt(), 27]); // место для портала держим свободным
+    for (const sd of [-1, 1]) {
+      const q = sd > 0 ? 1 : 0;
+      for (let i = 14, k = 0; i < 190; i += 9, k++)
+        this.house(i, sd * (WALL + 12), 11 + r() * 2, 9, 1 + Math.floor(r() * 3), walls[(k + q * 2) % 4], { gable: r() > 0.6, roof: r() > 0.5 ? PAL.roof : PAL.frame });
+      for (let i = 20, j = 0; i < 180; i += 6, j++) if (j % 4 !== 3) this.stall(i, sd * (WALL + 3.2), aw[(j + q) % 4]);
+    }
+    // гирлянды флажков над дорогой
+    const cols = [PAL.red, PAL.center, PAL.white, PAL.dome, PAL.green];
+    for (const i of [34, 62, 90, 118, 146]) {
+      const b = this.chunk(i), n = 22, X = WALL + 1, f = this.frame(i, 0.0001);
+      for (const s of [-1, 1]) b.box(f, -0.12, 0.12, -0.8, 8, s * X - 0.12, s * X + 0.12, PAL.trunk);
+      const at = (k) => {
+        const u = (k / n) * 2 - 1;
+        return [u * X, 6.3 + u * u * 1.6];
+      };
+      for (let k = 0; k < n; k++) {
+        const [z0, y0] = at(k), [z1, y1] = at(k + 1);
+        const A = f(0, y0, z0), B = f(0, y1, z1), C = f(0, (y0 + y1) / 2 - 1, (z0 + z1) / 2);
+        b.tri(A, C, B, cols[k % 5]);
+        b.tri(B, C, A, cols[k % 5]);
+      }
+    }
+  }
+
+  // ---------- кишлак у серии поворотов ----------
+  village() {
+    const walls = [PAL.wallC, PAL.wallA, PAL.wallD, PAL.wallB], r = this.rnd;
+    for (const [a, e, st] of [[405, 490, 15], [520, 600, 16], [700, 800, 19], [980, 1060, 18]])
+      for (let i = a, k = 0; i < e; i += st, k++)
+        for (const sd of [-1, 1]) {
+          if (r() > 0.78) continue;
+          this.house(i + Math.floor(r() * 5), sd * (WALL + 11 + r() * 7), 8 + r() * 4, 7 + r() * 2, r() > 0.45 ? 2 : 1, walls[(k + (sd > 0 ? 1 : 0)) % 4], { gable: r() > 0.3, turn: (r() - 0.5) * 0.3 });
+        }
+  }
+
+  // ---------- портал с бирюзовым куполом и минаретами на берегу озера ----------
+  madrasaAt() {
+    const p = this.v(150, -(WALL + 34));
+    return [p[0], p[2]];
+  }
+  madrasa() {
+    const b = this.chunk(150), f = this.frame(150, -(WALL + 34), -1.2);
+    const wall = 0xf0d9a6, top = 0xd9c08c, deep = 0x12507e;
+    b.box(f, -21, 21, -5, 9, -9, 7, wall, top);
+    b.box(f, -21.3, 21.3, 8.6, 9.8, -9.3, 7.3, PAL.tile, top);
+    b.box(f, -8, 8, -5, 18, -5, 8.5, wall, top);
+    b.box(f, -8.3, 8.3, 17, 18.6, -5.3, 8.8, PAL.tile, top);
+    // стрельчатая арка
+    const arch = (cx, w, h, z, hex) => {
+      const q = [[-w, 0], [w, 0], [w, h * 0.55], [w * 0.8, h * 0.76], [w * 0.4, h * 0.92], [0, h], [-w * 0.4, h * 0.92], [-w * 0.8, h * 0.76], [-w, h * 0.55]].map(([x, y]) => f(cx + x, y, z));
+      for (let k = 1; k < q.length - 1; k++) b.tri(q[0], q[k], q[k + 1], hex);
+    };
+    b.quad(f(-6.8, 0, 8.6), f(6.8, 0, 8.6), f(6.8, 16, 8.6), f(-6.8, 16, 8.6), PAL.tile);
+    arch(0, 5.6, 14.6, 8.72, PAL.center);
+    arch(0, 5.1, 14, 8.84, deep);
+    arch(0, 2, 5, 8.96, PAL.door);
+    for (const x of [-17, -12.5, 12.5, 17]) {
+      arch(x, 1.75, 6.8, 7.12, PAL.tile);
+      arch(x, 1.4, 6.2, 7.24, deep);
+    }
+    const dome = (x, z, y, R) => {
+      const g = (a, h, e) => f(x + a, y + h, z + e);
+      b.lathe(g, 12, [[R * 0.92, -2], [R * 0.92, 1.4]], (j, k) => (k % 2 ? PAL.tile : wall));
+      b.lathe(g, 12, [[R, 1.4], [R * 1.08, 3], [R * 0.98, R * 0.75 + 1], [R * 0.66, R * 1.1 + 1], [R * 0.25, R * 1.36 + 1], [0, R * 1.5 + 1]], (j, k) => (k % 2 ? PAL.dome : 0x1fb9c4));
+      b.lathe(g, 4, [[0.16, R * 1.45 + 1], [0.05, R * 1.5 + 4]], PAL.center);
+    };
+    dome(0, -3, 19.5, 6.4);
+    dome(-15, -1, 10.5, 3.6);
+    dome(15, -1, 10.5, 3.6);
+    for (const x of [-24, 24]) {
+      const g = (a, h, e) => f(x + a, h, 4 + e);
+      b.lathe(g, 8, [[2.1, -5], [1.7, 10], [1.5, 23]], (j, k) => ((j + k) % 2 ? wall : 0xe3c488));
+      b.lathe(g, 8, [[1.5, 23], [2.2, 24], [2.2, 25], [1.4, 25.2], [1.4, 27.4]], (j) => (j < 3 ? PAL.tile : wall));
+      b.lathe(g, 8, [[1.7, 27.4], [1.3, 29.2], [0, 31]], PAL.dome);
+    }
+  }
+
+  // ---------- скалы у дороги ----------
+  rocks() {
+    const t = this.track, r = this.rnd;
+    const put = (i, off, R) => {
+      const p = this.v(i, off), x = p[0], z = p[2];
+      if (!this.free(x, z, R * 1.15, WALL + 1.5)) return;
+      this.taken.push([x, z, R * 0.8]);
+      const y = p[1] - 1.5 - R * 0.15, q = r() * 9, h = R * (0.9 + r() * 0.9);
+      const g = (a, hh, e) => {
+        const k = 0.82 + noise(a * 0.9 + q, e * 0.9 + hh) * 0.4;
+        return [x + a * k, y + hh, z + e * k];
+      };
+      this.chunk(i).lathe(g, 7, [[R, -3], [R * 0.95, h * 0.35], [R * 0.7, h * 0.75], [R * 0.3, h], [0, h * 1.02]], (j, k) => (j > 1 ? PAL.grass : (j + k) % 2 ? PAL.rock : PAL.rockDark), 0.5);
+    };
+    for (const [a, b] of [[215, 390], [600, 700], [820, 960], [1070, 1150]])
+      for (let i = a; i < b; i += 5) if (r() > 0.25) put(i, WALL + 8 + r() * 5, 4 + r() * 5);
+    for (let i = 0; i < t.N; i += 23) put(i, (r() > 0.5 ? 1 : -1) * (WALL + 8 + r() * 14), 1.6 + r() * 2);
+  }
+
+  // ---------- деревья ----------
+  trees() {
+    const r = this.rnd;
+    // аллеи тополей вдоль дороги
+    for (const [a, b, sides] of [[195, 400, [-1]], [400, 490, [1, -1]], [560, 660, [1]], [700, 960, [-1, 1]], [1070, 1185, [1, -1]]])
+      for (let i = a; i < b; i += 7) for (const s of sides) if (r() > 0.12) this.tree(i, s * (WALL + 3.6 + r() * 1.2), 'poplar', 9 + r() * 5);
+    for (let i = 0; i < this.track.N; i += 5)
+      for (const s of [-1, 1]) {
+        if (r() > 0.55) continue;
+        const k = r();
+        this.tree(i, s * (WALL + 5 + r() * r() * 70), k < 0.35 ? 'pine' : k < 0.6 ? 'poplar' : k < 0.8 ? 'round' : 'bush', 5 + r() * 5);
+      }
+  }
+  tree(i, off, kind, h) {
+    const [x, , z] = this.v(i, off), r = this.rnd, L = this.lake;
+    if (!this.free(x, z, kind === 'bush' ? 0.8 : 1.1, WALL + 1.2)) return;
+    if (Math.hypot(x - L.x, z - L.z) < L.r + 14) return;
+    this.taken.push([x, z, 1]);
+    const y = this.height(x, z), b = this.chunk(i), q = r() * 6.28, cq = Math.cos(q), sq = Math.sin(q);
+    const f = (a, hh, e) => [x + a * cq - e * sq, y + hh, z + a * sq + e * cq];
+    if (kind === 'bush') {
+      const s = 0.9 + r() * 0.9;
+      b.lathe(f, 6, [[s, -0.3], [s * 1.15, s * 0.55], [s * 0.6, s * 1.25], [0, s * 1.4]], (j, k) => (k % 2 ? PAL.bush : PAL.grassDark), 0.5);
+      return;
+    }
+    b.lathe(f, 5, [[0.34, -1], [0.26, h * 0.3]], PAL.trunk);
+    let w;
+    if (kind === 'poplar') {
+      const A = r() > 0.5 ? PAL.poplar : PAL.poplarLight;
+      w = h * 0.1;
+      b.lathe(f, 6, [[w * 0.45, h * 0.12], [w, h * 0.3], [w * 1.02, h * 0.52], [w * 0.7, h * 0.78], [0, h]], (j, k) => ((j + k) % 3 ? A : PAL.poplar), 0.5);
+    } else if (kind === 'pine') {
+      w = h * 0.24;
+      for (let k = 0; k < 3; k++) b.lathe(f, 6, [[0.1, h * (0.24 + k * 0.23)], [w * (1 - k * 0.26), h * (0.2 + k * 0.23)], [0, h * (0.56 + k * 0.22)]], k % 2 ? 0x348a50 : PAL.pine);
+    } else {
+      w = h * 0.34;
+      b.lathe(f, 7, [[w * 0.55, h * 0.28], [w, h * 0.5], [w * 0.85, h * 0.78], [w * 0.4, h * 0.97], [0, h]], (j, k) => ((j + k) % 2 ? PAL.bush : PAL.poplarLight), 0.5);
+    }
+    this.shadowTree(x, z, w, h);
+  }
+
+  // ---------- запечённые тени ----------
+  // точка на высоте h отбрасывает тень в сторону от солнца; результат кладём на дорогу или обочину
+  drop(x, z, h) {
+    const s = this.sunDir, k = h / s.y, px = x - s.x * k, pz = z - s.z * k;
+    const pr = this.track.project(px, pz), a = Math.abs(pr.off);
+    if (a > 19) return null;
+    const dip = a > ROAD_HALF + CURB_W ? Math.min(0.3, ((a - ROAD_HALF - CURB_W) / 6) * 0.28) : 0;
+    return [px, pr.y - dip + 0.07, pz];
+  }
+  shadowPoly(list) {
+    if (list.some((p) => !p)) return; // тень не у дороги — её не видно
+    const c = [0, 0, 0];
+    for (const p of list) p.forEach((v, i) => (c[i] += v / list.length));
+    for (let k = 0; k < list.length; k++) {
+      const a = list[k], b = list[(k + 1) % list.length];
+      const up = (a[2] - c[2]) * (b[0] - c[0]) - (a[0] - c[0]) * (b[2] - c[2]) > 0;
+      if (up) this.shade.tri(c, a, b, 0xffffff);
+      else this.shade.tri(c, b, a, 0xffffff);
+    }
+  }
+  shadowTree(x, z, w, h) {
+    const s = this.sunDir, L = Math.hypot(s.x, s.z), nx = (-s.z / L) * w, nz = (s.x / L) * w;
+    // куски вдоль тени: длинная тень повторяет уклон дороги
+    const prof = [[0.12, 0.45], [0.3, 1], [0.52, 1.02], [0.78, 0.7], [1, 0.05]];
+    const pt = ([hh, k], q) => this.drop(x + nx * k * q, z + nz * k * q, h * hh);
+    for (let k = 0; k < prof.length - 1; k++) this.shadowPoly([pt(prof[k], 1), pt(prof[k + 1], 1), pt(prof[k + 1], -1), pt(prof[k], -1)]);
+  }
+  shadowBox(f, x, z, H) {
+    // тень от трёх стен, полосами по высоте
+    for (const [a, b] of [[[-x, z], [x, z]], [[x, z], [x, -z]], [[-x, -z], [-x, z]]])
+      for (let k = 0; k < 5; k++)
+        for (let m = 0; m < 3; m++) {
+          const pt = (u, h) => {
+            const p = f(a[0] + (b[0] - a[0]) * u, 0, a[1] + (b[1] - a[1]) * u);
+            return this.drop(p[0], p[2], h);
+          };
+          const u0 = m / 3, u1 = (m + 1) / 3, h0 = (H * k) / 5, h1 = (H * (k + 1)) / 5;
+          this.shadowPoly([pt(u0, h0), pt(u1, h0), pt(u1, h1), pt(u0, h1)]);
+        }
+  }
+
+  // ---------- земля ----------
+  inside(x, z) {
+    const P = this.track.pts;
+    let c = false;
+    for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+      const a = P[i], b = P[j];
+      if (a.z > z !== b.z > z && x < ((b.x - a.x) * (z - a.z)) / (b.z - a.z) + a.x) c = !c;
+    }
+    return c;
+  }
+  terrain(x, z) {
+    const { best, bd } = this.track.nearestGlobal(x, z), d = Math.sqrt(bd), L = this.lake;
+    let far = this.groundY + noise(x * 0.02, z * 0.02) * 5;
+    if (!this.inside(x, z)) far += smoothstep(50, 330, d) * (46 + noise(x * 0.011 + 5, z * 0.011) * 60);
+    const ld = Math.hypot(x - L.x, z - L.z) - (L.r + (noise(x * 0.03, z * 0.03) - 0.5) * 34);
+    const sh = smoothstep(-6, 45, ld);
+    far = far * sh + (L.y + 1.6) * (1 - sh) - (1 - smoothstep(-14, 8, ld)) * 6;
+    const k = smoothstep(WALL + 14, WALL + 62, d);
+    return (this.track.pts[best].y - 3.2) * (1 - k) + far * k;
+  }
+  // высота, на которой стоят деревья: лента обочины у дороги или рельеф
+  height(x, z) {
+    const pr = this.track.project(x, z), a = Math.abs(pr.off);
+    const rib = a > 27 ? -99 : pr.y - (a < 19.5 ? 0.45 : 0.5 + ((a - 19.5) / 7.5) * 5);
+    return Math.max(rib, this.terrain(x, z) - 0.5);
+  }
+  ground() {
+    const b = new Builder(), S = 18, X = 48, ox = this.track.cx - (X * S) / 2, oz = this.track.cz - (X * S) / 2, P = [], L = this.lake;
+    for (let j = 0; j <= X; j++)
+      for (let i = 0; i <= X; i++) {
+        const x = ox + i * S + (hash2(i, j) - 0.5) * S * 0.5, z = oz + j * S + (hash2(j, i + 7) - 0.5) * S * 0.5;
+        P.push([x, this.terrain(x, z), z]);
+      }
+    const face = (a, c, d) => {
+      const y = (a[1] + c[1] + d[1]) / 3, x = (a[0] + c[0] + d[0]) / 3, z = (a[2] + c[2] + d[2]) / 3;
+      const steep = Math.max(a[1], c[1], d[1]) - Math.min(a[1], c[1], d[1]), n = noise(x * 0.025 + 3, z * 0.025);
+      let hex = n > 0.66 ? PAL.grassDry : n > 0.42 ? PAL.grass : PAL.grassDark;
+      if (Math.hypot(x - L.x, z - L.z) < L.r + 40 && y < L.y + 2) hex = PAL.sand;
+      else if (steep > 13) hex = hash2(x, z) > 0.5 ? PAL.rock : PAL.rockDark;
+      b.tri(a, c, d, hex);
+    };
+    for (let j = 0; j < X; j++)
+      for (let i = 0; i < X; i++) {
+        const o = j * (X + 1) + i, a = P[o], c = P[o + 1], d = P[o + X + 2], e = P[o + X + 1];
+        if ((i + j) % 2) face(a, e, c), face(c, e, d);
+        else face(a, e, d), face(a, d, c);
+      }
+    return b.mesh(this.mat);
+  }
+  water() {
+    const b = new Builder(), L = this.lake, n = 26, rings = [0, 0.35, 0.62, 0.84, 1];
+    const p = (j, i) => {
+      const a = ((i % n) / n) * 6.2832 + (j % 2) * 0.12, r = rings[j] * (L.r + 26);
+      return [L.x + Math.cos(a) * r, L.y + (j && j < 4 ? (hash2(i % n, j) - 0.5) * 0.5 : 0), L.z + Math.sin(a) * r];
+    };
+    for (let j = 0; j < rings.length - 1; j++)
+      for (let i = 0; i < n; i++) {
+        const c = (k) => (hash2(i + k * 31, j) > 0.5 ? PAL.water : j < 2 ? PAL.waterDeep : 0x2bd2cf);
+        b.tri(p(j, i), p(j + 1, i + 1), p(j + 1, i), c(0));
+        if (j) b.tri(p(j, i), p(j, i + 1), p(j + 1, i + 1), c(1));
+      }
+    return b.mesh(this.mat);
+  }
+
+  // ---------- кольцо гор; главная вершина видна почти со всей трассы ----------
+  mountains() {
+    const b = new Builder(), n = 84, { cx, cz } = this.track;
+    const R = [372, 450, 550, 670, 820, 1000], base = [-60, 66, 132, 176, 96, -20], mul = [0, 0.22, 0.62, 1, 0.3, 0];
+    // [угол, ширина, добавка высоты]; первая — главная вершина
+    const peaks = [[-0.1, 0.24, 290], [0.9, 0.12, 120], [1.75, 0.16, 190], [2.6, 0.13, 130], [3.6, 0.17, 210], [4.5, 0.12, 120], [5.4, 0.14, 160]];
+    const pt = (j, i) => {
+      const k = i % n, a = ((k + (j % 2) * 0.5) / n) * 6.2832, r = R[j] * (0.96 + hash2(k, j) * 0.08);
+      let h = base[j] * (0.45 + noise(k * 0.55, j * 0.9 + 2) * 1.05);
+      for (const [pa, w, ph] of peaks) h += ph * mul[j] * Math.max(0, 1 - Math.abs(Math.atan2(Math.sin(a - pa), Math.cos(a - pa))) / w);
+      return [cx + Math.cos(a) * r, this.groundY + h, cz + Math.sin(a) * r];
+    };
+    const face = (a, c, d) => {
+      const y = (a[1] + c[1] + d[1]) / 3 + (hash2(a[0], c[2]) - 0.5) * 44;
+      b.tri(a, c, d, y > 205 ? PAL.snow : y > 150 ? 0x8f97ad : y > 92 ? PAL.rock : y > 62 ? 0x7d9a4a : PAL.grassDark);
+    };
+    for (let j = 0; j < R.length - 1; j++)
+      for (let i = 0; i < n; i++) {
+        const a = pt(j, i), c = pt(j, i + 1), d = pt(j + 1, i + 1), e = pt(j + 1, i);
+        if (j % 2) face(a, c, d), face(a, d, e);
+        else face(a, c, e), face(c, d, e);
+      }
+    return b.mesh(this.mat);
+  }
+
+  sky() {
+    const g = new THREE.SphereGeometry(2400, 24, 14), p = g.attributes.position, c = [], q = new THREE.Color();
+    const top = rgb(PAL.skyTop), mid = rgb(PAL.skyMid), low = rgb(PAL.skyLow);
+    for (let i = 0; i < p.count; i++) {
+      const h = p.getY(i) / 2400;
+      if (h < 0.25) q.copy(low).lerp(mid, smoothstep(0, 0.25, h));
+      else q.copy(mid).lerp(top, smoothstep(0.25, 0.75, h));
+      c.push(q.r, q.g, q.b);
+    }
+    g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3));
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false }));
+    m.position.set(this.track.cx, 0, this.track.cz);
+    m.renderOrder = -10;
+    m.frustumCulled = false;
+    return m;
+  }
+  clouds() {
+    const b = new Builder(), r = this.rnd, { cx, cz } = this.track;
+    for (let k = 0; k < 15; k++) {
+      const a = (k / 15) * 6.2832 + r() * 0.3, d = 900 + r() * 500, x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d, y = 330 + r() * 260, W = 50 + r() * 60;
+      for (let j = -1; j <= 1; j++) {
+        const s = W * (j ? 0.62 : 1), ox = -Math.sin(a) * j * W * 1.05, oz = Math.cos(a) * j * W * 1.05, q = r() * 9;
+        const f = (u, h, e) => {
+          const n = 0.8 + noise(u * 0.05 + q, e * 0.05) * 0.5;
+          return [x + ox + u * n, y + h, z + oz + e * n];
+        };
+        b.lathe(f, 7, [[0, -s * 0.16], [s * 0.85, -s * 0.12], [s, s * 0.12], [s * 0.6, s * 0.46], [0, s * 0.58]], PAL.cloud, 0.5);
+      }
+    }
+    return b.mesh(new THREE.MeshLambertMaterial({ vertexColors: true, fog: false, emissive: 0xbfd0e0, emissiveIntensity: 0.75 }));
+  }
+}

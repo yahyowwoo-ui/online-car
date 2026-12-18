@@ -1,4 +1,4 @@
-// Интерфейс поверх игры: скорость, круги, позиции, мини-карта, сообщения (стиль — ночной неон)
+// Интерфейс поверх игры: скорость, круги, позиции, мини-карта, сообщения 
 const $ = (id) => document.getElementById(id);
 
 export function fmtTime(ms) {
@@ -9,20 +9,18 @@ export function fmtTime(ms) {
   return `${m}:${String(s).padStart(2, '0')}.${String(r).padStart(3, '0')}`;
 }
 
-const CYAN = '#00e5ff', PINK = '#ff2bd6', YELLOW = '#fcee0a', RED = '#ff2a4d';
+const YELLOW = '#ffc61a', NAVY = '#101b34', FONT = '"NR", "Arial Black", sans-serif';
 
 export class Hud {
   constructor() {
     this.el = {
       hud: $('hud'), posNum: $('posNum'), posOf: $('posOf'), lapNum: $('lapNum'), lapTotal: $('lapTotal'),
-      timer: $('timer'), best: $('best'), board: $('board'), speed: $('speed'), gear: $('gear'),
-      nitroFill: $('nitroFill'), nitroBar: $('nitroBar'), nlabel: $('nlabel'), center: $('center'), msg: $('msg'),
+      timer: $('timer'), speed: $('speed'),
+      nitroFill: $('nitroFill'), nitroBar: $('nitroBar'), center: $('center'), msg: $('msg'),
       raceInfo: $('raceInfo'), help: $('help'), nitroBtn: document.querySelector('#touch .n'),
     };
     this.map = $('minimap');
     this.mctx = this.map.getContext('2d');
-    this.gauge = $('gauge');
-    this.gctx = this.gauge.getContext('2d');
     this.centerTimer = 0;
     this.msgTimer = 0;
     this.lastGauge = 0;
@@ -39,7 +37,7 @@ export class Hud {
   resize() {
     const dpr = Math.min(devicePixelRatio || 1, 2);
     let changed = false;
-    for (const cv of [this.gauge, this.map]) {
+    for (const cv of [this.map]) {
       const r = cv.getBoundingClientRect();
       if (!r.width) continue;
       const w = Math.round(r.width * dpr), h = Math.round(r.height * dpr);
@@ -72,17 +70,14 @@ export class Hud {
       g.closePath();
     };
     const k = this.mscale;
-    g.strokeStyle = 'rgba(0,229,255,0.16)';
-    g.lineWidth = 12 * k;
+    g.strokeStyle = NAVY;
+    g.lineWidth = 15 * k;
     path();
     g.stroke();
-    g.shadowColor = CYAN;
-    g.shadowBlur = 8 * k;
-    g.strokeStyle = 'rgba(150,245,255,0.95)';
-    g.lineWidth = 3 * k;
+    g.strokeStyle = '#ffffff';
+    g.lineWidth = 7 * k;
     path();
     g.stroke();
-    g.shadowBlur = 0;
     // старт: клетчатый флажок
     const p0 = track.pts[0];
     const sx = this.tx(p0.x), sz = this.tz(p0.z), c = 3 * k;
@@ -110,32 +105,32 @@ export class Hud {
         g.translate(x, z);
         g.rotate(Math.PI - c.yaw);
         g.beginPath();
-        g.moveTo(0, -9 * k);
-        g.lineTo(6 * k, 6 * k);
-        g.lineTo(0, 3 * k);
-        g.lineTo(-6 * k, 6 * k);
+        g.moveTo(0, -14 * k);
+        g.lineTo(10 * k, 10 * k);
+        g.lineTo(0, 5 * k);
+        g.lineTo(-10 * k, 10 * k);
         g.closePath();
         g.fillStyle = YELLOW;
-        g.shadowColor = YELLOW;
-        g.shadowBlur = 8 * k;
         g.fill();
-        g.shadowBlur = 0;
-        g.lineWidth = 1.5 * k;
-        g.strokeStyle = '#000';
+        g.lineWidth = 3 * k;
+        g.lineJoin = 'round';
+        g.strokeStyle = NAVY;
         g.stroke();
         g.restore();
       } else {
         g.beginPath();
-        g.arc(x, z, 4.5 * k, 0, Math.PI * 2);
+        g.arc(x, z, 7 * k, 0, Math.PI * 2);
         g.fillStyle = c.color;
         g.fill();
-        g.lineWidth = 1.5 * k;
-        g.strokeStyle = '#fff';
+        g.lineWidth = 2.5 * k;
+        g.strokeStyle = NAVY;
         g.stroke();
       }
     }
     // ники над точками: свой — жёлтым, остальные — цветом машины
-    g.font = `700 ${Math.round(10 * k)}px system-ui, sans-serif`;
+    // 12 px на любом экране, иначе на телефоне не прочитать
+    const fs = Math.round((12 * this.map.width) / (this.map.clientWidth || 220));
+    g.font = `800 ${fs}px ${FONT}`;
     g.textAlign = 'center';
     g.textBaseline = 'bottom';
     g.lineJoin = 'round';
@@ -144,51 +139,16 @@ export class Hud {
       const t = c.name.length > 11 ? c.name.slice(0, 10) + '…' : c.name;
       // карта круглая: подпись сдвигаем внутрь круга, чтобы номер места и ник не обрезались
       const W = this.map.width, H = this.map.height, half = g.measureText(t).width / 2 + 3 * k;
-      let z = this.tz(c.z) - (c.me ? 10 : 6.5) * k;
-      z = Math.max(18 * k, Math.min(H - 6 * k, z));
-      const dy = Math.abs(z - H / 2), r = Math.sqrt(Math.max(0, (H / 2) ** 2 - dy * dy)) * 0.92;
+      let z = this.tz(c.z) - (c.me ? 14 : 9) * k;
+      z = Math.max(fs + H * 0.07, Math.min(H - 6 * k, z));
+      const dy = Math.max(Math.abs(z - H / 2), Math.abs(z - fs - H / 2)), r = Math.sqrt(Math.max(0, (H / 2) ** 2 - dy * dy)) * 0.92;
       const x = Math.max(W / 2 - r + half, Math.min(W / 2 + r - half, this.tx(c.x)));
-      g.lineWidth = 3 * k;
-      g.strokeStyle = 'rgba(0,0,0,.85)';
+      g.lineWidth = fs * 0.32;
+      g.strokeStyle = NAVY;
       g.strokeText(t, x, z);
-      g.fillStyle = c.me ? YELLOW : c.color;
+      g.fillStyle = c.me ? YELLOW : '#ffffff';
       g.fillText(t, x, z);
     }
-  }
-
-  // Сегментный прибор: внешняя дуга — скорость, внутренняя — обороты с красной зоной
-  drawGauge(speedRatio, rpm, boosting) {
-    const now = performance.now();
-    if (now - this.lastGauge < 33) return;
-    this.lastGauge = now;
-    const cv = this.gauge, g = this.gctx;
-    const S = cv.width, k = S / 300;
-    const cx = S / 2, cy = S / 2, R = 122 * k, a0 = Math.PI * 0.75, sweep = Math.PI * 1.5;
-    g.clearRect(0, 0, S, S);
-    const seg = (n, radius, width, lit, colorAt, gap) => {
-      g.lineWidth = width;
-      for (let i = 0; i < n; i++) {
-        const s0 = a0 + (sweep * i) / n + gap, s1 = a0 + (sweep * (i + 1)) / n - gap;
-        const on = i < lit;
-        g.strokeStyle = on ? colorAt(i / n) : 'rgba(255,255,255,0.08)';
-        g.shadowBlur = on ? 10 * k : 0;
-        g.shadowColor = g.strokeStyle;
-        g.beginPath();
-        g.arc(cx, cy, radius, s0, s1);
-        g.stroke();
-      }
-      g.shadowBlur = 0;
-    };
-    const sp = Math.min(1, Math.max(0, speedRatio));
-    seg(40, R, 14 * k, Math.round(sp * 40), (t) => (boosting ? (t > 0.7 ? '#ffffff' : CYAN) : t > 0.82 ? PINK : t > 0.55 ? YELLOW : CYAN), 0.012);
-    const r = Math.min(1, Math.max(0, rpm));
-    seg(24, R - 19 * k, 5 * k, Math.round(r * 24), (t) => (t >= 0.85 ? RED : 'rgba(255,255,255,0.85)'), 0.02);
-    // красная зона оборотов видна всегда
-    g.lineWidth = 2 * k;
-    g.strokeStyle = 'rgba(255,42,77,0.75)';
-    g.beginPath();
-    g.arc(cx, cy, R - 27 * k, a0 + sweep * 0.85, a0 + sweep);
-    g.stroke();
   }
 
   setStartLights(n, go) {
@@ -204,15 +164,10 @@ export class Hud {
     if (points >= 1) (this.driftPts ??= $('driftPts')).textContent = `+${Math.round(points)}`;
   }
 
-  setDraft(on) {
-    (this.draftEl ??= $('draft')).classList.toggle('hidden', !on);
-  }
-
-  setSpeed(kmh, gear, nitro, boosting, locked) {
+  setSpeed(kmh, nitro, boosting, locked) {
     const L = this.last, e = this.el;
     const sp = Math.round(kmh);
     if (L.sp !== sp) e.speed.textContent = L.sp = sp;
-    if (L.gear !== gear) e.gear.textContent = L.gear = gear;
     const n = Math.round(nitro * 100);
     if (L.n !== n) {
       e.nitroFill.style.width = `${n}%`;
@@ -225,13 +180,12 @@ export class Hud {
     }
     if (L.lock !== !!locked) {
       e.nitroBar.classList.toggle('lock', !!locked);
-      e.nlabel.textContent = locked ? 'N₂O · ЗАРЯДКА' : 'N₂O';
       if (e.nitroBtn) e.nitroBtn.classList.toggle('lock', !!locked);
       L.lock = !!locked;
     }
   }
 
-  setRace(visible, pos, total, lap, laps, timeMs, bestMs) {
+  setRace(visible, pos, total, lap, laps, timeMs) {
     this.el.raceInfo.classList.toggle('hidden', !visible);
     if (!visible) return;
     this.el.posNum.textContent = pos;
@@ -239,46 +193,6 @@ export class Hud {
     this.el.lapNum.textContent = lap;
     this.el.lapTotal.textContent = laps;
     this.el.timer.textContent = fmtTime(timeMs);
-    this.el.best.textContent = `ЛУЧШИЙ ${Number.isFinite(bestMs) ? fmtTime(bestMs) : '—'}`;
-  }
-
-  setBoard(full) {
-    // много игроков: на телефоне — первые 3 места и вы, на ПК — первые 7 и вы (номера мест настоящие)
-    const max = innerHeight < 500 ? 4 : 8;
-    let list = full.map((p, i) => ({ ...p, pos: i + 1 }));
-    if (list.length > max) {
-      const me = list.find((p) => p.me);
-      list = list.slice(0, max - 1);
-      if (me && !list.includes(me)) list.push(me);
-      else if (list.length < max) list.push(full.length > max ? { ...full[max - 1], pos: max } : list[0]);
-    }
-    const key = list.map((p) => `${p.pos}|${p.name}|${p.color}|${p.me ? 1 : 0}|${p.place || 0}`).join(';');
-    if (key === this.boardKey) return; // DOM не трогаем, если ничего не поменялось
-    this.boardKey = key;
-    this.el.board.classList.toggle('hidden', list.length === 0);
-    this.el.board.replaceChildren(
-      ...list.map((p, i) => {
-        const li = document.createElement('li');
-        if (p.me) li.className = 'me';
-        const n = document.createElement('span');
-        n.className = 'n';
-        n.textContent = p.pos;
-        const dot = document.createElement('span');
-        dot.className = 'dot';
-        dot.style.background = p.color;
-        const name = document.createElement('span');
-        name.className = 'name';
-        name.textContent = p.name;
-        li.append(n, dot, name);
-        if (p.place) {
-          const f = document.createElement('span');
-          f.className = 'flag';
-          f.textContent = 'FIN';
-          li.append(f);
-        }
-        return li;
-      })
-    );
   }
 
   center(text, ms = 0, cls = '') {
@@ -305,11 +219,16 @@ export class Hud {
     this.msgTimer = setTimeout(() => el.classList.remove('show'), ms);
   }
 
-  // подсказка управления: видна первые 12 секунд, потом плавно уходит
+  // подсказка управления: только в первой гонке на этом устройстве
   helpHint() {
-    const h = this.el.help;
-    h.classList.remove('fade');
+    const first = !localStorage.getItem('nr_hint');
+    document.body.classList.toggle('hints', first);
+    this.el.help.classList.toggle('hidden', !first);
     clearTimeout(this.helpTimer);
-    this.helpTimer = setTimeout(() => h.classList.add('fade'), 12000);
+    this.helpTimer = setTimeout(() => this.el.help.classList.add('hidden'), 15000);
+  }
+  hintsDone() {
+    localStorage.setItem('nr_hint', '1');
+    this.helpHint();
   }
 }

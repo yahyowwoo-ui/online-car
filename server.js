@@ -26,6 +26,7 @@ const SNAPSHOT_HZ = 20;
 const RACE_MAX_MS = 600000;     // гонка не дольше 10 минут: если кто-то не доехал (ушёл, бросил) — комната не зависает
 const CHASE_MS = 150000;       // погоня: столько беглецу нужно продержаться
 const CATCH_DIST_M = 25;       // «поймал» засчитываем, только если полицейский правда рядом
+const QUICK_MS = 8000;          // общая комната («Играть»): старт через 8 с после первого готового, остальных не ждём
 const ROLES = ['race', 'cop', 'runner'];
 
 const MIME = {
@@ -38,6 +39,7 @@ const MIME = {
   '.glb': 'model/gltf-binary',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
 };
 
 // ---------- статические файлы ----------
@@ -132,7 +134,7 @@ const cleanRoom = (v) => {
 const REGIONS = ['01', '02', '03', '04', '05', '06', '07', '08', '09'];
 function cleanLook(v) {
   const l = v && typeof v === 'object' ? v : {};
-  const paint = typeof l.paint === 'string' && /^[a-z]{1,10}$/.test(l.paint) ? l.paint : 'grey';
+  const paint = typeof l.paint === 'string' && /^[a-z]{1,10}$/.test(l.paint) ? l.paint : 'red';
   const flag = ['wave', 'emblem', 'none'].includes(l.flag) ? l.flag : 'wave';
   const p = l.plate && typeof l.plate === 'object' ? l.plate : {};
   let plate;
@@ -153,7 +155,7 @@ function cleanLook(v) {
 function getRoom(code) {
   let r = rooms.get(code);
   if (!r) {
-    r = { code, players: new Set(), phase: 'lobby', game: 'race', startAt: 0, raceSeq: 0, finishOrder: [], graceTimer: null, chaseTimer: null };
+    r = { code, players: new Set(), phase: 'lobby', game: 'race', startAt: 0, raceSeq: 0, finishOrder: [], graceTimer: null, chaseTimer: null, quickTimer: null, goAt: 0 };
     rooms.set(code, r);
   }
   return r;
@@ -178,6 +180,7 @@ function lobbyInfo(room) {
     room: room.code,
     phase: room.phase,
     startAt: room.startAt,
+    goAt: room.goAt,
     laps: LAPS,
     game: room.phase === 'lobby' ? planRoles(joinedPlayers(room)).game : room.game,
     chaseMs: CHASE_MS,
@@ -203,6 +206,24 @@ function checkAllReady(room) {
   if (list.length > 0 && list.every((p) => p.ready)) startCountdown(room);
 }
 
+// Быстрая игра: в общей комнате заезд начинается через несколько секунд с теми, кто готов
+function quickStart(room) {
+  if (room.code !== 'MAIN' || room.phase !== 'lobby') return;
+  if (!joinedPlayers(room).some((p) => p.ready)) {
+    clearTimeout(room.quickTimer);
+    room.quickTimer = null;
+    room.goAt = 0;
+    return;
+  }
+  if (room.quickTimer) return;
+  room.goAt = Date.now() + QUICK_MS;
+  room.quickTimer = setTimeout(() => {
+    room.quickTimer = null;
+    const list = joinedPlayers(room).filter((p) => p.ready);
+    if (room.phase === 'lobby' && list.length) startCountdown(room, list);
+  }, QUICK_MS);
+}
+
 // Кто есть кто: если хоть один выбрал погоню — играем погоню, остальные дополняют меньшую сторону.
 function planRoles(list) {
   const roles = {};
@@ -223,17 +244,20 @@ function planRoles(list) {
   return { game: 'chase', roles };
 }
 
-function startCountdown(room) {
+function startCountdown(room, list = joinedPlayers(room)) {
+  clearTimeout(room.quickTimer);
+  room.quickTimer = null;
+  room.goAt = 0;
   room.phase = 'countdown';
   room.raceSeq++;
   const seq = room.raceSeq;
   room.startAt = Date.now() + COUNTDOWN_MS;
   room.finishOrder = [];
-  const plan = planRoles(joinedPlayers(room));
+  const plan = planRoles(list);
   room.game = plan.game;
   clearTimeout(room.chaseTimer);
   const slots = {};
-  joinedPlayers(room).forEach((p, i) => {
+  list.forEach((p, i) => {
     p.gameRole = plan.roles[p.id];
     p.caught = false;
     p.dist = 0;
@@ -327,7 +351,7 @@ function handle(p, m) {
       }
       p.name = cleanName(m.name);
       p.color = cleanColor(m.color, p.color);
-      p.model = typeof m.model === 'string' && /^[a-z0-9-]{1,24}$/.test(m.model) ? m.model : 'race';
+      p.model = typeof m.model === 'string' && /^[a-z0-9-]{1,24}$/.test(m.model) ? m.model : 'sport';
       p.look = cleanLook(m.look);
       p.role = ROLES.includes(m.role) ? m.role : 'race';
       p.joined = true;
@@ -347,6 +371,7 @@ function handle(p, m) {
       if (t - (p.lastReady || 0) < 300) return; // не чаще 3 раз в секунду
       p.lastReady = t;
       p.ready = !!m.value;
+      quickStart(room);
       broadcast(room, lobbyInfo(room));
       checkAllReady(room);
       break;
@@ -456,10 +481,12 @@ wss.on('connection', (ws) => {
     if (room.players.size === 0) {
       clearTimeout(room.graceTimer);
       clearTimeout(room.chaseTimer);
+      clearTimeout(room.quickTimer);
       rooms.delete(room.code);
       return;
     }
     broadcast(room, { type: 'left', id });
+    quickStart(room);
     broadcast(room, lobbyInfo(room));
     checkRaceEnd(room);
     checkAllReady(room);

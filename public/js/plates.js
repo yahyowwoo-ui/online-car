@@ -118,7 +118,7 @@ export function drawPlate(canvas, plate) {
 
 const plateGeo = new THREE.PlaneGeometry(PLATE_W, PLATE_H);
 const plateBackGeo = new THREE.BoxGeometry(PLATE_W + 0.02, PLATE_H + 0.02, 0.012);
-const plateBackMat = new THREE.MeshStandardMaterial({ color: 0x0b0b0b, roughness: 0.6, metalness: 0.4 });
+const plateBackMat = new THREE.MeshStandardMaterial({ color: 0x0b0b0b, roughness: 0.6, metalness: 0 });
 
 // Один канвас и одна текстура на машину: передний и задний номер обновляются вместе
 export function createPlates(plate) {
@@ -129,7 +129,7 @@ export function createPlates(plate) {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
   const mat = new THREE.MeshStandardMaterial({
-    map: tex, roughness: 0.38, metalness: 0.15, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    map: tex, roughness: 0.38, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
   const make = () => {
     const g = new THREE.Group();
@@ -171,8 +171,8 @@ const clothGeo = new THREE.PlaneGeometry(FLAG_W, FLAG_H, 20, 6).translate(FLAG_W
 const poleGeo = new THREE.CylinderGeometry(0.011, 0.013, POLE_H, 8).translate(0, POLE_H / 2, 0);
 const tipGeo = new THREE.SphereGeometry(0.022, 10, 8);
 const baseGeo = new THREE.CylinderGeometry(0.035, 0.045, 0.04, 12);
-const poleMat = new THREE.MeshStandardMaterial({ color: 0xc9ced6, metalness: 1, roughness: 0.22 });
-const tipMat = new THREE.MeshStandardMaterial({ color: 0xf8c300, metalness: 1, roughness: 0.25 });
+const poleMat = new THREE.MeshStandardMaterial({ color: 0xc9ced6, metalness: 0, roughness: 0.5 });
+const tipMat = new THREE.MeshStandardMaterial({ color: 0xf8c300, metalness: 0, roughness: 0.5 });
 const emblemGeo = new THREE.PlaneGeometry(0.3, 0.15);
 const emblemRimGeo = new THREE.BoxGeometry(0.32, 0.17, 0.014);
 export const PLATE_SHARED = [plateGeo, plateBackGeo, plateBackMat, clothGeo, poleGeo, tipGeo, baseGeo, poleMat, tipMat, emblemGeo, emblemRimGeo];
@@ -241,8 +241,8 @@ function createEmblem() {
   rim.position.z = -0.004;
   const face = new THREE.Mesh(
     emblemGeo,
-    new THREE.MeshPhysicalMaterial({
-      map: getFlagTex(), roughness: 0.25, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.05,
+    new THREE.MeshStandardMaterial({
+      map: getFlagTex(), roughness: 0.25, metalness: 0,
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
     })
   );

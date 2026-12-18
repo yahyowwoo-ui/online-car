@@ -31,13 +31,8 @@ const mdir = path.join(pub, 'models');
 for (const f of fs.readdirSync(mdir)) {
   if (f.endsWith('.glb')) assets[f] = 'data:model/gltf-binary;base64,' + fs.readFileSync(path.join(mdir, f)).toString('base64');
 }
-const tdir = path.join(pub, 'textures');
-for (const f of fs.readdirSync(tdir)) {
-  if (f.endsWith('.jpg')) assets[f] = 'data:image/jpeg;base64,' + fs.readFileSync(path.join(tdir, f)).toString('base64');
-}
-assets['colormap.png'] = 'data:image/png;base64,' + fs.readFileSync(path.join(mdir, 'Textures', 'colormap.png')).toString('base64');
 
-const css = fs.readFileSync(path.join(pub, 'style.css'), 'utf8');
+const css = fs.readFileSync(path.join(pub, 'style.css'), 'utf8').replace(/url\(\/fonts\/([\w-]+\.woff2)\)/g, (_, f) => `url(data:font/woff2;base64,${fs.readFileSync(path.join(pub, 'fonts', f)).toString('base64')})`);
 let html = fs.readFileSync(path.join(pub, 'index.html'), 'utf8');
 html = html.replace(/<link rel="stylesheet"[^>]*>/, () => `<style>\n${css}\n</style>`);
 html = html.replace(/<script type="importmap">[\s\S]*?<\/script>/, '');

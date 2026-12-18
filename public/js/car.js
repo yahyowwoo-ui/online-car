@@ -1,279 +1,207 @@
+// Машины: готовые модели GLB (public/models), перекраска, колёса, дальняя упрощённая версия.
+// Ниже — подвеска и аркадная физика.
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ROAD_HALF, CURB_W, WALL, smoothstep } from './track.js';
-import { BMW_MODELS, BMW_SHARED, createBMW, animateSiren } from './bmw.js';
 import { attachLook, mountsFromBox, PLATE_SHARED } from './plates.js';
 
 export const MAX_SPEED = 62;   // м/с ≈ 223 км/ч
 export const NITRO_SPEED = 80; // м/с ≈ 288 км/ч
 
-// ---------- общие геометрии и материалы ----------
-const tireGeo = new THREE.CylinderGeometry(0.4, 0.4, 0.34, 24);
-tireGeo.rotateZ(Math.PI / 2);
-const rimGeo = new THREE.CylinderGeometry(0.27, 0.27, 0.36, 10);
-rimGeo.rotateZ(Math.PI / 2);
-const flameGeo = new THREE.ConeGeometry(0.13, 0.9, 10);
-flameGeo.rotateX(-Math.PI / 2);
-flameGeo.translate(0, 0, -0.45);
+// ---------- список машин и красок ----------
+export const CAR_MODELS = { sport: 'Комета', coupe: 'Стрела', hatch: 'Искра', sedan: 'Барс', jeep: 'Памир', bus: 'Караван', police: 'Патруль' };
+export const CAR_SPECS = {
+  sport: 'Гоночный болид', coupe: 'Спортивное купе', hatch: 'Быстрый хэтчбек', sedan: 'Большой седан',
+  jeep: 'Горный внедорожник', bus: 'Весёлый фургон', police: 'Полицейский седан с мигалкой',
+};
+export const POLICE_MODELS = ['police'];
+export const DEFAULT_MODEL = 'coupe';
+export const PAINTS = {
+  red: { name: 'Красный', hex: 0xe3262e },
+  orange: { name: 'Оранжевый', hex: 0xff8a1e },
+  yellow: { name: 'Жёлтый', hex: 0xffc91f },
+  green: { name: 'Зелёный', hex: 0x2fa84f },
+  teal: { name: 'Бирюзовый', hex: 0x12b5bd },
+  blue: { name: 'Синий', hex: 0x2464e0 },
+  white: { name: 'Белый', hex: 0xf4f4f0 },
+  black: { name: 'Чёрный', hex: 0x2d323d },
+};
+export const DEFAULT_PAINT = 'red';
+export const paintHex = (id) => '#' + (PAINTS[id] || PAINTS[DEFAULT_PAINT]).hex.toString(16).padStart(6, '0');
 
-const tireMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.92 });
-const rimMat = new THREE.MeshStandardMaterial({ color: 0xd8d8d8, metalness: 1, roughness: 0.22 });
-const glassMat = new THREE.MeshPhysicalMaterial({ color: 0x0b1018, metalness: 0.3, roughness: 0.04, clearcoat: 1 });
-const darkMat = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.55, metalness: 0.4 });
-const headMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff1d6, emissiveIntensity: 5 });
-const flameMat = new THREE.MeshStandardMaterial({ color: 0x66ccff, emissive: 0x3aa0ff, emissiveIntensity: 8, transparent: true, opacity: 0.85 });
+// ---------- общие материалы и мелкие детали ----------
+const carMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+const brakeMat = new THREE.MeshBasicMaterial({ color: 0xff2a1c });
+const flameMat = new THREE.MeshBasicMaterial({ color: 0xffb52e });
+const unitBox = new THREE.BoxGeometry(1, 1, 1);
+const flameGeo = new THREE.ConeGeometry(0.15, 0.95, 5).rotateX(-Math.PI / 2).translate(0, 0, -0.45);
+const SHARED = new Set([carMat, brakeMat, flameMat, unitBox, flameGeo, ...PLATE_SHARED]);
 
-function box(geo, mat, x, y, z, shadow = true) {
-  const m = new THREE.Mesh(geo, mat);
-  m.position.set(x, y, z);
-  m.castShadow = shadow;
-  return m;
+const models = {}; // id → { body, wheel, far, R, wheels, size }
+let loaded = 0;
+export async function loadCarModels(onProgress) {
+  const loader = new GLTFLoader(), ids = Object.keys(CAR_MODELS);
+  await Promise.all(
+    ids.map(async (n) => {
+      const g = await loader.loadAsync(`/models/${n}.glb`);
+      const m = {};
+      for (const k of ['body', 'wheel', 'far']) {
+        const o = g.scene.getObjectByName(k);
+        m[k] = o.geometry;
+        if (k === 'body') Object.assign(m, o.userData);
+        o.geometry.computeBoundingBox();
+        SHARED.add(o.geometry);
+      }
+      models[n] = m;
+      if (onProgress) onProgress(++loaded / ids.length);
+    })
+  );
 }
 
-// ---------- готовые модели Kenney Car Kit (CC0) ----------
-export const CAR_MODELS = {
-  ...BMW_MODELS,
-  'race': 'Болид',
-  'race-future': 'Болид будущего',
-  'sedan-sports': 'Спорт-седан',
-  'hatchback-sports': 'Хот-хэтч',
-  'police': 'Полиция',
-  'taxi': 'Такси',
-  'suv-luxury': 'Внедорожник',
-  'kart-oobi': 'Карт',
-};
-const modelCache = {};
-// общие ресурсы, которые нельзя удалять вместе с одной машиной
-const SHARED = new Set([tireGeo, rimGeo, flameGeo, tireMat, rimMat, glassMat, darkMat, headMat, flameMat, ...BMW_SHARED, ...PLATE_SHARED]);
-export async function loadCarModels() {
-  const loader = new GLTFLoader();
-  await Promise.all(
-    Object.keys(CAR_MODELS).filter((n) => !BMW_MODELS[n]).map((n) =>
-      loader
-        .loadAsync(`/models/${n}.glb`)
-        .then((g) => {
-          modelCache[n] = g.scene;
-          g.scene.traverse((o) => {
-            if (!o.isMesh) return;
-            SHARED.add(o.geometry);
-            for (const m of [].concat(o.material)) {
-              // кузов под лак: меньше «пластика», больше отражений неона
-              m.roughness = 0.3;
-              m.metalness = 0.35;
-              m.envMapIntensity = 1.4;
-              SHARED.add(m);
-              if (m.map) SHARED.add(m.map);
-            }
-          });
-        })
-        .catch(() => {})
-    )
-  );
+// Перекрашенная геометрия: вершины общие, свой только цвет. Одинаковые машины одной краски делят её между собой.
+const painted = new Map();
+function paintGeo(id, part, paint) {
+  const key = id + part + paint;
+  let g = painted.get(key);
+  if (g) return g;
+  const src = models[id][part], col = src.attributes.color.clone(), shade = src.attributes._paint;
+  const c = new THREE.Color((PAINTS[paint] || PAINTS[DEFAULT_PAINT]).hex);
+  for (let i = 0; i < shade.count; i++) {
+    const k = shade.getX(i);
+    if (k > 0) col.setXYZ(i, c.r * k, c.g * k, c.b * k);
+  }
+  g = new THREE.BufferGeometry();
+  g.setIndex(src.index);
+  g.setAttribute('position', src.attributes.position);
+  g.setAttribute('color', col);
+  g.boundingBox = src.boundingBox;
+  g.computeBoundingSphere();
+  painted.set(key, g);
+  SHARED.add(g);
+  return g;
 }
 
 // Освобождает память видеокарты от машины, которая ушла из игры
 export function disposeCar(group, car) {
   if (car && car.flag) car.flag.dispose();
   group.traverse((o) => {
+    if (o.isInstancedMesh) o.dispose();
     if (o.geometry && !SHARED.has(o.geometry)) o.geometry.dispose();
     for (const m of [].concat(o.material || [])) {
       if (SHARED.has(m)) continue;
-      if (m.map && !SHARED.has(m.map) && !m.map.userData.shared) m.map.dispose();
+      if (m.map && !m.map.userData.shared) m.map.dispose();
       m.dispose();
     }
   });
 }
 
-function createModelCar(color, model, look) {
-  const group = new THREE.Group();
-  const body = new THREE.Group();
-  group.add(body);
-  const src = modelCache[model].clone(true);
-  const size = new THREE.Box3().setFromObject(src).getSize(new THREE.Vector3());
-  const s = 4.4 / size.z;
-  src.scale.setScalar(s);
-  src.traverse((o) => {
-    if (o.isMesh) {
-      o.castShadow = true;
-      o.receiveShadow = true;
-    }
-  });
-  body.add(src);
-  const wheels = [], steer = [];
-  for (const n of ['wheel-front-left', 'wheel-front-right', 'wheel-back-left', 'wheel-back-right']) {
-    const w = src.getObjectByName(n);
-    if (!w) continue;
-    w.rotation.order = 'YXZ';
-    wheels.push(w);
-    if (n.includes('front')) steer.push(w);
-  }
-  // габариты после масштаба: по ним ставим фары, стоп-сигналы и пламя
-  src.updateMatrixWorld(true);
-  const bb = new THREE.Box3().setFromObject(src);
-  const W = bb.max.x - bb.min.x, H = bb.max.y - bb.min.y;
-  const tailMat = new THREE.MeshStandardMaterial({ color: 0x220000, emissive: 0xff1030, emissiveIntensity: 1.2 });
-  const glowMat = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: new THREE.Color(color), emissiveIntensity: 2.5 });
-  body.add(box(new THREE.BoxGeometry(W * 0.75, 0.04, 4.4 * 0.75), glowMat, 0, bb.min.y + 0.12, 0, false));
-  const lampY = bb.min.y + H * 0.42;
-  for (const k of [-1, 1]) {
-    const tail = box(new THREE.BoxGeometry(W * 0.22, 0.1, 0.06), tailMat, k * W * 0.3, lampY, bb.min.z - 0.01, false);
-    const head = box(new THREE.BoxGeometry(W * 0.2, 0.1, 0.06), headMat, k * W * 0.3, lampY, bb.max.z + 0.01, false);
-    body.add(tail, head);
-  }
-  const flames = [];
-  for (const k of [-1, 1]) {
-    const f = new THREE.Mesh(flameGeo, flameMat);
-    f.position.set(k * 0.4, bb.min.y + H * 0.28, bb.min.z - 0.05);
-    f.visible = false;
-    body.add(f);
-    flames.push(f);
-  }
-  addLightDecals(group, color, bb.max.z);
-  // у готовых моделей точек крепления нет — считаем их по габаритам кузова
-  const car = { group, body, wheels, steer, flames, tailMat, wheelR: 0.33 };
-  return attachLook(car, look, mountsFromBox(bb));
-}
-
-// Свет на асфальте: пятно подсветки днища и конус фар (дешёвая подделка освещения для всех машин)
-const decalGeo = new THREE.PlaneGeometry(1, 1);
-decalGeo.rotateX(-Math.PI / 2);
-const glowTex = (() => {
-  const c = document.createElement('canvas');
-  c.width = c.height = 64;
-  const g = c.getContext('2d');
-  const grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-  grd.addColorStop(0, 'rgba(255,255,255,1)');
-  grd.addColorStop(0.5, 'rgba(255,255,255,0.35)');
-  grd.addColorStop(1, 'rgba(255,255,255,0)');
-  g.fillStyle = grd;
-  g.fillRect(0, 0, 64, 64);
-  return new THREE.CanvasTexture(c);
-})();
-const beamTex = (() => {
-  const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 256;
-  const g = c.getContext('2d');
-  // конус: узкий у машины (низ холста), широкий и тусклый вдали (верх)
-  const grd = g.createLinearGradient(0, 256, 0, 0);
-  grd.addColorStop(0, 'rgba(255,255,255,0.9)');
-  grd.addColorStop(0.4, 'rgba(255,255,255,0.35)');
-  grd.addColorStop(1, 'rgba(255,255,255,0)');
-  g.fillStyle = grd;
-  g.beginPath();
-  g.moveTo(44, 256); g.lineTo(84, 256); g.lineTo(128, 0); g.lineTo(0, 0);
-  g.closePath();
-  g.fill();
-  g.globalCompositeOperation = 'destination-in';
-  const side = g.createLinearGradient(0, 0, 128, 0);
-  side.addColorStop(0, 'rgba(0,0,0,0)');
-  side.addColorStop(0.3, 'rgba(0,0,0,1)');
-  side.addColorStop(0.7, 'rgba(0,0,0,1)');
-  side.addColorStop(1, 'rgba(0,0,0,0)');
-  g.fillStyle = side;
-  g.fillRect(0, 0, 128, 256);
-  return new THREE.CanvasTexture(c);
-})();
-const beamMat = new THREE.MeshBasicMaterial({
-  map: beamTex, color: 0xfff0d8, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false,
-  polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6,
-});
-SHARED.add(decalGeo).add(glowTex).add(beamTex).add(beamMat);
-
-function addLightDecals(group, color, front) {
-  const glow = new THREE.Mesh(decalGeo, new THREE.MeshBasicMaterial({
-    map: glowTex, color: new THREE.Color(color).multiplyScalar(0.45), transparent: true, blending: THREE.AdditiveBlending,
-    depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6,
-  }));
-  glow.scale.set(3.4, 1, 6.2);
-  glow.position.y = 0.06;
-  glow.renderOrder = 2;
-  const beam = new THREE.Mesh(decalGeo, beamMat);
-  beam.scale.set(11, 1, 24);
-  beam.position.set(0, 0.07, front + 12);
-  beam.renderOrder = 2;
-  group.add(glow, beam);
-}
-
-// Машина: готовая модель, если загружена, иначе процедурная
+// Машина. Перед смотрит в +Z, колёса стоят на y = 0. Размер столкновений у всех моделей одинаковый.
 export function createCar(color, model, look = {}) {
-  if (BMW_MODELS[model]) {
-    const car = createBMW(color, model, look);
-    addLightDecals(car.group, color, car.front);
-    return car;
+  const police = model === 'police', id = models[model] ? model : DEFAULT_MODEL, M = models[id];
+  const group = new THREE.Group(), body = new THREE.Group(), detail = new THREE.Group();
+  group.add(body);
+  let paint = police ? 'white' : PAINTS[look.paint] ? look.paint : DEFAULT_PAINT;
+  const mk = (geo, mat, shadow) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.castShadow = shadow;
+    return m;
+  };
+  const shell = mk(paintGeo(id, 'body', paint), carMat, true);
+  const far = mk(paintGeo(id, 'far', paint), carMat, false);
+  far.visible = false;
+  body.add(shell, detail);
+  group.add(far);
+
+  const wheels = new THREE.InstancedMesh(M.wheel, carMat, 4); // 4 колеса — один вызов отрисовки
+  wheels.castShadow = true;
+  wheels.frustumCulled = false;
+  group.add(wheels);
+
+  const bb = M.body.boundingBox, W = bb.max.x - bb.min.x, H = bb.max.y - bb.min.y;
+  const brake = new THREE.Group();
+  for (const s of [-1, 1]) {
+    const b = mk(unitBox, brakeMat, false);
+    b.scale.set(W * 0.17, 0.08, 0.05);
+    b.position.set(s * W * 0.29, bb.min.y + H * 0.5, bb.min.z - 0.01);
+    brake.add(b);
   }
-  if (model && modelCache[model]) return createModelCar(color, model, look);
-  return createBoxCar(color, look);
+  brake.visible = false;
+  const flames = [-1, 1].map((s) => {
+    const f = mk(flameGeo, flameMat, false);
+    f.position.set(s * 0.4, bb.min.y + 0.18, bb.min.z);
+    f.visible = false;
+    return f;
+  });
+  body.add(brake, ...flames);
+
+  const car = { group, body, shell, far, detail, wheels, brake, flames, wheelR: M.R, hubs: M.wheels, spin: 0, steerA: 0 };
+  const look2 = attachLook({ body: detail }, look, mountsFromBox(bb));
+  car.flag = look2.flag;
+  car.setPlate = look2.setPlate;
+  car.setPaint = (p) => {
+    if (police || !PAINTS[p]) return;
+    paint = p;
+    shell.geometry = paintGeo(id, 'body', p);
+    far.geometry = paintGeo(id, 'far', p);
+  };
+  if (police) {
+    // мигалка поверх маячков модели: ищем, где у крыши самая высокая точка
+    const P = M.body.attributes.position;
+    let z = 0, n = 0;
+    for (let i = 0; i < P.count; i++) if (P.getY(i) > bb.max.y - 0.04) (z += P.getZ(i)), n++;
+    z /= n || 1;
+    car.siren = [0xff2a2a, 0x2a6bff].map((hex, i) => {
+      const l = mk(unitBox, new THREE.MeshBasicMaterial({ color: hex }), false);
+      l.scale.set(0.46, 0.15, 0.34);
+      l.position.set(i ? 0.25 : -0.25, bb.max.y - 0.03, z);
+      l.userData = { on: new THREE.Color(hex), off: new THREE.Color(hex).multiplyScalar(0.25) };
+      body.add(l);
+      return l;
+    });
+  }
+  placeWheels(car);
+  return car;
 }
 
-// Процедурная модель машины. Перед машины смотрит в +Z.
-function createBoxCar(color, look) {
-  const group = new THREE.Group();
-  const body = new THREE.Group();
-  group.add(body);
+// Чем дальше машина, тем она проще: рядом — всё, дальше — без номера и флага, вдали — одна упрощённая сетка
+export function setCarDetail(car, dist) {
+  const far = dist > 55;
+  car.far.visible = far;
+  car.body.visible = car.wheels.visible = !far;
+  car.detail.visible = dist < 13;
+  car.shell.castShadow = car.wheels.castShadow = dist < 35;
+}
 
-  const paint = new THREE.MeshPhysicalMaterial({ color, metalness: 0.55, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.06 });
-  const tailMat = new THREE.MeshStandardMaterial({ color: 0x330000, emissive: 0xff1020, emissiveIntensity: 1.5 });
-  const glowMat = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: new THREE.Color(color), emissiveIntensity: 2.5 });
-
-  body.add(box(new RoundedBoxGeometry(2.0, 0.6, 4.5, 4, 0.22), paint, 0, 0.64, 0));
-  body.add(box(new RoundedBoxGeometry(1.95, 0.3, 1.5, 3, 0.12), paint, 0, 0.92, 1.35));          // капот
-  body.add(box(new RoundedBoxGeometry(1.7, 0.55, 2.1, 4, 0.24), glassMat, 0, 1.13, -0.35));      // кабина
-  body.add(box(new RoundedBoxGeometry(1.56, 0.12, 1.5, 2, 0.05), paint, 0, 1.43, -0.45));        // крыша
-  body.add(box(new THREE.BoxGeometry(1.95, 0.12, 0.35), darkMat, 0, 0.36, 2.2));                 // сплиттер
-  body.add(box(new THREE.BoxGeometry(1.95, 0.08, 0.5), paint, 0, 1.3, -2.05));                    // антикрыло
-  for (const s of [-1, 1]) {
-    body.add(box(new THREE.BoxGeometry(0.08, 0.4, 0.22), darkMat, s * 0.62, 1.08, -2.02));
-    body.add(box(new THREE.BoxGeometry(0.5, 0.14, 0.06), headMat, s * 0.62, 0.74, 2.25, false));
-    body.add(box(new THREE.BoxGeometry(0.56, 0.12, 0.06), tailMat, s * 0.6, 0.8, -2.25, false));
+const wm = new THREE.Matrix4(), wq = new THREE.Quaternion(), we = new THREE.Euler(0, 0, 0, 'YXZ'), wp = new THREE.Vector3(), ws = new THREE.Vector3(1, 1, 1);
+function placeWheels(car) {
+  for (let i = 0; i < 4; i++) {
+    const h = car.hubs[i], right = i % 2 === 1; // FL, FR, BL, BR; правые колёса — то же колесо, развёрнутое наружу
+    we.set(right ? -car.spin : car.spin, (i < 2 ? car.steerA : 0) + (right ? Math.PI : 0), 0);
+    car.wheels.setMatrixAt(i, wm.compose(wp.set(h[0], h[1], h[2]), wq.setFromEuler(we), ws));
   }
-  body.add(box(new THREE.BoxGeometry(1.5, 0.04, 3.4), glowMat, 0, 0.24, 0, false));                // подсветка днища
-
-  const flames = [];
-  for (const s of [-1, 1]) {
-    const f = new THREE.Mesh(flameGeo, flameMat);
-    f.position.set(s * 0.45, 0.45, -2.3);
-    f.visible = false;
-    body.add(f);
-    flames.push(f);
-  }
-
-  const wheels = [];
-  const steer = [];
-  for (const [x, z, front] of [[-0.98, 1.45, 1], [0.98, 1.45, 1], [-0.98, -1.4, 0], [0.98, -1.4, 0]]) {
-    const pivot = new THREE.Group();
-    pivot.position.set(x, 0.4, z);
-    const spin = new THREE.Group();
-    spin.add(box(tireGeo, tireMat, 0, 0, 0));
-    spin.add(box(rimGeo, rimMat, 0, 0, 0, false));
-    pivot.add(spin);
-    group.add(pivot);
-    wheels.push(spin);
-    if (front) steer.push(pivot);
-  }
-  addLightDecals(group, color, 2.25);
-  return attachLook({ group, body, wheels, steer, flames, tailMat, wheelR: 0.4 }, look, mountsFromBox(new THREE.Box3(new THREE.Vector3(-1, 0.25, -2.3), new THREE.Vector3(1, 1.5, 2.3))));
+  car.wheels.instanceMatrix.needsUpdate = true;
 }
 
 // Анимация общих деталей (колёса, огонь нитро, стоп-сигналы)
-// speed — м/с со знаком; угол поворота колеса = путь / радиус (без «обратного вращения»)
+// speed — м/с со знаком; угол поворота колеса = путь / радиус
 export function animateCar(car, dt, speed, steerAngle, boosting, braking) {
-  const spin = (speed / (car.wheelR || 0.4)) * dt;
-  for (const w of car.wheels) w.rotation.x = (w.rotation.x + spin) % (Math.PI * 2);
-  // плавный выворот передних колёс, не больше ~32°
-  const a = Math.max(-0.56, Math.min(0.56, steerAngle));
-  for (const p of car.steer) p.rotation.y += (a - p.rotation.y) * Math.min(1, dt * 14);
-  if (car.flag) car.flag.update(dt, speed);
-  for (const f of car.flames) {
-    f.visible = boosting;
-    if (boosting) f.scale.set(1, 1, 0.7 + Math.random() * 0.7);
+  if (car.body.visible) {
+    car.spin = (car.spin + (speed / car.wheelR) * dt) % (Math.PI * 2);
+    const a = Math.max(-0.56, Math.min(0.56, steerAngle)); // плавный выворот, не больше ~32°
+    car.steerA += (a - car.steerA) * Math.min(1, dt * 14);
+    placeWheels(car);
+    if (car.flag && car.detail.visible) car.flag.update(dt, speed);
+    for (const f of car.flames) {
+      f.visible = boosting;
+      if (boosting) f.scale.set(1, 1, 0.7 + Math.random() * 0.7);
+    }
+    car.brake.visible = !!braking;
   }
-  // стоп-сигналы и задний ход включаются сразу, яркость умеренная (без засвета через bloom)
-  car.tailMat.emissiveIntensity = braking ? 5 : 1.2;
-  if (car.revMat) car.revMat.emissiveIntensity = speed < -0.4 ? 3 : 0;
   suspension(car, dt, speed);
-  if (car.siren) animateSiren(car, performance.now() / 1000);
+  if (car.siren) {
+    const on = (performance.now() / 1000) % 0.5 < 0.25 ? 0 : 1;
+    car.siren.forEach((l, i) => l.material.color.copy(i === on ? l.userData.on : l.userData.off));
+  }
 }
 
 // ---------- подвеска: перенос веса ----------

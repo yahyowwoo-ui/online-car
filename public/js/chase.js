@@ -39,7 +39,7 @@ export class Chase {
     this.phys = new CarPhysics();
     this.phys.reset(track.at(i, role === 'runner' ? 3.5 : -3.5, 0), Math.atan2(t.x, t.z));
     this.phys.proj = track.project(this.phys.pos.x, this.phys.pos.z);
-    const paints = ['black', 'white', 'red', 'blue', 'green', 'frozen'];
+    const paints = ['black', 'white', 'red', 'blue', 'green', 'orange'];
     this.car = createCar(role === 'runner' ? '#2a5bff' : '#ff2a4d', botModel, {
       plate: randomPlate(), flag: 'wave', paint: paints[Math.floor(Math.random() * paints.length)],
     });
@@ -50,7 +50,7 @@ export class Chase {
     const e = this.el;
     e.box.classList.remove('hidden');
     e.box.classList.toggle('cop', role === 'cop');
-    e.role.textContent = role === 'runner' ? 'ВЫ УБЕГАЕТЕ' : 'ВЫ ПОЛИЦИЯ';
+    e.role.textContent = role === 'runner' ? 'Вы убегаете' : 'Вы полиция';
     e.meterBox.classList.toggle('hidden', role !== 'cop');
     this.hud.center(role === 'runner' ? 'ПОГОНЯ!' : 'ВПЕРЁД!', 1400, 'small');
     this.hud.message(
@@ -72,7 +72,7 @@ export class Chase {
     const e = this.el;
     e.box.classList.remove('hidden');
     e.box.classList.toggle('cop', role === 'cop');
-    e.role.textContent = role === 'runner' ? 'ВЫ УБЕГАЕТЕ' : 'ВЫ ПОЛИЦИЯ';
+    e.role.textContent = role === 'runner' ? 'Вы убегаете' : 'Вы полиция';
     e.meterBox.classList.remove('hidden');
     this.hud.message(
       role === 'runner'

@@ -23,6 +23,7 @@ const MAX_SPEED_MS = 95;       // максимум скорости с нитр�
 const MAX_JUMP_M = 25;         // разрешённый «прыжок» — возврат на трассу клавишей R
 const MSG_PER_SEC = 60;        // лимит сообщений от одного игрока
 const SNAPSHOT_HZ = 20;
+const RACE_MAX_MS = 600000;     // гонка не дольше 10 минут: если кто-то не доехал (ушёл, бросил) — комната не зависает
 const CHASE_MS = 150000;       // погоня: столько беглецу нужно продержаться
 const CATCH_DIST_M = 25;       // «поймал» засчитываем, только если полицейский правда рядом
 const ROLES = ['race', 'cop', 'runner'];
@@ -64,6 +65,16 @@ const server = http.createServer((req, res) => {
   } catch {
     res.writeHead(400);
     return res.end();
+  }
+  if (urlPath === '/api/status') {
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({
+      ok: true,
+      uptimeMin: Math.round(process.uptime() / 60),
+      players: [...players.values()].filter((p) => p.joined).length,
+      rooms: rooms.size,
+      selfPing: SELF_URL ? { lastOkMinAgo: lastSelfPing ? Math.round((Date.now() - lastSelfPing) / 60000) : null } : 'off',
+    }));
   }
   if (urlPath === '/api/ping') {
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -234,11 +245,12 @@ function startCountdown(room) {
     slots[p.id] = i;
   });
   broadcast(room, { type: 'countdown', startAt: room.startAt, slots, game: room.game, roles: plan.roles, chaseMs: CHASE_MS });
-  if (room.game === 'chase') {
-    room.chaseTimer = setTimeout(() => {
-      if (room.raceSeq === seq && room.phase === 'race') endChase(room, 'escaped');
-    }, COUNTDOWN_MS + CHASE_MS);
-  }
+  // таймер заезда: погоня — 2,5 мин (беглец ушёл), гонка — не дольше 10 мин (итоги для тех, кто доехал)
+  room.chaseTimer = setTimeout(() => {
+    if (room.raceSeq !== seq || room.phase !== 'race') return;
+    if (room.game === 'chase') endChase(room, 'escaped');
+    else endRace(room);
+  }, COUNTDOWN_MS + (room.game === 'chase' ? CHASE_MS : RACE_MAX_MS));
   broadcast(room, lobbyInfo(room));
   setTimeout(() => {
     if (room.phase === 'countdown' && room.raceSeq === seq) {
@@ -263,6 +275,7 @@ function checkRaceEnd(room) {
 function endRace(room) {
   if (room.phase === 'results' || room.phase === 'lobby') return;
   clearTimeout(room.graceTimer);
+  clearTimeout(room.chaseTimer);
   room.graceTimer = null;
   room.phase = 'results';
   const list = joinedPlayers(room)
@@ -450,9 +463,12 @@ setInterval(() => {
 // Бесплатный Render усыпляет сервер через 15 минут без запросов. Чтобы сайт работал всегда,
 // сервер сам заходит на свой публичный адрес каждые 10 минут (Render передаёт его в RENDER_EXTERNAL_URL).
 const SELF_URL = /^https:\/\/[a-z0-9.-]+$/i.test(process.env.RENDER_EXTERNAL_URL || '') ? process.env.RENDER_EXTERNAL_URL : '';
+let lastSelfPing = 0;
 if (SELF_URL && typeof fetch === 'function') {
   setInterval(() => {
-    fetch(SELF_URL + '/api/ping').catch(() => {});
+    fetch(SELF_URL + '/api/ping')
+      .then((r) => r.ok && (lastSelfPing = Date.now()))
+      .catch(() => {});
   }, 10 * 60 * 1000);
 }
 

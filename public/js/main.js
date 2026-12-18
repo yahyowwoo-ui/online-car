@@ -1140,7 +1140,9 @@ function renderLobby() {
         ? 'Погоня: беглецу нужно продержаться 2,5 мин, полиции — прижать его. Старт, когда все нажмут «Готов».'
         : `Гонка на ${laps} круга. Старт, когда все нажмут «Готов». Пока можно кататься по трассе.`;
   const soloBot = chase.active && !chase.online;
-  $('lobbyPanel').classList.toggle('hidden', !joined || racing || phase === 'results' || soloBot);
+  const lobbyOpen = joined && !racing && phase !== 'results' && !soloBot;
+  $('lobbyPanel').classList.toggle('hidden', !lobbyOpen);
+  document.body.classList.toggle('lobbyOpen', lobbyOpen);
 }
 
 // ================= Игровой цикл =================

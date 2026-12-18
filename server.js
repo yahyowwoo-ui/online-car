@@ -65,6 +65,10 @@ const server = http.createServer((req, res) => {
     res.writeHead(400);
     return res.end();
   }
+  if (urlPath === '/api/ping') {
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+    return res.end('ok');
+  }
   if (urlPath === '/api/lan') {
     // сначала реальные Wi-Fi/Ethernet адреса, виртуальные адаптеры (WSL, Hyper-V, VirtualBox) — в конец
     const ips = [];
@@ -442,6 +446,15 @@ setInterval(() => {
     if (list.length > 1) broadcast(room, { type: 'snap', t, players: list });
   }
 }, 1000 / SNAPSHOT_HZ);
+
+// Бесплатный Render усыпляет сервер через 15 минут без запросов. Чтобы сайт работал всегда,
+// сервер сам заходит на свой публичный адрес каждые 10 минут (Render передаёт его в RENDER_EXTERNAL_URL).
+const SELF_URL = /^https:\/\/[a-z0-9.-]+$/i.test(process.env.RENDER_EXTERNAL_URL || '') ? process.env.RENDER_EXTERNAL_URL : '';
+if (SELF_URL && typeof fetch === 'function') {
+  setInterval(() => {
+    fetch(SELF_URL + '/api/ping').catch(() => {});
+  }, 10 * 60 * 1000);
+}
 
 // отключаем «мёртвые» соединения
 setInterval(() => {

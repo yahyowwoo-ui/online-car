@@ -222,8 +222,17 @@ export class Hud {
     this.el.best.textContent = `ЛУЧШИЙ ${Number.isFinite(bestMs) ? fmtTime(bestMs) : '—'}`;
   }
 
-  setBoard(list) {
-    const key = list.map((p) => `${p.name}|${p.color}|${p.me ? 1 : 0}|${p.place || 0}`).join(';');
+  setBoard(full) {
+    // много игроков: на телефоне — первые 3 места и вы, на ПК — первые 7 и вы (номера мест настоящие)
+    const max = innerHeight < 500 ? 4 : 8;
+    let list = full.map((p, i) => ({ ...p, pos: i + 1 }));
+    if (list.length > max) {
+      const me = list.find((p) => p.me);
+      list = list.slice(0, max - 1);
+      if (me && !list.includes(me)) list.push(me);
+      else if (list.length < max) list.push(full.length > max ? { ...full[max - 1], pos: max } : list[0]);
+    }
+    const key = list.map((p) => `${p.pos}|${p.name}|${p.color}|${p.me ? 1 : 0}|${p.place || 0}`).join(';');
     if (key === this.boardKey) return; // DOM не трогаем, если ничего не поменялось
     this.boardKey = key;
     this.el.board.classList.toggle('hidden', list.length === 0);
@@ -233,7 +242,7 @@ export class Hud {
         if (p.me) li.className = 'me';
         const n = document.createElement('span');
         n.className = 'n';
-        n.textContent = i + 1;
+        n.textContent = p.pos;
         const dot = document.createElement('span');
         dot.className = 'dot';
         dot.style.background = p.color;

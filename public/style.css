@@ -322,3 +322,6 @@ body.swapped.wheelmode #touch .cm { right: calc(200px + env(safe-area-inset-righ
 #bootErr h2 { margin: 0 0 10px; color: var(--y); }
 #bootErr p { line-height: 1.45; }
 #bootErr button { margin-top: 10px; }
+/* много игроков: список лобби прокручивается и не наезжает на таблицу мест */
+#lobbyList { max-height: 30vh; overflow-y: auto; }
+body.touch.lobbyOpen #board { display: none; }

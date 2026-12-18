@@ -977,6 +977,17 @@ net.on('snap', (m) => {
     const r = remotes.get(s.id);
     if (!r) continue;
     s.t = m.t;
+    r.seen = m.t;
+    r.prog = s.prog;
+    r.m = s.m || 0;
+    // у игрока с плохим интернетом новые данные приходят пачками: сервер повторяет старое место.
+    // Повторы не берём, а промежуток между настоящими обновлениями запоминаем — под него подстроится задержка показа.
+    const prev = r.buf[r.buf.length - 1];
+    if (prev && prev.p[0] === s.p[0] && prev.p[2] === s.p[2] && prev.r === s.r && m.t - prev.t < 1500) continue;
+    if (prev) {
+      const gap = Math.min(700, m.t - prev.t);
+      r.late = r.late === undefined || gap > r.late ? gap : r.late + (gap - r.late) * 0.03;
+    }
     r.buf.push(s);
     if (r.buf.length > 40) r.buf.shift();
     r.prog = s.prog;
@@ -1481,7 +1492,15 @@ function sampleRemote(r, t) {
   const a = b[0], c = b[1];
   const pack = (s) => ({ x: s.p[0], y: s.p[1], z: s.p[2], r: s.r, s: s.s, n: s.n, b: s.b });
   if (!c || t <= a.t) return pack(a);
-  if (t >= c.t) return pack(c);
+  if (t >= c.t) {
+    // данные задержались: продолжаем движение по последней скорости (до 0,35 с), а не замираем
+    const e = pack(c), span = (c.t - a.t) / 1000, ahead = Math.min(0.35, (t - c.t) / 1000);
+    if (span > 0.005) {
+      e.x += ((c.p[0] - a.p[0]) / span) * ahead;
+      e.z += ((c.p[2] - a.p[2]) / span) * ahead;
+    }
+    return e;
+  }
   const k = (t - a.t) / (c.t - a.t);
   let dr = c.r - a.r;
   dr = Math.atan2(Math.sin(dr), Math.cos(dr));
@@ -1497,16 +1516,32 @@ function sampleRemote(r, t) {
 }
 
 function updateRemotes(dt, now) {
-  const renderT = now - 120;
   for (const r of remotes.values()) {
     const last = r.buf[r.buf.length - 1];
-    const s = last && now - last.t < 3000 ? sampleRemote(r, renderT) : null;
+    // задержка показа подстраивается под качество связи игрока (от 0,12 до 0,6 с)
+    const renderT = now - Math.max(120, Math.min(700, (r.late || 0) + 60));
+    const s = last && now - (r.seen || last.t) < 3000 ? sampleRemote(r, renderT) : null;
+    const wasShown = r.shown;
     r.shown = !!s;
     r.car.group.visible = r.shown;
     if (!s) continue;
-    r.x = s.x;
-    r.z = s.z;
-    r.yaw = s.r;
+    // плавно догоняем новое место; телепорт только при большом разрыве (возврат на трассу R)
+    const gap = Math.hypot(s.x - (r.x ?? s.x), s.z - (r.z ?? s.z));
+    if (!wasShown || r.x === undefined || gap > 30) {
+      r.x = s.x;
+      r.z = s.z;
+      r.yaw = s.r;
+    } else {
+      const k = 1 - Math.exp(-dt * 14);
+      r.x += (s.x - r.x) * k;
+      r.z += (s.z - r.z) * k;
+      let dy = s.r - r.yaw;
+      dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+      r.yaw += dy * k;
+    }
+    s.x = r.x;
+    s.z = r.z;
+    s.r = r.yaw;
     const pr = track.project(s.x, s.z, r.hint);
     r.hint = pr.i;
     const pitch = -Math.atan(pr.slope * (Math.sin(s.r) * pr.t.x + Math.cos(s.r) * pr.t.z));
@@ -1652,7 +1687,8 @@ function adaptResolution(dt) {
 const clock = new THREE.Clock();
 function frame() {
   requestAnimationFrame(frame);
-  const dt = Math.min(clock.getDelta(), 0.25);
+  // подвисание (телефон, вкладка): шаг не больше 1/15 с — машина не «прыгает» вперёд, а на миг замедляется
+  const dt = Math.min(clock.getDelta(), 1 / 15);
   adaptResolution(dt);
   updateWheel(dt);
   const now = serverNow();

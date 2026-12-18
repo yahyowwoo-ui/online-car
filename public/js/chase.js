@@ -204,7 +204,8 @@ export class Chase {
     }
     // совсем застрял далеко от игрока — тихо возвращаем на середину трассы
     this.lowT = driving && Math.abs(B.fwd) < 3 ? this.lowT + gdt : 0;
-    if (this.lowT > 6 && dist > 60) {
+    // переносим только когда игрок его не видит (далеко и не перед камерой) — чтобы машина не «появлялась» на глазах
+    if (this.lowT > 6 && dist > 90 && !this.inView(P)) {
       this.respawnBot();
       this.lowT = 0;
     }
@@ -312,6 +313,13 @@ export class Chase {
     else this.meter = Math.max(0, this.meter - gdt / 6);
     if (this.meter >= 1) this.arrest();
     return inp;
+  }
+
+  // бот впереди по направлению взгляда игрока (в конусе ~70°) — значит, на экране
+  inView(P) {
+    const B = this.phys;
+    const dx = B.pos.x - P.pos.x, dz = B.pos.z - P.pos.z, d = Math.hypot(dx, dz) || 1;
+    return (dx * Math.sin(P.yaw) + dz * Math.cos(P.yaw)) / d > 0.34 && d < 220;
   }
 
   respawnBot() {

@@ -1,0 +1,21 @@
+{
+  "name": "nitro-rush",
+  "version": "1.0.0",
+  "description": "Онлайн 3D-гонки в браузере (Three.js + Node.js WebSocket)",
+  "main": "server.js",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "online": "node online.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "three": "0.170.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

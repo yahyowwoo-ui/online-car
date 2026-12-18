@@ -1,0 +1,12 @@
+# Хостинг на Render.com (бесплатный тариф): игра + онлайн-сервер WebSocket по адресу https://<имя>.onrender.com
+services:
+  - type: web
+    name: nitro-rush
+    runtime: node
+    plan: free
+    buildCommand: npm install --omit=dev
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "22"

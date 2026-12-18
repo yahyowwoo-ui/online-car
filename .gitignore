@@ -1,0 +1,10 @@
+node_modules/
+tools/
+StuntRally-3.3-windows/
+stuntrally3/
+assets_src/
+car/
+*.zip
+nitro-rush.html
+public/_test.html
+.claude/

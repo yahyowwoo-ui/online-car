@@ -1,0 +1,467 @@
+'use strict';
+// NITRO RUSH — сервер: раздаёт игру и ведёт онлайн-гонку через WebSocket.
+const http = require('http');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { WebSocketServer } = require('ws');
+
+const PORT = Number(process.env.PORT) || 3000;
+// публичный адрес туннеля (npm run online) — тогда приглашение ведёт через интернет
+const PUBLIC_URL = /^https:\/\/[a-z0-9.-]+$/i.test(process.env.PUBLIC_URL || '') ? process.env.PUBLIC_URL : '';
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const THREE_DIR = path.join(__dirname, 'node_modules', 'three');
+
+const LAPS = 3;
+const MAX_PLAYERS = 12;
+const COUNTDOWN_MS = 4000;
+const RESULTS_MS = 10000;
+const FINISH_GRACE_MS = 45000;
+const MIN_RACE_MS = 60000;     // 3 круга по ~1,8 км быстрее минуты физически невозможны
+const TRACK_LEN = 1786;        // длина трассы в метрах (как на клиенте)
+const MAX_SPEED_MS = 95;       // максимум скорости с нитро и слипстримом + запас
+const MAX_JUMP_M = 25;         // разрешённый «прыжок» — возврат на трассу клавишей R
+const MSG_PER_SEC = 60;        // лимит сообщений от одного игрока
+const SNAPSHOT_HZ = 20;
+const CHASE_MS = 150000;       // погоня: столько беглецу нужно продержаться
+const CATCH_DIST_M = 25;       // «поймал» засчитываем, только если полицейский правда рядом
+const ROLES = ['race', 'cop', 'runner'];
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.glb': 'model/gltf-binary',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+};
+
+// ---------- статические файлы ----------
+function resolveFile(urlPath) {
+  let root = PUBLIC_DIR;
+  let rel = urlPath;
+  if (urlPath.startsWith('/vendor/three/')) {
+    root = THREE_DIR;
+    rel = urlPath.slice('/vendor/three'.length);
+  }
+  if (rel === '/') rel = '/index.html';
+  const file = path.normalize(path.join(root, rel));
+  if (!file.startsWith(root + path.sep)) return null; // защита от выхода из папки
+  return file;
+}
+
+const server = http.createServer((req, res) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.writeHead(405);
+    return res.end();
+  }
+  let urlPath;
+  try {
+    urlPath = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+  } catch {
+    res.writeHead(400);
+    return res.end();
+  }
+  if (urlPath === '/api/lan') {
+    // сначала реальные Wi-Fi/Ethernet адреса, виртуальные адаптеры (WSL, Hyper-V, VirtualBox) — в конец
+    const ips = [];
+    for (const [name, list] of Object.entries(os.networkInterfaces()))
+      for (const a of list || []) if (a.family === 'IPv4' && !a.internal) ips.push({ ip: a.address, virt: /vEthernet|WSL|VirtualBox|VMware|Hyper-V|docker/i.test(name) });
+    ips.sort((x, y) => x.virt - y.virt || (y.ip.startsWith('192.168.') - x.ip.startsWith('192.168.')));
+    const list = ips.map((x) => x.ip);
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ ips: list, port: PORT, public: PUBLIC_URL }));
+  }
+  const file = resolveFile(urlPath);
+  if (!file) {
+    res.writeHead(403);
+    return res.end();
+  }
+  fs.readFile(file, (err, data) => {
+    if (err) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      return res.end('Не найдено');
+    }
+    res.writeHead(200, {
+      'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
+      'Cache-Control': 'no-cache',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.end(req.method === 'HEAD' ? undefined : data);
+  });
+});
+
+// ---------- комнаты: друзья заходят по ссылке ?room=КОД ----------
+const MAX_CONN = 200;
+const wss = new WebSocketServer({ server, maxPayload: 4096 });
+const players = new Map();
+const rooms = new Map();
+let nextId = 1;
+
+const isNum = (v, lim) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) < lim;
+const cleanName = (v) =>
+  String(v ?? '')
+    .replace(/[\u0000-\u001f\u007f<>]/g, '')
+    .trim()
+    .slice(0, 16) || 'Гонщик';
+const cleanColor = (v, fallback) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : fallback);
+const cleanRoom = (v) => {
+  const c = String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+  return c.length >= 3 ? c : 'MAIN';
+};
+
+// внешний вид машины: цвет кузова, номер и флаг — те же правила, что в public/js/plates.js
+const REGIONS = ['01', '02', '03', '04', '05', '06', '07', '08', '09'];
+function cleanLook(v) {
+  const l = v && typeof v === 'object' ? v : {};
+  const paint = typeof l.paint === 'string' && /^[a-z]{1,10}$/.test(l.paint) ? l.paint : 'grey';
+  const flag = ['wave', 'emblem', 'none'].includes(l.flag) ? l.flag : 'wave';
+  const p = l.plate && typeof l.plate === 'object' ? l.plate : {};
+  let plate;
+  if (p.style === 'custom') {
+    const text = String(p.text ?? '').toUpperCase().replace(/[^A-Z0-9А-ЯЁ -]/g, '').replace(/\s+/g, ' ').trim().slice(0, 9);
+    plate = { style: 'custom', text: text || 'NITRO' };
+  } else {
+    plate = {
+      style: 'tj',
+      num: String(p.num ?? '').replace(/\D/g, '').slice(0, 4).padStart(4, '0'),
+      ser: String(p.ser ?? '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 2).padEnd(2, 'A'),
+      reg: REGIONS.includes(p.reg) ? p.reg : '01',
+    };
+  }
+  return { paint, flag, plate };
+}
+
+function getRoom(code) {
+  let r = rooms.get(code);
+  if (!r) {
+    r = { code, players: new Set(), phase: 'lobby', game: 'race', startAt: 0, raceSeq: 0, finishOrder: [], graceTimer: null, chaseTimer: null };
+    rooms.set(code, r);
+  }
+  return r;
+}
+
+function joinedPlayers(room) {
+  return [...room.players].filter((p) => p.joined);
+}
+
+function send(p, msg) {
+  if (p.ws.readyState === 1) p.ws.send(JSON.stringify(msg));
+}
+
+function broadcast(room, msg) {
+  const data = JSON.stringify(msg);
+  for (const p of room.players) if (p.joined && p.ws.readyState === 1) p.ws.send(data);
+}
+
+function lobbyInfo(room) {
+  return {
+    type: 'lobby',
+    room: room.code,
+    phase: room.phase,
+    startAt: room.startAt,
+    laps: LAPS,
+    game: room.phase === 'lobby' ? planRoles(joinedPlayers(room)).game : room.game,
+    chaseMs: CHASE_MS,
+    players: joinedPlayers(room).map((p) => ({
+      id: p.id,
+      name: p.name,
+      color: p.color,
+      model: p.model,
+      look: p.look,
+      role: p.role,
+      ready: p.ready,
+      racing: p.racing,
+      finished: p.finished,
+      place: p.place,
+      time: p.time,
+    })),
+  };
+}
+
+function checkAllReady(room) {
+  if (room.phase !== 'lobby') return;
+  const list = joinedPlayers(room);
+  if (list.length > 0 && list.every((p) => p.ready)) startCountdown(room);
+}
+
+// Кто есть кто: если хоть один выбрал погоню — играем погоню, остальные дополняют меньшую сторону.
+function planRoles(list) {
+  const roles = {};
+  if (list.length < 2 || list.every((p) => p.role === 'race')) {
+    for (const p of list) roles[p.id] = 'race';
+    return { game: 'race', roles };
+  }
+  const cops = list.filter((p) => p.role === 'cop');
+  const runners = list.filter((p) => p.role === 'runner');
+  for (const p of list) {
+    if (p.role !== 'race') continue;
+    (runners.length <= cops.length ? runners : cops).push(p);
+  }
+  if (!cops.length) cops.push(runners.shift());
+  if (!runners.length) runners.push(cops.pop());
+  for (const p of cops) roles[p.id] = 'cop';
+  for (const p of runners) roles[p.id] = 'runner';
+  return { game: 'chase', roles };
+}
+
+function startCountdown(room) {
+  room.phase = 'countdown';
+  room.raceSeq++;
+  const seq = room.raceSeq;
+  room.startAt = Date.now() + COUNTDOWN_MS;
+  room.finishOrder = [];
+  const plan = planRoles(joinedPlayers(room));
+  room.game = plan.game;
+  clearTimeout(room.chaseTimer);
+  const slots = {};
+  joinedPlayers(room).forEach((p, i) => {
+    p.gameRole = plan.roles[p.id];
+    p.caught = false;
+    p.dist = 0;
+    p.lastAt = 0;
+    p.racing = true;
+    p.finished = false;
+    p.place = 0;
+    p.time = null;
+    slots[p.id] = i;
+  });
+  broadcast(room, { type: 'countdown', startAt: room.startAt, slots, game: room.game, roles: plan.roles, chaseMs: CHASE_MS });
+  if (room.game === 'chase') {
+    room.chaseTimer = setTimeout(() => {
+      if (room.raceSeq === seq && room.phase === 'race') endChase(room, 'escaped');
+    }, COUNTDOWN_MS + CHASE_MS);
+  }
+  broadcast(room, lobbyInfo(room));
+  setTimeout(() => {
+    if (room.phase === 'countdown' && room.raceSeq === seq) {
+      room.phase = 'race';
+      broadcast(room, lobbyInfo(room));
+    }
+  }, COUNTDOWN_MS);
+}
+
+function checkRaceEnd(room) {
+  if (room.phase !== 'race' && room.phase !== 'countdown') return;
+  if (room.game === 'chase') {
+    const list = joinedPlayers(room).filter((p) => p.racing);
+    if (!list.some((p) => p.gameRole === 'cop')) endChase(room, 'escaped');
+    else if (!list.some((p) => p.gameRole === 'runner' && !p.caught)) endChase(room, 'caught');
+    return;
+  }
+  const left = joinedPlayers(room).filter((p) => p.racing && !p.finished);
+  if (left.length === 0) endRace(room);
+}
+
+function endRace(room) {
+  if (room.phase === 'results' || room.phase === 'lobby') return;
+  clearTimeout(room.graceTimer);
+  room.graceTimer = null;
+  room.phase = 'results';
+  const list = joinedPlayers(room)
+    .filter((p) => p.racing)
+    .sort((a, b) => (a.place || 99) - (b.place || 99))
+    .map((p) => ({ id: p.id, name: p.name, color: p.color, place: p.place || null, time: p.time }));
+  broadcast(room, { type: 'results', list });
+  broadcast(room, lobbyInfo(room));
+  scheduleReset(room);
+}
+
+function endChase(room, result) {
+  if (room.phase === 'results' || room.phase === 'lobby') return;
+  clearTimeout(room.chaseTimer);
+  room.phase = 'results';
+  broadcast(room, { type: 'chaseEnd', result, time: Date.now() - room.startAt });
+  broadcast(room, lobbyInfo(room));
+  scheduleReset(room);
+}
+
+function scheduleReset(room) {
+  const seq = room.raceSeq;
+  setTimeout(() => {
+    if (room.raceSeq !== seq || !rooms.has(room.code)) return;
+    room.phase = 'lobby';
+    for (const p of room.players) {
+      p.ready = false;
+      p.racing = false;
+      p.finished = false;
+      p.place = 0;
+      p.time = null;
+      p.caught = false;
+    }
+    broadcast(room, lobbyInfo(room));
+  }, RESULTS_MS);
+}
+
+function handle(p, m) {
+  const room = p.room;
+  switch (m.type) {
+    case 'join': {
+      if (p.joined) return;
+      const r = getRoom(cleanRoom(m.room));
+      if (joinedPlayers(r).length >= MAX_PLAYERS) {
+        send(p, { type: 'full' });
+        return;
+      }
+      p.name = cleanName(m.name);
+      p.color = cleanColor(m.color, p.color);
+      p.model = typeof m.model === 'string' && /^[a-z0-9-]{1,24}$/.test(m.model) ? m.model : 'race';
+      p.look = cleanLook(m.look);
+      p.role = ROLES.includes(m.role) ? m.role : 'race';
+      p.joined = true;
+      p.room = r;
+      r.players.add(p);
+      send(p, { type: 'welcome', id: p.id, serverTime: Date.now(), laps: LAPS, room: r.code });
+      broadcast(r, lobbyInfo(r));
+      break;
+    }
+    case 'ping': {
+      if (isNum(m.c, 1e15)) send(p, { type: 'pong', c: m.c, s: Date.now() });
+      break;
+    }
+    case 'ready': {
+      if (!p.joined || room.phase !== 'lobby') return;
+      const t = Date.now();
+      if (t - (p.lastReady || 0) < 300) return; // не чаще 3 раз в секунду
+      p.lastReady = t;
+      p.ready = !!m.value;
+      broadcast(room, lobbyInfo(room));
+      checkAllReady(room);
+      break;
+    }
+    case 'state': {
+      if (!p.joined) return;
+      if (!Array.isArray(m.p) || m.p.length !== 3 || !m.p.every((v) => isNum(v, 1e4))) return;
+      if (!isNum(m.r, 1e4) || !isNum(m.s, MAX_SPEED_MS) || !isNum(m.prog, 1e7)) return;
+      const now = Date.now();
+      // проверка скорости во время гонки: телепорт дальше разрешённого — отклоняем
+      if (room.phase === 'race' && p.racing && p.state && p.lastAt) {
+        const dt = Math.max(0.02, (now - p.lastAt) / 1000);
+        const d = Math.hypot(m.p[0] - p.state.p[0], m.p[2] - p.state.p[2]);
+        if (d > MAX_SPEED_MS * dt + MAX_JUMP_M) return;
+        if (d <= MAX_SPEED_MS * dt + 2) p.dist += d; // респаун в пройденный путь не идёт
+      }
+      p.lastAt = now;
+      p.state = { p: m.p, r: m.r, s: m.s, prog: m.prog, n: m.n ? 1 : 0, b: m.b ? 1 : 0 };
+      if (isNum(m.m, 1.01) && m.m > 0) p.state.m = Math.round(m.m * 100) / 100;
+      break;
+    }
+    case 'role': {
+      if (!p.joined || room.phase !== 'lobby' || !ROLES.includes(m.value)) return;
+      p.role = m.value;
+      broadcast(room, lobbyInfo(room));
+      break;
+    }
+    case 'caught': {
+      // беглец сам сообщает, что его зажали; проверяем, что полицейский действительно рядом
+      if (room.phase !== 'race' || room.game !== 'chase' || p.gameRole !== 'runner' || p.caught || !p.state) return;
+      const near = joinedPlayers(room).some(
+        (c) => c.gameRole === 'cop' && c.racing && c.state && Math.hypot(c.state.p[0] - p.state.p[0], c.state.p[2] - p.state.p[2]) < CATCH_DIST_M
+      );
+      if (!near) return;
+      p.caught = true;
+      broadcast(room, { type: 'caught', id: p.id });
+      checkRaceEnd(room);
+      break;
+    }
+    case 'finish': {
+      if (room.phase !== 'race' || room.game === 'chase' || !p.racing || p.finished) return;
+      const time = Date.now() - room.startAt;
+      if (time < MIN_RACE_MS) return;
+      if (p.dist < TRACK_LEN * LAPS * 0.85) return; // реально проехал почти всю дистанцию
+      p.finished = true;
+      p.time = time;
+      room.finishOrder.push(p.id);
+      p.place = room.finishOrder.length;
+      broadcast(room, { type: 'finished', id: p.id, time, place: p.place });
+      broadcast(room, lobbyInfo(room));
+      if (room.finishOrder.length === 1) room.graceTimer = setTimeout(() => endRace(room), FINISH_GRACE_MS);
+      checkRaceEnd(room);
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+wss.on('connection', (ws) => {
+  if (players.size >= MAX_CONN) {
+    ws.close(1013, 'Сервер заполнен');
+    return;
+  }
+  const id = nextId++;
+  const p = {
+    ws, id, name: 'Гонщик', color: '#ff2d55', role: 'race', gameRole: 'race', caught: false, joined: false, ready: false, room: null,
+    racing: false, finished: false, place: 0, time: null, state: null, alive: true,
+  };
+  players.set(id, p);
+
+  ws.on('pong', () => (p.alive = true));
+  let bucket = MSG_PER_SEC, lastFill = Date.now();
+  ws.on('message', (raw) => {
+    const t = Date.now();
+    bucket = Math.min(MSG_PER_SEC, bucket + ((t - lastFill) / 1000) * MSG_PER_SEC);
+    lastFill = t;
+    if (bucket < 1) return; // слишком часто — сообщение отбрасываем
+    bucket -= 1;
+    let m;
+    try {
+      m = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (m && typeof m.type === 'string' && (p.joined || m.type === 'join' || m.type === 'ping')) handle(p, m);
+  });
+  ws.on('close', () => {
+    players.delete(id);
+    const room = p.room;
+    if (!p.joined || !room) return;
+    room.players.delete(p);
+    if (room.players.size === 0) {
+      clearTimeout(room.graceTimer);
+      clearTimeout(room.chaseTimer);
+      rooms.delete(room.code);
+      return;
+    }
+    broadcast(room, { type: 'left', id });
+    broadcast(room, lobbyInfo(room));
+    checkRaceEnd(room);
+    checkAllReady(room);
+  });
+});
+
+// снимки положения всех машин — каждой комнате свои
+setInterval(() => {
+  const t = Date.now();
+  for (const room of rooms.values()) {
+    const list = [];
+    for (const p of room.players) if (p.joined && p.state) list.push({ id: p.id, ...p.state });
+    if (list.length > 1) broadcast(room, { type: 'snap', t, players: list });
+  }
+}, 1000 / SNAPSHOT_HZ);
+
+// отключаем «мёртвые» соединения
+setInterval(() => {
+  for (const p of players.values()) {
+    if (!p.alive) {
+      p.ws.terminate();
+      continue;
+    }
+    p.alive = false;
+    p.ws.ping();
+  }
+}, 10000);
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`\n  NITRO RUSH запущен!\n`);
+  console.log(`  На этом компьютере:  http://localhost:${PORT}`);
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const a of list || []) {
+      if (a.family === 'IPv4' && !a.internal) console.log(`  В локальной сети:    http://${a.address}:${PORT}`);
+    }
+  }
+  console.log('');
+});

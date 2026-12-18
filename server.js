@@ -238,6 +238,7 @@ function startCountdown(room) {
     p.caught = false;
     p.dist = 0;
     p.budget = 0;
+    p.rejects = 0;
     p.lastAt = 0;
     p.racing = true;
     p.finished = false;
@@ -361,8 +362,16 @@ function handle(p, m) {
       if (room.phase === 'race' && p.racing && p.state && p.lastAt) {
         const dt = Math.max(0, (now - p.lastAt) / 1000);
         p.budget = Math.min(MAX_SPEED_MS * 3, (p.budget || 0) + MAX_SPEED_MS * dt + 2);
-        const d = Math.hypot(m.p[0] - p.state.p[0], m.p[2] - p.state.p[2]);
-        if (d > p.budget + MAX_JUMP_M) return; // телепорт — отклоняем
+        let d = Math.hypot(m.p[0] - p.state.p[0], m.p[2] - p.state.p[2]);
+        if (d > p.budget + MAX_JUMP_M) {
+          // телепорт — отклоняем; но если игрок «застрял» в отказах полсекунды (сбой связи),
+          // принимаем новое место без зачёта пути, чтобы его машина не замерла у остальных
+          p.rejects = (p.rejects || 0) + 1;
+          if (p.rejects < 10) return;
+          p.budget = 0;
+          d = 0;
+        }
+        p.rejects = 0;
         if (d <= p.budget) {
           p.dist += d;
           p.budget -= d;

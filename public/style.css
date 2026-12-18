@@ -325,3 +325,8 @@ body.swapped.wheelmode #touch .cm { right: calc(200px + env(safe-area-inset-righ
 /* много игроков: список лобби прокручивается и не наезжает на таблицу мест */
 #lobbyList { max-height: 30vh; overflow-y: auto; }
 body.touch.lobbyOpen #board { display: none; }
+
+/* победитель в итогах */
+.winner { margin: 0 0 14px; font-size: clamp(20px, 5vw, 30px); font-weight: 800; letter-spacing: 1px; text-transform: uppercase;
+  color: var(--y); text-shadow: 0 0 18px rgba(252,238,10,.55); }
+.winner:empty { display: none; }

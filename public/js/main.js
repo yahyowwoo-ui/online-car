@@ -840,7 +840,7 @@ $('playBtn').onclick = async () => {
   try {
     await net.connect();
   } catch {
-    $('menuErr').textContent = 'Не удалось подключиться к серверу';
+    $('menuErr').textContent = 'Не удалось подключиться к серверу. Проверьте интернет и нажмите «Играть» ещё раз (первый запуск сайта может занять до минуты).';
     btn.disabled = false;
     delete btn.dataset.busy;
     return;
@@ -982,22 +982,59 @@ net.on('caught', (m) => {
   }
 });
 net.on('chaseEnd', (m) => {
-  if (!chase.online) return;
-  if (chase.role === 'cop') chase.endOnline(m.result === 'caught' ? 'arrested' : 'lost');
-  else chase.endOnline(m.result === 'escaped' ? 'escaped' : 'caught');
+  // кто победил: полиция (всех поймали) или беглецы, которых не поймали
+  const ids = Object.keys(onlineRoles).map(Number);
+  const winners = m.result === 'caught' ? ids.filter((id) => onlineRoles[id] === 'cop') : ids.filter((id) => onlineRoles[id] === 'runner' && !caughtIds.has(id));
+  const names = winners.map(nameOf).join(', ');
+  const winText = m.result === 'caught' ? `🏆 Полиция побеждает: ${names}` : `🏆 ${names} ${winners.length > 1 ? 'побеждают — ушли от погони!' : 'побеждает — ушёл от погони!'}`;
+  if (chase.online) {
+    if (chase.role === 'cop') chase.endOnline(m.result === 'caught' ? 'arrested' : 'lost');
+    else chase.endOnline(m.result === 'escaped' ? 'escaped' : 'caught');
+  }
+  // итоги погони — после замедленного повтора, чтобы не закрывать его
+  setTimeout(() => {
+    if (phase !== 'results') return;
+    $('resTitle').textContent = 'Итоги погони';
+    $('resWinner').textContent = names ? winText : '';
+    $('resTable').replaceChildren(
+      ...ids.map((id) => {
+        const tr = document.createElement('tr');
+        if (id === myId) tr.className = 'me';
+        const a = document.createElement('td');
+        a.textContent = winners.includes(id) ? '🏆' : '';
+        const b = document.createElement('td');
+        b.textContent = nameOf(id);
+        const c = document.createElement('td');
+        c.textContent = onlineRoles[id] === 'cop' ? 'полиция' : caughtIds.has(id) ? 'пойман' : 'ушёл';
+        tr.append(a, b, c);
+        return tr;
+      })
+    );
+    $('results').classList.remove('hidden');
+  }, 4600);
 });
+
+// ник игрока по id (свой, из машин на трассе или из лобби)
+function nameOf(id) {
+  if (id === myId) return myName;
+  const r = remotes.get(id);
+  if (r) return r.name;
+  const p = lobbyPlayers.find((x) => x.id === id);
+  return p ? p.name : 'Игрок';
+}
 
 net.on('finished', (m) => {
   if (m.id === myId) {
     myPlace = m.place;
-    hud.center(`ФИНИШ! ${m.place} МЕСТО`, 5000, 'small');
+    hud.center(m.place === 1 ? 'ВЫ ПОБЕДИЛИ!' : `ФИНИШ! ${m.place} МЕСТО`, 5000, 'small');
   } else {
     const r = remotes.get(m.id);
     if (r) {
       r.finished = true;
       r.place = m.place;
     }
-    hud.message(`${r ? r.name : 'Игрок'} финишировал ${m.place}-м — ${fmtTime(m.time)}`);
+    if (m.place === 1) hud.center(`${nameOf(m.id).toUpperCase()} ПОБЕЖДАЕТ!`, 3500, 'small');
+    hud.message(`${nameOf(m.id)} финишировал ${m.place}-м — ${fmtTime(m.time)}`);
   }
 });
 
@@ -1020,6 +1057,9 @@ net.on('results', (m) => {
       return tr;
     })
   );
+  const win = m.list.find((p) => p.place === 1);
+  $('resTitle').textContent = 'Результаты гонки';
+  $('resWinner').textContent = win ? `🏆 ${win.name} побеждает!` : 'Никто не доехал до финиша';
   $('results').classList.remove('hidden');
   hud.center('');
 });
@@ -1376,11 +1416,14 @@ function computeDraft() {
   return best;
 }
 
+// места в гонке по id — для подписей на карте («1 YAHYO», «2 ALI»)
+let placeById = new Map();
 function computeStandings() {
   const list = [];
-  if (racing) list.push({ name: myName, color: myColor, prog: myProg, place: myPlace, me: true });
-  for (const r of remotes.values()) if (r.racing) list.push({ name: r.name, color: r.color, prog: r.prog, place: r.place || 0 });
+  if (racing) list.push({ id: myId, name: myName, color: myColor, prog: myProg, place: myPlace, me: true });
+  for (const [id, r] of remotes) if (r.racing) list.push({ id, name: r.name, color: r.color, prog: r.prog, place: r.place || 0 });
   list.sort((a, b) => (a.place && b.place ? a.place - b.place : a.place ? -1 : b.place ? 1 : b.prog - a.prog));
+  placeById = game === 'race' && (racing || phase === 'race') ? new Map(list.map((p, i) => [p.id, i + 1])) : new Map();
   return list;
 }
 
@@ -1619,10 +1662,11 @@ function frame() {
   hitFx *= Math.exp(-dt * 5);
   if (joined) {
     const cars = [];
-    for (const r of remotes.values()) if (r.shown) cars.push({ x: r.x, z: r.z, color: r.color });
+    const label = (id, name) => (placeById.has(id) ? `${placeById.get(id)} ${name}` : name);
+    for (const [id, r] of remotes) if (r.shown) cars.push({ x: r.x, z: r.z, color: r.color, name: label(id, r.name) });
     const bot = chase.mapDot();
     if (bot) cars.push(bot);
-    if (myCar) cars.push({ x: phys.pos.x, z: phys.pos.z, color: myColor, me: true, yaw: phys.yaw });
+    if (myCar) cars.push({ x: phys.pos.x, z: phys.pos.z, color: myColor, me: true, yaw: phys.yaw, name: label(myId, myName) });
     hud.drawMap(cars);
   }
   if (highQuality) composer.render();

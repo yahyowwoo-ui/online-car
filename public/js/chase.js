@@ -465,7 +465,7 @@ export class Chase {
 
   mapDot() {
     if (!this.active || this.online) return null;
-    return { x: this.phys.pos.x, z: this.phys.pos.z, color: this.role === 'runner' ? '#2a5bff' : '#ff2a4d' };
+    return { x: this.phys.pos.x, z: this.phys.pos.z, color: this.role === 'runner' ? '#2a5bff' : '#ff2a4d', name: this.role === 'runner' ? 'ПОЛИЦИЯ' : 'БЕГЛЕЦ' };
   }
 }
 

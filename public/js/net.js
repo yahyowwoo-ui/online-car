@@ -10,7 +10,16 @@ export class Net {
     return new Promise((resolve, reject) => {
       const proto = location.protocol === 'https:' ? 'wss' : 'ws';
       const ws = (this.ws = new WebSocket(`${proto}://${location.host}`));
+      // сеть «зависла» (плохой Wi-Fi, школьный прокси) — не ждём вечно
+      const timer = setTimeout(() => {
+        if (this.open) return;
+        reject(new Error('timeout'));
+        try {
+          ws.close();
+        } catch {}
+      }, 15000);
       ws.onopen = () => {
+        clearTimeout(timer);
         this.open = true;
         resolve();
       };

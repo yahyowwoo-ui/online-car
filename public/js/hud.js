@@ -134,6 +134,26 @@ export class Hud {
         g.stroke();
       }
     }
+    // ники над точками: свой — жёлтым, остальные — цветом машины
+    g.font = `700 ${Math.round(10 * k)}px system-ui, sans-serif`;
+    g.textAlign = 'center';
+    g.textBaseline = 'bottom';
+    g.lineJoin = 'round';
+    for (const c of cars) {
+      if (!c.name) continue;
+      const t = c.name.length > 11 ? c.name.slice(0, 10) + '…' : c.name;
+      // карта круглая: подпись сдвигаем внутрь круга, чтобы номер места и ник не обрезались
+      const W = this.map.width, H = this.map.height, half = g.measureText(t).width / 2 + 3 * k;
+      let z = this.tz(c.z) - (c.me ? 10 : 6.5) * k;
+      z = Math.max(18 * k, Math.min(H - 6 * k, z));
+      const dy = Math.abs(z - H / 2), r = Math.sqrt(Math.max(0, (H / 2) ** 2 - dy * dy)) * 0.92;
+      const x = Math.max(W / 2 - r + half, Math.min(W / 2 + r - half, this.tx(c.x)));
+      g.lineWidth = 3 * k;
+      g.strokeStyle = 'rgba(0,0,0,.85)';
+      g.strokeText(t, x, z);
+      g.fillStyle = c.me ? YELLOW : c.color;
+      g.fillText(t, x, z);
+    }
   }
 
   // Сегментный прибор: внешняя дуга — скорость, внутренняя — обороты с красной зоной

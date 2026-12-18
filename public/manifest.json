@@ -1,0 +1,9 @@
+{
+  "name": "NITRO RUSH",
+  "short_name": "NITRO RUSH",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#07040e",
+  "theme_color": "#07040e"
+}

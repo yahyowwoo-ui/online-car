@@ -4,6 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#07040e">
+  <!-- iPhone/Android: с экрана «Домой» игра открывается во весь экран, как приложение -->
+  <link rel="manifest" href="/manifest.json">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="NITRO RUSH">
   <title>NITRO RUSH — онлайн 3D-гонки</title>
   <link rel="stylesheet" href="/style.css">
   <script type="importmap">
@@ -19,6 +25,7 @@
   <canvas id="game"></canvas>
 
   <div id="hud" class="hidden">
+    <div id="topBtns"><button id="setBtn" type="button" title="Настройки">⚙</button><button id="fsBtn" type="button" title="Полный экран">⛶</button></div>
     <div id="raceInfo" class="hidden">
       <div id="pos"><span id="posNum">1</span><span id="posOf">/1</span></div>
       <div id="lap">LAP <b id="lapNum">1</b>/<span id="lapTotal">3</span></div>
@@ -49,10 +56,24 @@
     <div id="touch" class="hidden">
       <div class="tl"><b data-k="KeyA">◀</b><b data-k="KeyD">▶</b></div>
       <div class="tr"><b data-k="KeyT" class="n">N₂O</b><b data-k="Space" class="d">⟲</b><b data-k="KeyS" class="br">■</b><b data-k="KeyW" class="gas">▲</b></div>
+      <div id="wheel" class="hidden" aria-label="Руль"><svg viewBox="-50 -50 100 100"><circle r="44" fill="none" stroke="currentColor" stroke-width="8"/><circle r="9" fill="currentColor"/><path d="M-40 4 L-9 2 M40 4 L9 2 M0 9 L0 40" stroke="currentColor" stroke-width="8" stroke-linecap="round"/><rect x="-4" y="-50" width="8" height="10" fill="#fcee0a"/></svg></div>
       <b data-k="KeyR" class="rs">R</b>
       <b data-k="KeyC" class="rs cm">👁</b>
     </div>
-    <div id="help"><kbd>W</kbd> газ <kbd>S</kbd> тормоз <kbd>A</kbd><kbd>D</kbd> руль <kbd>Пробел</kbd> ручник <kbd>T</kbd> нитро <kbd>R</kbd> на трассу <kbd>C</kbd> камера <kbd>M</kbd> звук <kbd>Q</kbd> графика <kbd>Esc</kbd> меню</div>
+    <div id="help"><kbd>W</kbd> газ <kbd>S</kbd> тормоз <kbd>A</kbd><kbd>D</kbd> руль <kbd>Пробел</kbd> ручник <kbd>T</kbd> нитро <kbd>R</kbd> на трассу <kbd>C</kbd> камера <kbd>M</kbd> звук <kbd>Q</kbd> графика <kbd>F</kbd> весь экран <kbd>Esc</kbd> меню</div>
+  </div>
+
+  <div id="settings" class="panel hidden">
+    <h3>Настройки</h3>
+    <div class="opt" id="ctlRow"><span>Управление</span>
+      <div class="seg" id="ctlSeg"><button type="button" data-v="buttons">Кнопки</button><button type="button" data-v="wheel">Руль</button></div></div>
+    <div class="opt" id="sideRow"><span>Руль / кнопки поворота</span>
+      <div class="seg" id="sideSeg"><button type="button" data-v="left">Слева</button><button type="button" data-v="right">Справа</button></div></div>
+    <div class="opt" id="sensRow"><span>Чувствительность руля <b id="sensVal"></b></span><input id="sens" type="range" min="0.5" max="2" step="0.1"></div>
+    <div class="opt"><span>Звук</span><div class="seg" id="sndSeg"><button type="button" data-v="on">Вкл</button><button type="button" data-v="off">Выкл</button></div></div>
+    <button id="fsBtn2" type="button" class="ghost">Полный экран</button>
+    <p class="hint" id="fsHint"></p>
+    <button id="setClose" type="button">Готово</button>
   </div>
 
   <div id="rotate">Поверните телефон горизонтально</div>

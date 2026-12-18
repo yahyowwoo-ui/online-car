@@ -340,6 +340,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Escape') location.reload();
   if (e.code === 'KeyR') respawn();
   if (e.code === 'KeyC') camMode ^= 1;
+  if (e.code === 'KeyF') toggleFullscreen();
   if (e.code === 'KeyM') hud.message(engine.toggleMute() ? 'Звук выключен' : 'Звук включён', 1500);
   if (e.code === 'KeyQ') {
     highQuality = !highQuality;
@@ -350,6 +351,7 @@ addEventListener('keydown', (e) => {
 addEventListener('keyup', (e) => (keys[e.code] = false));
 const releaseKeys = () => {
   for (const k in keys) keys[k] = false;
+  for (const r of touchButtons) r();
   for (const b of document.querySelectorAll('#touch b.on')) b.classList.remove('on');
 };
 addEventListener('blur', releaseKeys);
@@ -357,21 +359,25 @@ document.addEventListener('visibilitychange', () => {
   releaseKeys();
   clock.getDelta(); // после возврата во вкладку не накапливаем большой шаг времени
 });
-const readInput = () => ({
-  up: keys.KeyW || keys.ArrowUp,
-  down: keys.KeyS || keys.ArrowDown,
-  left: keys.KeyA || keys.ArrowLeft,
-  right: keys.KeyD || keys.ArrowRight,
-  handbrake: keys.Space,
-  nitro: keys.KeyT || keys.ShiftLeft || keys.ShiftRight, // нитро: T (или Shift)
-});
+const readInput = () => {
+  const inp = {
+    up: keys.KeyW || keys.ArrowUp,
+    down: keys.KeyS || keys.ArrowDown,
+    left: keys.KeyA || keys.ArrowLeft,
+    right: keys.KeyD || keys.ArrowRight,
+    handbrake: keys.Space,
+    nitro: keys.KeyT || keys.ShiftLeft || keys.ShiftRight, // нитро: T (или Shift)
+  };
+  // экранный руль — плавный (аналоговый) поворот; клавиши, если нажаты, важнее
+  if (!inp.left && !inp.right && wheelSteer !== 0) inp.steer = wheelSteer;
+  return inp;
+};
 
 // сенсорные кнопки (телефон/планшет)
 const touchButtons = [];
 const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
-if (isTouch && matchMedia('(pointer: coarse)').matches) {
-  document.body.classList.add('touch');
-  $('touch').classList.remove('hidden');
+const isPhone = isTouch && matchMedia('(pointer: coarse)').matches;
+{
   for (const b of document.querySelectorAll('#touch b')) {
     const k = b.dataset.k;
     // каждая кнопка помнит свои пальцы: отпустили все — клавиша отпущена
@@ -412,6 +418,155 @@ if (isTouch && matchMedia('(pointer: coarse)').matches) {
 // iPhone: не увеличиваем страницу щипком и двойным тапом во время игры
 document.addEventListener('gesturestart', (e) => e.preventDefault());
 document.addEventListener('dblclick', (e) => e.preventDefault());
+
+// ================= Настройки: управление, руль, звук, полный экран =================
+// ПК — клавиатура. Телефон (Android и iPhone одинаково): игрок сам выбирает «Кнопки» (◀ ▶) или «Руль»
+// и сторону экрана для руля/поворотов. Выбор запоминается на устройстве.
+const settings = {
+  ctl: localStorage.getItem('nr_ctl'),
+  side: localStorage.getItem('nr_side') === 'right' ? 'right' : 'left',
+  sens: Number(localStorage.getItem('nr_sens')) || 1,
+};
+if (!isPhone) settings.ctl = 'keys';
+else if (!['buttons', 'wheel'].includes(settings.ctl)) settings.ctl = 'buttons';
+settings.sens = Math.min(2, Math.max(0.5, settings.sens));
+
+const WHEEL_MAX = 2.4; // полный поворот руля ≈ 135°
+const wheelEl = $('wheel');
+let wheelSteer = 0, wheelAng = 0, wheelHeld = null;
+const wheelAngle = (e) => {
+  const r = wheelEl.getBoundingClientRect();
+  return Math.atan2(e.clientY - (r.top + r.height / 2), e.clientX - (r.left + r.width / 2));
+};
+wheelEl.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  try {
+    wheelEl.setPointerCapture(e.pointerId);
+  } catch {}
+  wheelHeld = { id: e.pointerId, last: wheelAngle(e) };
+  wheelEl.classList.add('on');
+});
+wheelEl.addEventListener('pointermove', (e) => {
+  if (!wheelHeld || e.pointerId !== wheelHeld.id) return;
+  e.preventDefault();
+  const a = wheelAngle(e);
+  let d = a - wheelHeld.last;
+  d = Math.atan2(Math.sin(d), Math.cos(d));
+  wheelHeld.last = a;
+  wheelAng = Math.max(-WHEEL_MAX, Math.min(WHEEL_MAX, wheelAng + d));
+});
+const wheelUp = (e) => {
+  if (!wheelHeld || e.pointerId !== wheelHeld.id) return;
+  wheelHeld = null;
+  wheelEl.classList.remove('on');
+};
+for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) wheelEl.addEventListener(ev, wheelUp);
+touchButtons.push(() => {
+  wheelHeld = null;
+  wheelEl.classList.remove('on');
+});
+function updateWheel(dt) {
+  if (!wheelHeld) wheelAng *= Math.exp(-dt * 9); // отпустили — руль сам возвращается в центр
+  if (Math.abs(wheelAng) < 0.002) wheelAng = 0;
+  const v = (-wheelAng / WHEEL_MAX) * settings.sens;
+  wheelSteer = settings.ctl === 'wheel' && Math.abs(v) > 0.03 ? Math.max(-1, Math.min(1, v)) : 0;
+  wheelEl.firstElementChild.style.transform = `rotate(${wheelAng}rad)`;
+}
+
+// полный экран: Android и ПК — сразу; iPhone не умеет — там через «На экран Домой»
+const fsRoot = document.documentElement;
+const canFs = !!(fsRoot.requestFullscreen || fsRoot.webkitRequestFullscreen);
+const standalone = matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches || navigator.standalone === true;
+const isFs = () => !!(document.fullscreenElement || document.webkitFullscreenElement) || standalone;
+async function toggleFullscreen(silent) {
+  try {
+    if (document.fullscreenElement || document.webkitFullscreenElement) {
+      await (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+    } else if (canFs) {
+      if (fsRoot.requestFullscreen) await fsRoot.requestFullscreen({ navigationUI: 'hide' });
+      else fsRoot.webkitRequestFullscreen();
+      if (isPhone) await screen.orientation?.lock?.('landscape').catch(() => {});
+    } else if (!silent && !standalone) {
+      openSettings(true);
+    }
+  } catch {}
+}
+$('fsHint').textContent = standalone
+  ? 'Игра открыта во весь экран.'
+  : canFs
+    ? 'Клавиша F или кнопка справа вверху — во весь экран и обратно.'
+    : 'На iPhone: «Поделиться» → «На экран Домой». Запускайте игру с этой иконки — она откроется во весь экран, как приложение.';
+$('fsBtn2').classList.toggle('hidden', !canFs);
+$('fsBtn').classList.toggle('hidden', standalone);
+
+function applyControls() {
+  const onScreen = settings.ctl !== 'keys';
+  document.body.classList.toggle('touch', onScreen);
+  document.body.classList.toggle('wheelmode', settings.ctl === 'wheel');
+  document.body.classList.toggle('swapped', onScreen && settings.side === 'right');
+  $('ctlRow').classList.toggle('hidden', !isPhone);
+  $('sideRow').classList.toggle('hidden', !isPhone);
+  for (const b of $('sideSeg').children) b.classList.toggle('on', b.dataset.v === settings.side);
+  $('touch').classList.toggle('hidden', !onScreen);
+  wheelEl.classList.toggle('hidden', settings.ctl !== 'wheel');
+  for (const b of $('ctlSeg').children) b.classList.toggle('on', b.dataset.v === settings.ctl);
+  $('sensRow').classList.toggle('hidden', settings.ctl !== 'wheel');
+  $('sens').value = settings.sens;
+  $('sensVal').textContent = '×' + settings.sens.toFixed(1);
+  for (const b of $('sndSeg').children) b.classList.toggle('on', (b.dataset.v === 'off') === !!engine.muted);
+}
+function openSettings(show) {
+  $('settings').classList.toggle('hidden', !show);
+  if (show) applyControls();
+}
+$('setBtn').onclick = (e) => {
+  e.currentTarget.blur();
+  openSettings($('settings').classList.contains('hidden'));
+};
+$('fsBtn').onclick = (e) => {
+  e.currentTarget.blur();
+  toggleFullscreen();
+};
+$('fsBtn2').onclick = (e) => {
+  e.currentTarget.blur();
+  toggleFullscreen();
+};
+$('setClose').onclick = (e) => {
+  e.currentTarget.blur();
+  openSettings(false);
+};
+$('ctlSeg').onclick = (e) => {
+  const v = e.target.dataset && e.target.dataset.v;
+  if (!v || e.target.disabled) return;
+  e.target.blur();
+  settings.ctl = v;
+  localStorage.setItem('nr_ctl', v);
+  releaseKeys();
+  applyControls();
+  onResize();
+};
+$('sideSeg').onclick = (e) => {
+  const v = e.target.dataset && e.target.dataset.v;
+  if (!v) return;
+  e.target.blur();
+  settings.side = v;
+  localStorage.setItem('nr_side', v);
+  releaseKeys();
+  applyControls();
+};
+$('sens').oninput = (e) => {
+  settings.sens = Number(e.target.value);
+  localStorage.setItem('nr_sens', String(settings.sens));
+  applyControls();
+};
+$('sndSeg').onclick = (e) => {
+  const v = e.target.dataset && e.target.dataset.v;
+  if (!v) return;
+  e.target.blur();
+  if ((v === 'off') !== !!engine.muted) engine.toggleMute();
+  applyControls();
+};
+applyControls();
 
 // Возврат на трассу: не во время отсчёта, и не в чужую машину (ищем свободное место назад по трассе)
 function respawn() {
@@ -679,12 +834,7 @@ $('playBtn').onclick = async () => {
   btn.dataset.busy = '1';
   $('menuErr').textContent = 'Подключение…';
   engine.start();
-  if (document.body.classList.contains('touch')) {
-    try {
-      await document.documentElement.requestFullscreen?.({ navigationUI: 'hide' });
-      await screen.orientation?.lock?.('landscape');
-    } catch {}
-  }
+  if (isPhone && !isFs()) await toggleFullscreen(true);
   try {
     await net.connect();
   } catch {
@@ -1445,6 +1595,7 @@ function frame() {
   requestAnimationFrame(frame);
   const dt = Math.min(clock.getDelta(), 0.25);
   adaptResolution(dt);
+  updateWheel(dt);
   const now = serverNow();
   const ts = chase.active ? chase.timeScale : 1;
   if (joined && myCar) {

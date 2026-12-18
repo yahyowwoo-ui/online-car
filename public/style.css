@@ -277,3 +277,40 @@ html, body { overscroll-behavior: none; touch-action: manipulation; }
   body.touch #nitroBar { width: 80px; }
   body.touch #chaseHud { top: auto; bottom: calc(8px + env(safe-area-inset-bottom)); }
 }
+
+/* кнопки настроек и полного экрана */
+#topBtns { position: absolute; top: calc(244px + env(safe-area-inset-top)); right: calc(16px + env(safe-area-inset-right)); display: flex; gap: 8px; pointer-events: auto; }
+#topBtns button { width: 46px; height: 46px; padding: 0; font-size: 22px; letter-spacing: 0; color: var(--c); background: var(--bg);
+  border: 1px solid var(--line); }
+@media (max-height: 500px) { #topBtns { top: calc(132px + env(safe-area-inset-top)); right: calc(10px + env(safe-area-inset-right)); }
+  #topBtns button { width: 40px; height: 40px; font-size: 19px; } }
+#settings { left: 50%; top: 50%; bottom: auto; transform: translate(-50%, -50%); width: min(380px, 92vw); max-height: 92dvh; overflow: auto; z-index: 40; }
+#settings .opt { margin-bottom: 12px; }
+#settings .opt > span { display: block; font-size: 13px; letter-spacing: 1px; margin-bottom: 6px; opacity: .85; }
+#settings .seg { display: flex; gap: 6px; }
+#settings .seg button { padding: 9px 4px; font-size: 12px; letter-spacing: 1px; background: rgba(255,255,255,.08); color: #fff; }
+#settings .seg button.on { background: var(--y); color: #05030a; }
+#settings .seg button:disabled { display: none; }
+#settings input[type=range] { width: 100%; accent-color: var(--y); }
+#settings #fsBtn2 { margin-bottom: 4px; }
+#settings #setClose { margin-top: 12px; }
+@media (max-height: 500px) { body.touch #settings { padding: 10px 14px; } #settings .opt { margin-bottom: 8px; } }
+/* экранный руль */
+#wheel { position: absolute; left: calc(18px + env(safe-area-inset-left)); bottom: calc(16px + env(safe-area-inset-bottom));
+  width: 170px; height: 170px; color: rgba(0,229,255,.85); pointer-events: auto; touch-action: none; filter: drop-shadow(0 0 8px rgba(0,229,255,.5)); }
+#wheel svg { width: 100%; height: 100%; display: block; }
+#wheel.on { color: var(--y); }
+body.wheelmode #touch .tl { display: none; }
+body.wheelmode #touch .rs { left: calc(200px + env(safe-area-inset-left)); bottom: calc(84px + env(safe-area-inset-bottom)); }
+body.wheelmode #touch .cm { left: calc(200px + env(safe-area-inset-left)); bottom: calc(20px + env(safe-area-inset-bottom)); }
+@media (max-height: 500px) { #wheel { width: 140px; height: 140px; } body.wheelmode #touch .rs, body.wheelmode #touch .cm { left: calc(168px + env(safe-area-inset-left)); } }
+
+/* руль/повороты справа, газ и тормоз слева */
+body.swapped #touch .tl { left: auto; right: calc(20px + env(safe-area-inset-right)); }
+body.swapped #touch .tr { right: auto; left: calc(20px + env(safe-area-inset-left)); }
+body.swapped #wheel { left: auto; right: calc(18px + env(safe-area-inset-right)); }
+body.swapped #touch .rs { left: auto; right: calc(20px + env(safe-area-inset-right)); }
+body.swapped #touch .cm { left: auto; right: calc(84px + env(safe-area-inset-right)); }
+body.swapped.wheelmode #touch .rs { right: calc(200px + env(safe-area-inset-right)); }
+body.swapped.wheelmode #touch .cm { right: calc(200px + env(safe-area-inset-right)); }
+@media (max-height: 500px) { body.swapped.wheelmode #touch .rs, body.swapped.wheelmode #touch .cm { right: calc(168px + env(safe-area-inset-right)); } }

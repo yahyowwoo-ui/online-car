@@ -301,6 +301,8 @@ function showRoom() {
 showRoom();
 
 // ссылка-приглашение: на этом компьютере подставляем адрес в локальной сети
+// постоянный адрес игры в интернете (Render)
+const ONLINE_SITE = 'https://online-car.onrender.com';
 async function inviteLink() {
   let origin = location.origin;
   // сервер запущен через туннель (npm run online) — даём интернет-адрес; иначе с localhost — адрес в Wi-Fi сети
@@ -1038,7 +1040,7 @@ $('inviteBtn').onclick = async (e) => {
   } catch {}
   const local = /^(\d+\.){3}\d+$/.test(new URL(link).hostname);
   hud.message(
-    (copied ? 'Ссылка скопирована: ' : 'Ссылка: ') + link + (local ? ' — друг должен быть в той же Wi-Fi сети' : ''),
+    (copied ? 'Ссылка скопирована: ' : 'Ссылка: ') + link + (local ? ' — работает только в той же Wi-Fi сети. Для игры через интернет откройте ' + ONLINE_SITE : ''),
     9000
   );
 };
@@ -1625,3 +1627,4 @@ function frame() {
   else renderer.render(scene, camera);
 }
 frame();
+window.__nrReady = true; // игра запустилась — экран ошибки больше не нужен

@@ -42,7 +42,7 @@ let html = fs.readFileSync(path.join(pub, 'index.html'), 'utf8');
 html = html.replace(/<link rel="stylesheet"[^>]*>/, () => `<style>\n${css}\n</style>`);
 html = html.replace(/<script type="importmap">[\s\S]*?<\/script>/, '');
 html = html.replace(
-  /<script type="module" src="\/js\/main\.js"><\/script>/,
+  /<script src="\/dist\/game\.js"><\/script>/,
   () => `<script>window.__ASSETS=${JSON.stringify(assets)};</script>\n<script type="module">\n${js}\n</script>`
 );
 const out = path.join(root, 'nitro-rush.html');

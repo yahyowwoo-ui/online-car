@@ -12,14 +12,6 @@
   <meta name="apple-mobile-web-app-title" content="NITRO RUSH">
   <title>NITRO RUSH — онлайн 3D-гонки</title>
   <link rel="stylesheet" href="/style.css">
-  <script type="importmap">
-    {
-      "imports": {
-        "three": "/vendor/three/build/three.module.js",
-        "three/addons/": "/vendor/three/examples/jsm/"
-      }
-    }
-  </script>
 </head>
 <body>
   <canvas id="game"></canvas>
@@ -165,6 +157,36 @@
     </div>
   </div>
 
-  <script type="module" src="/js/main.js"></script>
+  <div id="bootErr" class="hidden"><div class="card"><h2>Игра не запустилась</h2><p id="bootMsg"></p>
+    <p class="hint">Если вы открыли ссылку в WhatsApp, Telegram или Instagram: нажмите ⋯ (или ↗) и выберите «Открыть в браузере» — Safari или Chrome.</p>
+    <button id="bootCopy" type="button">Скопировать ссылку</button><button id="bootReload" type="button" class="ghost">Обновить</button></div></div>
+  <!-- если игра не стартовала — показываем понятную причину, а не чёрный экран -->
+  <script>
+    (function () {
+      var shown = false;
+      function show(msg) {
+        if (shown || window.__nrReady) return;
+        shown = true;
+        document.getElementById('bootMsg').textContent = msg;
+        document.getElementById('bootErr').classList.remove('hidden');
+      }
+      window.__nrBootFail = show;
+      try {
+        var c = document.createElement('canvas');
+        if (!(c.getContext('webgl2') || c.getContext('webgl'))) show('Этот браузер не поддерживает 3D-графику (WebGL). Откройте игру в Safari или Chrome.');
+      } catch (e) { show('Этот браузер не поддерживает 3D-графику (WebGL).'); }
+      window.addEventListener('error', function (e) {
+        show('Ошибка запуска: ' + (e.message || 'скрипт не загрузился') + '. Попробуйте обновить страницу или открыть её в Safari или Chrome.');
+      }, true);
+      setTimeout(function () { show('Игра долго загружается. Проверьте интернет и обновите страницу.'); }, 25000);
+      document.getElementById('bootReload').onclick = function () { location.reload(); };
+      document.getElementById('bootCopy').onclick = function () {
+        var u = location.href;
+        if (navigator.clipboard) navigator.clipboard.writeText(u).then(function () { document.getElementById('bootCopy').textContent = 'Скопировано'; }, function () { prompt('Скопируйте ссылку:', u); });
+        else prompt('Скопируйте ссылку:', u);
+      };
+    })();
+  </script>
+  <script src="/dist/game.js"></script>
 </body>
 </html>

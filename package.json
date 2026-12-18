@@ -6,7 +6,8 @@
   "private": true,
   "scripts": {
     "start": "node server.js",
-    "online": "node online.js"
+    "online": "node online.js",
+    "build": "node scripts/build-web.mjs"
   },
   "engines": {
     "node": ">=18"

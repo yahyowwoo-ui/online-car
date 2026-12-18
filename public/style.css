@@ -314,3 +314,11 @@ body.swapped #touch .cm { left: auto; right: calc(84px + env(safe-area-inset-rig
 body.swapped.wheelmode #touch .rs { right: calc(200px + env(safe-area-inset-right)); }
 body.swapped.wheelmode #touch .cm { right: calc(200px + env(safe-area-inset-right)); }
 @media (max-height: 500px) { body.swapped.wheelmode #touch .rs, body.swapped.wheelmode #touch .cm { right: calc(168px + env(safe-area-inset-right)); } }
+
+/* экран ошибки запуска (вместо чёрного экрана) */
+#bootErr { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; padding: 16px;
+  background: rgba(3,2,8,.94); }
+#bootErr.hidden { display: none; }
+#bootErr h2 { margin: 0 0 10px; color: var(--y); }
+#bootErr p { line-height: 1.45; }
+#bootErr button { margin-top: 10px; }

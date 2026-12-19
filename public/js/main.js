@@ -9,7 +9,7 @@ import { cleanPlate, randomPlate, cleanFlag, drawPlate, REGIONS } from './plates
 import { Net } from './net.js';
 import { Hud, fmtTime } from './hud.js';
 import { EngineAudio } from './audio.js';
-import { Smoke, SkidMarks, Sparks, SpeedLines } from './effects.js';
+import { Smoke, SkidMarks, Sparks, SpeedLines, SpeedBlur } from './effects.js';
 import { Chase } from './chase.js';
 
 const $ = (id) => document.getElementById(id);
@@ -72,6 +72,9 @@ const skids = new SkidMarks(scene);
 const sparks = new Sparks(scene);
 scene.add(camera); // полоски скорости привязаны к камере
 const speedLines = new SpeedLines(camera);
+const speedBlur = new SpeedBlur();
+// выключено в системе «меньше движения» — по умолчанию без размытия; выбор в настройках важнее
+let blurOn = (localStorage.getItem('nr_blur') || (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'off' : 'on')) === 'on';
 let driftPts = 0, driftIdle = 0, crashCd = 0, wasBoosting = false;
 let skidDist = 0, smokeAcc = 0, sparkAcc = 0;
 
@@ -408,6 +411,7 @@ function applyControls() {
   $('sensRow').classList.toggle('hidden', settings.ctl !== 'wheel');
   $('sens').value = settings.sens;
   $('sensVal').textContent = '×' + settings.sens.toFixed(1);
+  for (const b of $('blurSeg').children) b.classList.toggle('on', (b.dataset.v === 'on') === blurOn);
   for (const b of $('gfxSeg').children) b.classList.toggle('on', b.dataset.v === quality);
   for (const b of $('sndSeg').children) b.classList.toggle('on', (b.dataset.v === 'off') === !!engine.muted);
 }
@@ -477,6 +481,14 @@ function setQuality(v) {
   applyQuality();
   applyControls();
 }
+$('blurSeg').onclick = (e) => {
+  const v = e.target.dataset && e.target.dataset.v;
+  if (!v) return;
+  e.target.blur();
+  blurOn = v === 'on';
+  localStorage.setItem('nr_blur', v);
+  applyControls();
+};
 $('gfxSeg').onclick = (e) => {
   const v = e.target.dataset && e.target.dataset.v;
   if (!v) return;
@@ -1831,6 +1843,9 @@ function frame() {
     hud.drawMap(cars);
   }
   renderer.render(scene, camera);
+  // на низкой графике (и когда «Авто» её включило) размытия нет
+  const fast = Math.min(1, Math.max(0, (Math.abs(phys.fwd) - 34) / 28));
+  if (blurOn && highQuality && joined) speedBlur.render(renderer, dt, chase.cine ? 0 : fast * 0.6 + (phys.boosting ? 0.4 : 0));
 }
 frame();
 window.__nrReady = true; // игра запустилась — экран ошибки больше не нужен

@@ -90,10 +90,22 @@ export class Sparks {
 // Гранёный дым из-под колёс и пыль с обочины: не больше 40 кусков на всех, один вызов отрисовки
 export class Smoke {
   constructor(scene, count = 40) {
-    const geo = new THREE.IcosahedronGeometry(1, 0);
+    const geo = new THREE.IcosahedronGeometry(1, 1);
+    this.fade = new THREE.InstancedBufferAttribute(new Float32Array(count), 1);
+    this.fade.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('aFade', this.fade);
     const mat = new THREE.MeshLambertMaterial({
-      flatShading: true, transparent: true, opacity: 0.42, depthWrite: false, emissive: 0xffffff, emissiveIntensity: 0.34,
+      flatShading: true, transparent: true, opacity: 0.62, depthWrite: false, emissive: 0xffffff, emissiveIntensity: 0.34,
     });
+    // мягкий дым: к краям клуба прозрачность плавно спадает, грани видны только внутри
+    mat.onBeforeCompile = (s) => {
+      s.vertexShader = s.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float aFade;\nvarying float vFade;\nvarying vec3 vRound;\nvarying vec3 vEye;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvFade = aFade;\nvRound = normalize((modelViewMatrix * instanceMatrix * vec4(position, 0.0)).xyz);\nvEye = -mvPosition.xyz;');
+      s.fragmentShader = s.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying float vFade;\nvarying vec3 vRound;\nvarying vec3 vEye;')
+        .replace('#include <opaque_fragment>', 'float soft = max(dot(normalize(vRound), normalize(vEye)), 0.0);\ndiffuseColor.a *= vFade * soft * soft;\n#include <opaque_fragment>');
+    };
     this.mesh = new THREE.InstancedMesh(geo, mat, count);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.frustumCulled = false;
@@ -121,7 +133,7 @@ export class Smoke {
     s.v.set(vx * 0.12 + (Math.random() - 0.5) * 2, 0.9 + Math.random() * 1.1, vz * 0.12 + (Math.random() - 0.5) * 2);
     s.life = 0;
     s.max = 0.9 + Math.random() * 0.5;
-    s.size = 0.55 + Math.random() * 0.45;
+    s.size = 0.75 + Math.random() * 0.55;
     this.mesh.setColorAt(i, this.col.set(color));
     this.mesh.instanceColor.needsUpdate = true;
     this.mesh.visible = true;
@@ -147,11 +159,13 @@ export class Smoke {
       s.p.addScaledVector(s.v, dt);
       s.v.multiplyScalar(slow);
       const t = s.life / s.max;
-      // быстро раздувается, в конце сжимается до нуля — без прозрачных «облаков»
-      const k = s.size * (0.35 + t * 1.15) * (t > 0.7 ? (1 - t) / 0.3 : 1);
+      // раздувается и тает
+      const k = s.size * (0.4 + t * 1.5);
+      this.fade.array[i] = Math.min(1, t * 8) * (1 - t);
       this.mesh.setMatrixAt(i, this.m.compose(s.p, s.q, this.s.set(k, k * 0.85, k)));
     }
     this.mesh.visible = any;
+    this.fade.needsUpdate = true;
     this.mesh.instanceMatrix.needsUpdate = true;
   }
 }
@@ -182,5 +196,56 @@ export class SpeedLines {
       this.mesh.setMatrixAt(i, this.m);
     }
     this.mesh.instanceMatrix.needsUpdate = true;
+  }
+}
+
+// Размытие на скорости: готовый кадр копируется и «растягивается» от центра к краям.
+// Середина экрана (машина и дорога впереди) остаётся чёткой. Когда скорость мала, не стоит ничего.
+export class SpeedBlur {
+  constructor() {
+    this.k = 0;
+    this.size = new THREE.Vector2();
+    this.tex = null;
+    this.mat = new THREE.ShaderMaterial({
+      transparent: true, depthTest: false, depthWrite: false, toneMapped: false,
+      uniforms: { map: { value: null }, k: { value: 0 }, c: { value: new THREE.Vector2(0.5, 0.5) } },
+      vertexShader: 'varying vec2 u; void main() { u = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      fragmentShader: `
+        uniform sampler2D map; uniform float k; uniform vec2 c; varying vec2 u;
+        void main() {
+          vec2 d = u - c;
+          float edge = smoothstep(0.2, 0.62, length(d * vec2(1.0, 0.85)));
+          float a = edge * min(1.0, k * 2.5);
+          if (a < 0.01) discard;
+          // сдвиг начала отсчёта от точки к точке убирает «полосы» между копиями
+          float n = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+          vec3 s = vec3(0.0);
+          for (int i = 0; i < 8; i++) s += texture2D(map, u - d * (float(i) + n) / 8.0 * 0.2 * k * edge).rgb;
+          gl_FragColor = vec4(s / 8.0, a);
+        }`,
+    });
+    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.mat);
+    quad.frustumCulled = false;
+    this.scene = new THREE.Scene();
+    this.scene.add(quad);
+    this.cam = new THREE.Camera();
+  }
+  // want — нужная сила 0..1
+  render(renderer, dt, want) {
+    this.k += (want - this.k) * Math.min(1, dt * 5);
+    if (this.k < 0.03) return;
+    renderer.getDrawingBufferSize(this.size);
+    if (!this.tex || this.tex.image.width !== this.size.x || this.tex.image.height !== this.size.y) {
+      if (this.tex) this.tex.dispose();
+      this.tex = new THREE.FramebufferTexture(this.size.x, this.size.y);
+      this.tex.minFilter = this.tex.magFilter = THREE.LinearFilter;
+      this.mat.uniforms.map.value = this.tex;
+    }
+    renderer.copyFramebufferToTexture(this.tex);
+    this.mat.uniforms.k.value = this.k;
+    const auto = renderer.autoClear;
+    renderer.autoClear = false;
+    renderer.render(this.scene, this.cam);
+    renderer.autoClear = auto;
   }
 }

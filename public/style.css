@@ -108,6 +108,17 @@ input[type=range] { height: 32px; padding: 0; background: none; accent-color: va
 #nitroFill { height: 100%; width: 100%; background: var(--acc); border-radius: 4px; transition: width .1s; }
 #nitroBar.on #nitroFill { background: var(--white); }
 #nitroBar.lock #nitroFill { opacity: .45; }
+/* силы: две ячейки и полоса прочности справа от скорости */
+#powers { position: absolute; left: calc(50% + 128px); bottom: calc(16px + var(--sb)); display: grid; grid-template-columns: 64px 48px; gap: 8px; align-items: end; }
+#powers span { display: flex; align-items: center; justify-content: center; width: 48px; height: 48px; background: var(--glass); border-radius: var(--r); box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .16); }
+#powers span:first-child { width: 64px; height: 64px; }
+#powers span.full { box-shadow: inset 0 0 0 3px currentColor; }
+#powers svg { width: 60%; height: 60%; }
+#hpBar { grid-column: 1 / -1; height: 12px; padding: 2px; background: var(--navy); border-radius: 6px; }
+#hpFill { height: 100%; width: 100%; background: var(--white); border-radius: 4px; transition: width .2s; }
+#hpBar.low #hpFill { background: var(--acc); }
+#mapPick { position: absolute; right: calc(24px + var(--sr)); bottom: calc(24px + var(--sb)); margin: 0; background: var(--navy); }
+#mapPick button { padding: 4px 16px; white-space: nowrap; }
 #lights { position: absolute; top: calc(24px + var(--st)); left: 50%; transform: translateX(-50%); display: flex; gap: 8px; padding: 12px; background: var(--navy); border-radius: var(--r); }
 #lights i { width: 40px; height: 40px; border-radius: 50%; background: var(--navy2); }
 #lights i.on { background: var(--acc); }
@@ -179,7 +190,13 @@ kbd { min-width: 32px; padding: 4px 8px; font: inherit; text-align: center; colo
 body:not(.hints) #touch em { display: none; }
 #touch .tl { position: absolute; left: calc(24px + var(--sl)); bottom: calc(24px + var(--sb)); display: flex; gap: 16px; }
 #touch .tl b { width: 88px; height: 88px; }
-#touch .tr { position: absolute; right: calc(24px + var(--sr)); bottom: calc(24px + var(--sb)); display: grid; grid-template: "n d" auto "br gas" auto / 72px 96px; gap: 8px 16px; align-items: center; justify-items: center; }
+#touch .tr { position: absolute; right: calc(24px + var(--sr)); bottom: calc(24px + var(--sb)); display: grid; grid-template: "pw ." auto "n d" auto "br gas" auto / 72px 96px; gap: 8px 16px; align-items: center; justify-items: center; }
+#touch .pw { grid-area: pw; width: 72px; height: 72px; }
+#touch .pw.lock { opacity: .35; }
+body:not(.powersOn) #touch .pw { display: none; }
+body.touch #powers { left: calc(50% + 96px); grid-template-columns: 48px; }
+body.touch #powers span { display: none; }
+body.touch #powers { width: 96px; left: 50%; transform: translateX(-50%); bottom: calc(96px + var(--sb)); grid-template-columns: 1fr; }
 #touch .n { grid-area: n; } #touch .d { grid-area: d; } #touch .br { grid-area: br; } #touch .gas { grid-area: gas; }
 #touch .n, #touch .br { width: 72px; height: 72px; }
 #touch .d, #touch .gas { width: 96px; height: 80px; border-radius: 40px; }
@@ -187,12 +204,12 @@ body:not(.hints) #touch em { display: none; }
 #touch .n.lock { opacity: .45; }
 /* автогаз: кнопка газа не нужна, дрифт — самый большой, под большим пальцем */
 body.autogas #touch .gas { display: none; }
-body.autogas #touch .tr { grid-template: ". n" auto "br d" auto / 72px 112px; }
+body.autogas #touch .tr { grid-template: "pw n" auto "br d" auto / 72px 112px; }
 body.autogas #touch .d { width: 112px; height: 112px; border-radius: 50%; }
 body.autogas #touch .d svg { width: 48px; height: 48px; }
 body.autogas.hints #touch .tr { gap: 24px 16px; }
 body.autogas #touch .d em { top: auto; bottom: -22px; }
-body.autogas.swapped #touch .tr { grid-template: "n ." auto "d br" auto / 112px 72px; }
+body.autogas.swapped #touch .tr { grid-template: "n pw" auto "d br" auto / 112px 72px; }
 #touch .rs { position: absolute; left: calc(24px + var(--sl)); bottom: calc(128px + var(--sb)); width: 48px; height: 48px; }
 #touch .rs svg { width: 24px; height: 24px; }
 #touch .cm { left: calc(88px + var(--sl)); }

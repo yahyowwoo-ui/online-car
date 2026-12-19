@@ -1,6 +1,9 @@
 import * as THREE from 'three';
-import { Track, WALL } from './track.js';
+import { Track, WALL, MAPS, cleanMap } from './track.js';
 import { World } from './world.js';
+import { City, makeEnv } from './city.js';
+import { PowerFx, Trails, ICONS } from './powerfx.js';
+import { POWERS, SLOTS } from './powers.js';
 import {
   createCar, animateCar, setCarDetail, makeLabel, disposeCar, CarPhysics, MAX_SPEED, CAR_MODELS, loadCarModels,
   PAINTS, POLICE_MODELS, CAR_SPECS, DEFAULT_MODEL, DEFAULT_PAINT, paintHex,
@@ -29,7 +32,11 @@ const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.3, 32
 
 // одно солнце + мягкий свет неба; живые тени отбрасывают только машины рядом с игроком
 const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(48), THREE.MathUtils.degToRad(215));
-scene.add(new THREE.HemisphereLight(0xdcecff, 0xb0ab94, 1.8));
+const hemi = new THREE.HemisphereLight(0xdcecff, 0xb0ab94, 1.8);
+scene.add(hemi);
+// в городе — один живой свет: ближайший фонарь, он «пробегает» по кузову
+const lampLight = new THREE.PointLight(0xffb45a, 0, 30, 1.2);
+scene.add(lampLight);
 const sun = new THREE.DirectionalLight(0xfff0d2, 2.8);
 sun.castShadow = true;
 const SHADOW_R = 34, SHADOW_PX = 1024;
@@ -63,13 +70,17 @@ function onResize() {
 addEventListener('resize', onResize);
 
 // ================= Мир =================
-const track = new Track();
-const world = new World(track, scene, sunDir);
+// выбранная карта запоминается; в чужой комнате карту задаёт тот, кто её создал
+let selMap = localStorage.getItem('nr_map') ? cleanMap(localStorage.getItem('nr_map')) : 'city';
+const track = new Track(selMap);
+const worlds = {};
+let world = null, mapId = '';
 const hud = new Hud();
-hud.initMap(track);
 const smoke = new Smoke(scene);
 const skids = new SkidMarks(scene);
 const sparks = new Sparks(scene);
+const powerFx = new PowerFx(track, scene, sparks);
+const trails = new Trails(scene);
 scene.add(camera); // полоски скорости привязаны к камере
 const speedLines = new SpeedLines(camera);
 const speedBlur = new SpeedBlur();
@@ -77,6 +88,42 @@ const speedBlur = new SpeedBlur();
 let blurOn = (localStorage.getItem('nr_blur') || (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'off' : 'on')) === 'on';
 let driftPts = 0, driftIdle = 0, crashCd = 0, wasBoosting = false;
 let skidDist = 0, smokeAcc = 0, sparkAcc = 0;
+
+// ---- карта: трасса, мир, свет, небо, отражения ----
+const LOOK = {
+  city: { fog: [0x141a38, 70, 620], hemi: [0x7f96d8, 0x2a2233, 1.5], sun: [0x9fb6ff, 1.1], smoke: 0.1, bloom: 0.85 },
+  day: { fog: [0xa9dcf8, 260, 1500], hemi: [0xdcecff, 0xb0ab94, 1.8], sun: [0xfff0d2, 2.8], smoke: 0.34, bloom: 0 },
+};
+function setMap(id) {
+  if (id === mapId) return;
+  mapId = id;
+  if (track.map !== id) track.load(id);
+  if (!worlds[id]) {
+    const g = new THREE.Group();
+    worlds[id] = { group: g, env: makeEnv(renderer, id === 'city'), world: id === 'city' ? new City(track, g) : new World(track, g, sunDir) };
+    scene.add(g);
+  }
+  for (const k in worlds) worlds[k].group.visible = k === id;
+  world = worlds[id].world;
+  scene.environment = worlds[id].env;
+  const L = LOOK[id];
+  scene.fog.color.set(L.fog[0]);
+  scene.fog.near = L.fog[1];
+  scene.fog.far = L.fog[2];
+  hemi.color.set(L.hemi[0]);
+  hemi.groundColor.set(L.hemi[1]);
+  hemi.intensity = L.hemi[2];
+  sun.color.set(L.sun[0]);
+  sun.intensity = L.sun[1];
+  smoke.mesh.material.emissiveIntensity = L.smoke;
+  lampLight.intensity = 0;
+  hud.initMap(track);
+  powerFx.load();
+  powerFx.group.visible = false;
+  ghostBest = null;
+  ghostRec = [];
+  document.body.dataset.map = id;
+}
 
 // ---- призрак лучшего круга ----
 let ghostRec = [], ghostBest = null, ghostCar = null, ghostAcc = 0;
@@ -128,6 +175,9 @@ function onLapDone(lapMs) {
   }
   ghostRec = [];
 }
+setMap(selMap);
+// вывески перерисовываем, когда загрузится шрифт
+document.fonts.load('800 20px NR', 'Дa').then(() => Object.values(worlds).forEach((w) => w.world.redraw && w.world.redraw()), () => {});
 const engine = new EngineAudio();
 const net = new Net();
 // режим погони: бот-полицейский или бот-беглец
@@ -179,7 +229,7 @@ function startChase() {
   skids.clear();
   smoke.clear();
   hud.center('');
-  const fug = ['sport', 'coupe', 'hatch', 'sedan', 'jeep'].filter((m) => m !== myModel);
+  const fug = ['phantom', 'gepard', 'buran', 'molniya', 'shahin'].filter((m) => m !== myModel);
   chase.start(chaseMode, phys, chaseMode === 'runner' ? 'police' : fug[Math.floor(Math.random() * fug.length)]);
 }
 
@@ -215,7 +265,7 @@ let myName = '', myColor = '#e3262e';
 let racing = false, startAt = 0, lap = 0, lastIdx = 0, halfway = false, finished = false;
 let myPlace = 0, lapStart = 0, bestLap = Infinity, finishTime = 0, myProg = 0, ready = false;
 let lobbyPlayers = [];
-let stuckT = 0, camMode = 0, camYaw = 0, shake = 0, wrongWayT = 0, sendAcc = 0, boardAcc = 0, lastCountdown = '';
+let timerAt = 0, stuckT = 0, camMode = 0, camYaw = 0, shake = 0, wrongWayT = 0, sendAcc = 0, boardAcc = 0, lastCountdown = '';
 const remotes = new Map();
 const phys = new CarPhysics();
 let myCar = null;
@@ -230,6 +280,7 @@ addEventListener('keydown', (e) => {
   if (e.repeat || !joined) return;
   if (e.code === 'Enter' && chase.active && !chase.online && chase.state === 'done') chase.restart();
   if (e.code === 'Escape') openSettings($('settings').classList.contains('hidden')); // выход — кнопкой, чтобы не потерять гонку случайно
+  if (e.code === 'KeyE') usePower();
   if (e.code === 'KeyR') respawn();
   if (e.code === 'KeyC') camMode ^= 1;
   if (e.code === 'KeyF') toggleFullscreen();
@@ -282,6 +333,7 @@ const isPhone = isTouch && matchMedia('(pointer: coarse)').matches;
       fingers.add(e.pointerId);
       keys[k] = true;
       b.classList.add('on');
+      if (k === 'KeyE' && joined) usePower();
       if (k === 'KeyR' && joined) respawn();
       if (k === 'KeyC' && joined) camMode ^= 1;
     };
@@ -550,8 +602,9 @@ let menuScreen = 'home';
 function showScreen(n) {
   menuScreen = n;
   for (const s of document.querySelectorAll('#menu .screen')) s.hidden = s.dataset.screen !== n;
+  $('mapPick').classList.toggle('hidden', n !== 'home' || viaLink);
   if (n === 'friends') {
-    if (room === 'MAIN') room = newRoom();
+    if (isQuick(room)) room = newRoom();
     $('codeInput').value = room;
   }
   if (previewCar) showPreview();
@@ -779,10 +832,20 @@ async function enter(code, mode, quick) {
   } finally {
     clearInterval(tick);
   }
-  history.replaceState(null, '', room === 'MAIN' ? location.pathname : `?room=${room}`);
-  net.send({ type: 'join', name: myName, color: myColor, model: myModel, look: myLook, room, role: chaseMode });
+  history.replaceState(null, '', isQuick(room) ? location.pathname : `?room=${room}`);
+  net.send({ type: 'join', name: myName, color: myColor, model: myModel, look: myLook, room, role: chaseMode, map: selMap });
 }
-$('playBtn').onclick = () => (viaLink ? enter(room, friendMode, false) : enter('MAIN', 'race', true));
+$('playBtn').onclick = () => (viaLink ? enter(room, friendMode, false) : enter(selMap === 'city' ? 'MAIN' : 'DAY', 'race', true));
+function pickMap(id) {
+  selMap = id;
+  localStorage.setItem('nr_map', id);
+  setMap(id);
+  if (previewCar) showPreview();
+  for (const b of document.querySelectorAll('[data-map-id]')) b.classList.toggle('on', b.dataset.mapId === id);
+}
+for (const b of document.querySelectorAll('[data-map-id]')) b.onclick = () => pickMap(b.dataset.mapId);
+for (const b of document.querySelectorAll('[data-map-id]')) b.classList.toggle('on', b.dataset.mapId === selMap);
+if (viaLink) $('mapPick').classList.add('hidden');
 $('friendsGo').onclick = () => enter(room, friendMode, false);
 $('lostBtn').onclick = $('menuBtn').onclick = exitToMenu;
 $('againBtn').onclick = () => {
@@ -802,11 +865,12 @@ $('readyBtn').onclick = (e) => {
 };
 
 // ================= Сеть =================
-const isQuick = (code) => /^MAIN\d*$/.test(code); // общие комнаты быстрой игры
+const isQuick = (code) => /^(MAIN|DAY)\d*$/.test(code); // общие комнаты быстрой игры
 let token = '', lostAt = 0, lapDirty = false;
 let keepSolo = false;
 const soloChase = () => chase.active && !chase.online;
 net.on('welcome', (m) => {
+  if (m.map) setMap(cleanMap(m.map));
   myId = m.id;
   token = m.token || '';
   endRejoin();
@@ -862,6 +926,7 @@ net.on('pong', (m) => {
 
 let goAt = 0;
 net.on('lobby', (m) => {
+  if (m.map) setMap(cleanMap(m.map));
   const prev = phase;
   phase = m.phase;
   laps = m.laps;
@@ -914,6 +979,7 @@ net.on('countdown', (m) => {
     }
     chase.startOnline(myRole, m.startAt, m.chaseMs || 150000);
   } else if (chase.active) chase.stop();
+  resetPowers(!!m.powers);
   lapDirty = false;
   phys.reset(g.pos, g.yaw);
   phys.nitro = 1;
@@ -1203,7 +1269,7 @@ net.on('resumeFail', () => {
   hud.setStartLights(-1);
   hud.center('');
   phase = 'lobby';
-  net.send({ type: 'join', name: myName, color: myColor, model: myModel, look: myLook, room, role: chaseMode });
+  net.send({ type: 'join', name: myName, color: myColor, model: myModel, look: myLook, room, role: chaseMode, map: mapId });
 });
 net.on('away', (m) => {
   if (m.id !== myId) hud.message(m.on ? `${nameOf(m.id)}: пропала связь, едет бот` : `${nameOf(m.id)} снова в игре`, 2500);
@@ -1217,6 +1283,7 @@ function leaveGame() {
   hud.show(false);
   $('lobbyPanel').classList.add('hidden');
   $('results').classList.add('hidden');
+  resetPowers(false);
   for (const id of [...remotes.keys()]) removeRemote(id);
   if (myCar) {
     scene.remove(myCar.group);
@@ -1317,7 +1384,7 @@ let physAcc = 0;
 const tmpV = new THREE.Vector3();
 
 function updateLocal(dt, now) {
-  const locked = (racing && now < startAt) || chase.lockPlayer;
+  const locked = (racing && now < startAt) || chase.lockPlayer || performance.now() < stunTill;
   const inp = locked ? NO_INPUT : { ...readInput(), draft: computeDraft() };
   // фиксированный шаг физики: скорость машины не зависит от FPS
   physAcc += dt;
@@ -1341,6 +1408,12 @@ function updateLocal(dt, now) {
   g.rotation.set(phys.pitch, phys.yaw, 0, 'YXZ');
   // крен, клевок и приседание считает подвеска в animateCar (car.js → SUSPENSION)
   animateCar(myCar, dt, phys.fwd, phys.steer * 0.45, phys.boosting, phys.braking || locked);
+
+  wobble(myCar, hitAt);
+  if (wreckTill && performance.now() > wreckTill) {
+    wreckTill = 0;
+    respawn();
+  }
 
   // дым и пыль
   const hx = Math.sin(phys.yaw), hz = Math.cos(phys.yaw), rx = Math.cos(phys.yaw), rz = -Math.sin(phys.yaw);
@@ -1479,7 +1552,8 @@ function updateLocal(dt, now) {
     const standings = computeStandings();
     const myPos = standings.findIndex((s) => s.me) + 1;
     hud.setRace(raceVisible, myPos || 1, standings.length || 1, Math.min(Math.max(lap, 1), laps), laps, timeMs);
-  } else if (raceVisible) {
+  } else if (raceVisible && performance.now() - timerAt > 60) {
+    timerAt = performance.now();
     $('timer').textContent = fmtTime(timeMs);
   }
 
@@ -1644,6 +1718,7 @@ function updateRemotes(dt, now) {
       dy = Math.atan2(Math.sin(dy), Math.cos(dy));
       r.yaw += dy * k;
     }
+    r.spd = s.s;
     s.x = r.x;
     s.z = r.z;
     s.r = r.yaw;
@@ -1656,6 +1731,7 @@ function updateRemotes(dt, now) {
     r.car.group.rotation.set(pitch, s.r, 0, 'YXZ');
     setCarDetail(r.car, Math.hypot(s.x - camera.position.x, s.z - camera.position.z) * (highQuality ? 1 : 2.2));
     animateCar(r.car, dt, s.s, 0, !!s.n, !!s.b);
+    wobble(r.car, r.hitAt || 0);
     if (r.prevYaw !== undefined && dt > 0) {
       let dr = s.r - r.prevYaw;
       dr = Math.atan2(Math.sin(dr), Math.cos(dr));
@@ -1781,12 +1857,18 @@ function adaptResolution(dt) {
   perfN = 0;
   // проверяем, помогло ли выключение теней; нет (например, экономия заряда держит 30 кадров) — возвращаем
   if (lowTry) {
-    if (ms > lowTry * 0.9) {
+    if (ms > lowTry * 0.9 && ms < 37) {
       autoLow = false;
       perfStuck = ms;
       applyQuality();
     }
     lowTry = 0;
+    return;
+  }
+  // меньше 27 кадров — сразу выключаем тени, свечение и блики, не пробуя по шагам
+  if (quality === 'auto' && !autoLow && ms > 37) {
+    autoLow = true;
+    applyQuality();
     return;
   }
   let next = dynScale;
@@ -1813,7 +1895,124 @@ function adaptResolution(dt) {
   }
 }
 
+// ================= Силы =================
+let powersOn = false, items = [], hp = 100, stunTill = 0, wreckTill = 0, hitAt = 0;
+function showPowers() {
+  $('powers').classList.toggle('hidden', !powersOn);
+  document.body.classList.toggle('powersOn', powersOn);
+  for (let i = 0; i < SLOTS; i++) {
+    const id = items[i], el = $('powers').children[i];
+    el.innerHTML = id ? `<svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="${ICONS[id]}"/></svg>` : '';
+    el.style.color = id ? '#' + POWERS[id].color.toString(16).padStart(6, '0') : '';
+    el.classList.toggle('full', !!id);
+  }
+  const b = document.querySelector('#touch .pw');
+  b.firstElementChild.innerHTML = items[0] ? `<path fill-rule="evenodd" d="${ICONS[items[0]]}"/>` : '';
+  b.style.color = $('powers').children[0].style.color;
+  b.classList.toggle('lock', !items[0]);
+  $('hpFill').style.width = hp + '%';
+  $('hpBar').classList.toggle('low', hp <= 35);
+}
+function resetPowers(on) {
+  powersOn = on;
+  items = [];
+  hp = 100;
+  stunTill = wreckTill = hitAt = 0;
+  powerFx.reset();
+  powerFx.group.visible = on;
+  showPowers();
+}
+function usePower() {
+  if (powersOn && items.length && performance.now() > stunTill) net.send({ type: 'use' });
+}
+// машину мотает после попадания (только на вид, курс не меняется)
+function wobble(car, at) {
+  const t = (performance.now() - at) / 1000;
+  car.body.rotation.y = at && t < 1 ? Math.sin(t * 13) * 0.55 * (1 - t) : 0;
+}
+const placeOf = (id) => {
+  if (id === myId) return { x: phys.pos.x, y: phys.pos.y, z: phys.pos.z };
+  const r = remotes.get(id);
+  return r && r.shown ? { x: r.x, y: r.car.group.position.y, z: r.z } : null;
+};
+net.on('fx', (m) => {
+  if (!powersOn) return;
+  powerFx.event(m, placeOf);
+  const me = m.id === myId, now = performance.now();
+  if (m.k === 'hit') {
+    const r = remotes.get(m.id);
+    if (r) r.hitAt = now;
+    if (m.by === myId && !me) hud.message(`${nameOf(m.id)}: ${m.wreck ? 'разбит!' : 'попадание!'}`, 1400);
+  }
+  if (m.k === 'use' && m.to === myId) {
+    hud.message('Осторожно: летит удар! Спасёт щит', 1200);
+    engine.beep(980, 0.12);
+  }
+  if (!me) return;
+  if (m.items) items = m.items;
+  if (m.hp !== undefined) hp = m.hp;
+  if (m.k === 'pick') engine.beep(720, 0.08);
+  else if (m.k === 'use') {
+    if (m.power === 'boost') phys.rushT = 2.2;
+    engine.burst(0.6, 'nitro');
+  } else if (m.k === 'block') {
+    hud.message('Щит отбил удар', 1200);
+    engine.beep(520, 0.15);
+  } else if (m.k === 'hit') {
+    hitAt = now;
+    shake = 1;
+    engine.burst(0.9);
+    const s = track.side[phys.proj ? phys.proj.i : 0];
+    if (m.kind === 'wave') {
+      phys.vx += s.x * m.side * 7;
+      phys.vz += s.z * m.side * 7;
+    } else {
+      phys.vx *= 0.5;
+      phys.vz *= 0.5;
+      stunTill = now + 350;
+    }
+    if (m.wreck) {
+      phys.vx *= 0.2;
+      phys.vz *= 0.2;
+      stunTill = wreckTill = now + m.ms;
+      hud.center('РАЗБИТ!', 1500, 'small');
+    }
+  }
+  showPowers();
+});
+
+// город: блики, ближайший фонарь, следы огней
+let lampNow = null;
+const trailList = [];
+function updateCity(dt, t) {
+  if (mapId !== 'city') {
+    trails.mesh.visible = false;
+    return;
+  }
+  const p = joined ? phys.pos : world.startPos, near = phys.proj && joined ? phys.proj.y : p.y;
+  world.update(t, camera, near, highQuality);
+  let best = null, bd = 900;
+  for (const l of world.lamps) {
+    if (!l.pool && !l.in) continue;
+    const d = (l.x - p.x) ** 2 + (l.z - p.z) ** 2;
+    if (d < bd) (bd = d), (best = l);
+  }
+  lampNow = highQuality ? best : null;
+  if (lampNow) {
+    lampLight.position.set(lampNow.x, lampNow.y + lampNow.h - 1, lampNow.z);
+    lampLight.color.set(lampNow.c);
+    lampLight.intensity = 42 * Math.max(0, 1 - Math.sqrt(bd) / 26);
+  } else lampLight.intensity = 0;
+  trails.mesh.visible = highQuality && joined;
+  if (!trails.mesh.visible) return;
+  trailList.length = 0;
+  trailList.push({ id: 'me', x: phys.pos.x, y: phys.pos.y, z: phys.pos.z, yaw: phys.yaw, v: phys.fwd });
+  for (const [id, r] of remotes) if (r.shown) trailList.push({ id, x: r.x, y: r.car.group.position.y, z: r.z, yaw: r.yaw, v: r.spd || 0 });
+  trails.update(dt, trailList);
+}
+
 const clock = new THREE.Clock();
+renderer.info.autoReset = false;
 function frame() {
   requestAnimationFrame(frame);
   // подвисание (телефон, вкладка): шаг не больше 1/15 с — машина не «прыгает» вперёд, а на миг замедляется
@@ -1842,10 +2041,13 @@ function frame() {
     if (myCar) cars.push({ x: phys.pos.x, z: phys.pos.z, color: myColor, me: true, yaw: phys.yaw, name: label(myId, myName) });
     hud.drawMap(cars);
   }
+  powerFx.update(dt * ts, placeOf, camera);
+  updateCity(dt, performance.now() / 1000);
+  renderer.info.reset();
   renderer.render(scene, camera);
   // на низкой графике (и когда «Авто» её включило) размытия нет
   const fast = Math.min(1, Math.max(0, (Math.abs(phys.fwd) - 34) / 28));
-  if (blurOn && highQuality && joined) speedBlur.render(renderer, dt, chase.cine ? 0 : fast * 0.6 + (phys.boosting ? 0.4 : 0));
+  if (highQuality) speedBlur.render(renderer, dt, blurOn && joined && !chase.cine ? fast * 0.6 + (phys.boosting ? 0.4 : 0) : 0, LOOK[mapId].bloom);
 }
 frame();
 window.__nrReady = true; // игра запустилась — экран ошибки больше не нужен

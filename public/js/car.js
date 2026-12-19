@@ -275,6 +275,7 @@ export function makeLabel(text, color) {
 
 // ---------- настройки дрифта (меняйте здесь) ----------
 export const DRIFT = {
+  boostAfter: 0.55,    // столько секунд заноса нужно для ускорения
   minSpeed: 9, // м/с — медленнее занос не держится
   powerSpeed: 18, // м/с — с этой скорости занос можно начать «финтом»: тормоз с рулём → газ
   grip: 7, // обычное сцепление на асфальте (чем больше, тем быстрее гасится боковое скольжение)
@@ -317,6 +318,8 @@ export class CarPhysics {
     this.proj = null;
     this.driftMode = false;
     this.driftT = 0;
+    this.charge = 0; // секунд в заносе: накопил — при отпускании получил ускорение
+    this.miniT = 0;  // сколько ещё длится это ускорение
     this.grip = DRIFT.grip;
   }
 
@@ -326,6 +329,7 @@ export class CarPhysics {
     this.vx = this.vz = this.fwd = this.lat = this.steer = 0;
     this.hint = -1;
     this.driftMode = false;
+    this.charge = this.miniT = 0;
     this.grip = DRIFT.grip;
   }
 
@@ -342,16 +346,19 @@ export class CarPhysics {
     // нитро
     if (this.nitro <= 0.001) this.nitroLock = true;
     else if (this.nitro >= 0.15) this.nitroLock = false;
-    this.boosting = !!(input.nitro && input.up && !this.nitroLock && fwd > 2);
-    if (this.boosting) this.nitro = Math.max(0, this.nitro - 0.33 * dt);
+    const useNitro = !!(input.nitro && input.up && !this.nitroLock && fwd > 2);
+    this.miniT = input.down ? 0 : Math.max(0, this.miniT - dt);
+    this.boosting = useNitro || this.miniT > 0;
+    if (useNitro) this.nitro = Math.max(0, this.nitro - 0.33 * dt);
     else this.nitro = Math.min(1, this.nitro + (this.drifting ? 0.14 : 0.05) * dt);
 
     const absOff0 = Math.abs(pr0.off);
     this.onCurb = absOff0 > ROAD_HALF && absOff0 < ROAD_HALF + CURB_W && track.isCurb(pr0.i);
     const draft = input.draft || 0; // слипстрим за другой машиной
-    const top = ((this.boosting ? NITRO_SPEED : MAX_SPEED) + draft * 7) * (this.onRoad ? 1 : 0.6);
+    const top = ((useNitro ? NITRO_SPEED : this.miniT > 0 ? MAX_SPEED + 9 : MAX_SPEED) + draft * 7) * (this.onRoad ? 1 : 0.6);
     let a = 0;
     if (input.up) a += ((this.boosting ? 38 : 24) + draft * 6) * Math.max(0.08, 1 - Math.max(0, fwd) / top);
+    if (this.miniT > 0 && fwd < top) a += 13;
     if (this.onCurb) fwd -= fwd * 0.12 * dt;
     if (input.down) a -= fwd > 1 ? 45 : fwd > -14 ? 15 : 0;
     this.braking = !!(input.down && fwd > 1);
@@ -417,6 +424,14 @@ export class CarPhysics {
     this.lat = lat;
     this.drifting = this.driftMode && Math.abs(lat) > 3 && Math.abs(fwd) > 9; // очки, дым и следы — только в настоящем заносе
 
+    // держал занос — отпустил кнопку или выровнял машину — короткое ускорение
+    if (this.drifting && this.onRoad) this.charge = Math.min(2, this.charge + dt);
+    if (this.charge > 0 && !input.handbrake && ((this.heldBrake && this.charge >= DRIFT.boostAfter) || !this.driftMode)) {
+      if (this.charge >= DRIFT.boostAfter && input.up) this.miniT = 0.6 + this.charge * 0.4;
+      this.charge = 0;
+    }
+    this.heldBrake = !!input.handbrake;
+
     // отбойники
     const pr = track.project(this.pos.x, this.pos.z, this.hint);
     this.hint = pr.i;
@@ -460,6 +475,8 @@ export class CarPhysics {
       }
       if (!this.scrape) this.scrape = { x: ex + nx * 0.4, z: ez + nz * 0.4, y: pe.y };
     }
+
+    if (this.wallHit > 3) this.charge = this.miniT = 0; // удар в стену срывает дрифт
 
     // высота и наклон по рельефу дороги
     this.pos.y = pr.y - 0.3 * smoothstep(ROAD_HALF + CURB_W, ROAD_HALF + CURB_W + 1.5, Math.abs(pr.off));

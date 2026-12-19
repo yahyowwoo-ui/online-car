@@ -1,5 +1,7 @@
 // Офлайн-замена сервера: та же логика лобби/старта/финиша, но внутри браузера (один игрок)
 import * as THREE from 'three';
+import { Track } from '../public/js/track.js';
+import { BotField, makeBots, GRID } from '../public/js/bots.js';
 
 // модели и текстура встроены в HTML как data-URL
 const ASSETS = window.__ASSETS || {};
@@ -18,6 +20,19 @@ export class Net {
     this.phase = 'lobby';
     this.startAt = 0;
     this.seq = 0;
+    this.botId = 0;
+  }
+  botStep() {
+    const t = Date.now(), p = this.me;
+    const dt = Math.min(0.25, (t - (this.botT || t)) / 1000);
+    this.botT = t;
+    if (t >= this.startAt) this.field.step(dt, p.state ? [Object.assign(p.state, { finished: p.finished })] : []);
+    if (this.phase === 'race')
+      for (const b of this.field.done(LAPS)) {
+        Object.assign(b, { finished: true, place: ++this.order, time: t - this.startAt });
+        this.emit('finished', { id: b.id, time: b.time, place: b.place });
+      }
+    this.emit('snap', { t, players: this.field.states() });
   }
   connect() {
     return Promise.resolve();
@@ -38,7 +53,7 @@ export class Net {
       phase: this.phase,
       startAt: this.startAt,
       laps: LAPS,
-      players: [{ id: p.id, name: p.name, color: p.color, model: p.model, look: p.look, ready: p.ready, racing: p.racing, finished: p.finished, place: p.place, time: p.time }],
+      players: [...(this.bots || []), { id: p.id, name: p.name, color: p.color, model: p.model, look: p.look, ready: p.ready, racing: p.racing, finished: p.finished, place: p.place, time: p.time }],
     });
   }
   send(m) {
@@ -48,6 +63,9 @@ export class Net {
         this.me = { id: 'me', name: m.name, color: m.color, model: m.model, look: m.look, ready: false, racing: false, finished: false, place: 0, time: null };
         this.out({ type: 'welcome', id: 'me', serverTime: Date.now(), laps: LAPS });
         this.lobby();
+        break;
+      case 'state':
+        if (p) p.state = m;
         break;
       case 'ping':
         this.out({ type: 'pong', c: m.c, s: Date.now() });
@@ -60,7 +78,13 @@ export class Net {
         this.phase = 'countdown';
         this.startAt = Date.now() + COUNTDOWN_MS;
         Object.assign(p, { racing: true, finished: false, place: 0, time: null });
-        this.out({ type: 'countdown', startAt: this.startAt, slots: { me: 0 } });
+        this.bots = makeBots(GRID - 1, () => 'b' + ++this.botId);
+        this.bots.forEach((b, i) => (b.slot = i));
+        this.field = new BotField((this.track ??= new Track()), this.bots);
+        this.order = 0;
+        this.out({ type: 'countdown', startAt: this.startAt, slots: { me: GRID - 1 } });
+        clearInterval(this.botTimer);
+        this.botTimer = setInterval(() => this.botStep(), 50);
         this.lobby();
         setTimeout(() => {
           if (seq !== this.seq || this.phase !== 'countdown') return;
@@ -72,16 +96,19 @@ export class Net {
       case 'finish': {
         if (!p || this.phase !== 'race' || p.finished) return;
         p.finished = true;
-        p.place = 1;
+        p.place = ++this.order;
         p.time = Date.now() - this.startAt;
-        this.out({ type: 'finished', id: 'me', time: p.time, place: 1 });
+        this.out({ type: 'finished', id: 'me', time: p.time, place: p.place });
         this.phase = 'results';
-        this.out({ type: 'results', list: [{ id: 'me', name: p.name, color: p.color, place: 1, time: p.time }] });
+        for (const x of this.field.rest(LAPS)) Object.assign(x.b, { finished: true, place: ++this.order, time: p.time + Math.max(0, x.left) * 1000 });
+        this.out({ type: 'results', list: [p, ...this.bots].sort((a, b) => a.place - b.place).map(({ id, name, color, place, time }) => ({ id, name, color, place, time })) });
         this.lobby();
         const seq = this.seq;
         setTimeout(() => {
           if (seq !== this.seq) return;
           this.phase = 'lobby';
+          clearInterval(this.botTimer);
+          this.bots = [];
           Object.assign(p, { ready: false, racing: false, finished: false, place: 0, time: null });
           this.lobby();
         }, RESULTS_MS);

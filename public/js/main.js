@@ -208,7 +208,7 @@ let myName = '', myColor = '#e3262e';
 let racing = false, startAt = 0, lap = 0, lastIdx = 0, halfway = false, finished = false;
 let myPlace = 0, lapStart = 0, bestLap = Infinity, finishTime = 0, myProg = 0, ready = false;
 let lobbyPlayers = [];
-let camMode = 0, camYaw = 0, shake = 0, wrongWayT = 0, sendAcc = 0, boardAcc = 0, lastCountdown = '';
+let stuckT = 0, camMode = 0, camYaw = 0, shake = 0, wrongWayT = 0, sendAcc = 0, boardAcc = 0, lastCountdown = '';
 const remotes = new Map();
 const phys = new CarPhysics();
 let myCar = null;
@@ -244,6 +244,7 @@ document.addEventListener('visibilitychange', () => {
   releaseKeys();
   clock.getDelta(); // после возврата во вкладку не накапливаем большой шаг времени
 });
+let autoGo = false;
 const readInput = () => {
   const inp = {
     up: keys.KeyW || keys.ArrowUp,
@@ -253,6 +254,9 @@ const readInput = () => {
     handbrake: keys.Space,
     nitro: keys.KeyT || keys.ShiftLeft || keys.ShiftRight, // нитро: T (или Shift)
   };
+  // автогаз: машина едет сама, тормоз важнее; в лобби — только после первого касания управления
+  if (inp.left || inp.right || inp.handbrake || wheelSteer) autoGo = true;
+  if (settings.ctl !== 'keys' && settings.gas === 'auto' && !inp.down && !finished && (autoGo || racing || chase.active)) inp.up = true;
   // экранный руль — плавный (аналоговый) поворот; клавиши, если нажаты, важнее
   if (!inp.left && !inp.right && wheelSteer !== 0) inp.steer = wheelSteer;
   return inp;
@@ -311,6 +315,7 @@ const settings = {
   ctl: localStorage.getItem('nr_ctl'),
   side: localStorage.getItem('nr_side') === 'right' ? 'right' : 'left',
   sens: Number(localStorage.getItem('nr_sens')) || 1,
+  gas: localStorage.getItem('nr_gas') === 'manual' ? 'manual' : 'auto', // автогаз на телефоне
 };
 if (!isPhone) settings.ctl = 'keys';
 else if (!['buttons', 'wheel'].includes(settings.ctl)) settings.ctl = 'buttons';
@@ -386,6 +391,9 @@ $('fsBtn2').classList.toggle('hidden', !canFs);
 function applyControls() {
   const onScreen = settings.ctl !== 'keys';
   document.body.classList.toggle('touch', onScreen);
+  document.body.classList.toggle('autogas', onScreen && settings.gas === 'auto');
+  $('gasRow').classList.toggle('hidden', !isPhone);
+  for (const b of $('gasSeg').children) b.classList.toggle('on', b.dataset.v === settings.gas);
   document.body.classList.toggle('wheelmode', settings.ctl === 'wheel');
   document.body.classList.toggle('swapped', onScreen && settings.side === 'right');
   $('ctlRow').classList.toggle('hidden', !isPhone);
@@ -434,6 +442,15 @@ $('sideSeg').onclick = (e) => {
   e.target.blur();
   settings.side = v;
   localStorage.setItem('nr_side', v);
+  releaseKeys();
+  applyControls();
+};
+$('gasSeg').onclick = (e) => {
+  const v = e.target.dataset && e.target.dataset.v;
+  if (!v) return;
+  e.target.blur();
+  settings.gas = v;
+  localStorage.setItem('nr_gas', v);
   releaseKeys();
   applyControls();
 };
@@ -747,8 +764,11 @@ $('readyBtn').onclick = (e) => {
 };
 
 // ================= Сеть =================
+const isQuick = (code) => /^MAIN\d*$/.test(code); // общие комнаты быстрой игры
 net.on('welcome', (m) => {
   myId = m.id;
+  if (m.room) room = m.room; // общая комната занята гонкой — сервер открыл соседнюю
+  autoGo = false;
   timeOffset = m.serverTime - Date.now();
   net.send({ type: 'ping', c: Date.now() });
   laps = m.laps;
@@ -1078,7 +1098,7 @@ function renderLobby() {
   ready = !!(me && me.ready);
   const btn = $('readyBtn');
   btn.textContent = ready ? 'Отменить' : 'Готов';
-  $('lobbyTitle').textContent = room === 'MAIN' ? 'Общая комната' : `Комната ${room}`;
+  $('lobbyTitle').textContent = isQuick(room) ? 'Общая комната' : `Комната ${room}`;
   btn.classList.toggle('on', ready);
   btn.disabled = phase !== 'lobby';
   lobbyHint();
@@ -1194,12 +1214,11 @@ function updateLocal(dt, now) {
     } else if (driftIdle > 0.7) {
       if (driftPts > 50) {
         phys.nitro = Math.min(1, phys.nitro + Math.min(0.35, driftPts / 3000));
-        hud.message(`Дрифт +${Math.round(driftPts)} — нитро пополнено`, 1500);
       }
       driftPts = 0;
     }
   }
-  hud.setDrift(driftPts > 30 ? driftPts : 0);
+  hud.setDrift(driftPts > 30 ? driftPts : 0, phys.charge >= 0.55 || phys.miniT > 0);
 
   // круги и прогресс
   const N = track.N;
@@ -1236,6 +1255,12 @@ function updateLocal(dt, now) {
   // неверное направление
   const dirDot = (hx * phys.proj.t.x + hz * phys.proj.t.z) * phys.fwd;
   wrongWayT = dirDot < -5 ? wrongWayT + dt : 0;
+  stuckT = racing && game === 'race' && !finished && now > startAt + 1500 && inp.up && Math.abs(phys.fwd) < 2 ? stuckT + dt : 0;
+  if (racing && game === 'race' && !finished && (stuckT > 2 || wrongWayT > 2.5)) {
+    stuckT = wrongWayT = 0;
+    respawn();
+    hud.message('Вернули на дорогу', 1500);
+  }
 
   // звук
   const v = Math.abs(phys.fwd);
@@ -1603,6 +1628,7 @@ function frame() {
 }
 frame();
 window.__nrReady = true; // игра запустилась — экран ошибки больше не нужен
+
 
 
 

@@ -114,6 +114,8 @@ input[type=range] { height: 32px; padding: 0; background: none; accent-color: va
 #lights.go i { background: var(--white); }
 #drift { position: absolute; top: 18%; left: 50%; transform: translateX(-50%); display: flex; align-items: baseline; gap: 12px; font-style: italic; }
 #drift small { font-size: 20px; }
+#drift.ready small { font-size: 0; }
+#drift.ready small::after { content: "Ускорение"; font-size: 20px; }
 #drift span { font-size: 40px; color: var(--acc); }
 #center { position: absolute; top: 30%; left: 50%; transform: translate(-50%, -50%); width: max-content; max-width: 92vw; text-align: center; font-size: clamp(64px, 14vw, 136px); font-style: italic; line-height: 1; animation: pop .2s ease-out; }
 #center.small { font-size: clamp(32px, 6vw, 64px); }
@@ -181,6 +183,14 @@ body:not(.hints) #touch em { display: none; }
 #touch .d, #touch .gas { width: 96px; height: 80px; border-radius: 40px; }
 #touch .d { color: var(--navy); background: rgba(255, 198, 26, .8); }
 #touch .n.lock { opacity: .45; }
+/* автогаз: кнопка газа не нужна, дрифт — самый большой, под большим пальцем */
+body.autogas #touch .gas { display: none; }
+body.autogas #touch .tr { grid-template: ". n" auto "br d" auto / 72px 112px; }
+body.autogas #touch .d { width: 112px; height: 112px; border-radius: 50%; }
+body.autogas #touch .d svg { width: 48px; height: 48px; }
+body.autogas.hints #touch .tr { gap: 24px 16px; }
+body.autogas #touch .d em { top: auto; bottom: -22px; }
+body.autogas.swapped #touch .tr { grid-template: "n ." auto "d br" auto / 112px 72px; }
 #touch .rs { position: absolute; left: calc(24px + var(--sl)); bottom: calc(128px + var(--sb)); width: 48px; height: 48px; }
 #touch .rs svg { width: 24px; height: 24px; }
 #touch .cm { left: calc(88px + var(--sl)); }

@@ -113,6 +113,15 @@ const server = http.createServer((req, res) => {
 
 // ---------- комнаты: друзья заходят по ссылке ?room=КОД ----------
 const MAX_CONN = 200;
+// боты и трасса — те же файлы, что в браузере (ES-модули)
+let Bots = null, botTrack = null;
+Promise.all([import('./public/js/bots.js'), import('./public/js/track.js')])
+  .then(([b, t]) => {
+    botTrack = new t.Track();
+    Bots = b;
+  })
+  .catch((e) => console.error('Боты отключены:', e.message));
+
 const wss = new WebSocketServer({ server, maxPayload: 4096 });
 const players = new Map();
 const rooms = new Map();
@@ -155,10 +164,27 @@ function cleanLook(v) {
 function getRoom(code) {
   let r = rooms.get(code);
   if (!r) {
-    r = { code, players: new Set(), phase: 'lobby', game: 'race', startAt: 0, raceSeq: 0, finishOrder: [], graceTimer: null, chaseTimer: null, quickTimer: null, goAt: 0 };
+    r = { code, players: new Set(), phase: 'lobby', game: 'race', startAt: 0, raceSeq: 0, finishOrder: [], graceTimer: null, chaseTimer: null, quickTimer: null, goAt: 0, bots: [], field: null, botT: 0 };
     rooms.set(code, r);
   }
   return r;
+}
+
+// общие комнаты быстрой игры: MAIN, MAIN2, MAIN3… Занятая гонкой комната никого не заставляет ждать
+const isQuick = (code) => /^MAIN\d*$/.test(code);
+function quickRoom() {
+  for (let k = 1; k <= MAX_CONN; k++) {
+    const code = k === 1 ? 'MAIN' : 'MAIN' + k, r = rooms.get(code);
+    if (!r || (r.phase === 'lobby' && joinedPlayers(r).length < MAX_PLAYERS)) return getRoom(code);
+  }
+  return getRoom('MAIN');
+}
+
+// участники заезда: игроки и боты
+const racers = (room) => [...joinedPlayers(room), ...room.bots];
+function clearBots(room) {
+  room.bots = [];
+  room.field = null;
 }
 
 function joinedPlayers(room) {
@@ -184,8 +210,9 @@ function lobbyInfo(room) {
     laps: LAPS,
     game: room.phase === 'lobby' ? planRoles(joinedPlayers(room)).game : room.game,
     chaseMs: CHASE_MS,
-    players: joinedPlayers(room).map((p) => ({
+    players: racers(room).map((p) => ({
       id: p.id,
+      bot: p.bot,
       name: p.name,
       color: p.color,
       model: p.model,
@@ -208,7 +235,7 @@ function checkAllReady(room) {
 
 // Быстрая игра: в общей комнате заезд начинается через несколько секунд с теми, кто готов
 function quickStart(room) {
-  if (room.code !== 'MAIN' || room.phase !== 'lobby') return;
+  if (!isQuick(room.code) || room.phase !== 'lobby') return;
   if (!joinedPlayers(room).some((p) => p.ready)) {
     clearTimeout(room.quickTimer);
     room.quickTimer = null;
@@ -257,6 +284,14 @@ function startCountdown(room, list = joinedPlayers(room)) {
   room.game = plan.game;
   clearTimeout(room.chaseTimer);
   const slots = {};
+  // свободные места в общей комнате (или если в комнате один игрок) занимают боты; они стартуют впереди
+  clearBots(room);
+  const free = Bots && plan.game === 'race' && (isQuick(room.code) || list.length === 1) ? Math.max(0, Bots.GRID - list.length) : 0;
+  if (free) {
+    room.bots = Bots.makeBots(free, () => nextId++);
+    room.bots.forEach((b, i) => (b.slot = slots[b.id] = i));
+    room.field = new Bots.BotField(botTrack, room.bots);
+  }
   list.forEach((p, i) => {
     p.gameRole = plan.roles[p.id];
     p.caught = false;
@@ -268,7 +303,7 @@ function startCountdown(room, list = joinedPlayers(room)) {
     p.finished = false;
     p.place = 0;
     p.time = null;
-    slots[p.id] = i;
+    slots[p.id] = free + i;
   });
   broadcast(room, { type: 'countdown', startAt: room.startAt, slots, game: room.game, roles: plan.roles, chaseMs: CHASE_MS });
   // таймер заезда: погоня — 2,5 мин (беглец ушёл), гонка — не дольше 10 мин (итоги для тех, кто доехал)
@@ -304,7 +339,17 @@ function endRace(room) {
   clearTimeout(room.chaseTimer);
   room.graceTimer = null;
   room.phase = 'results';
-  const list = joinedPlayers(room)
+  // ботам, которые ещё едут, ставим места по пройденному пути
+  if (room.field) {
+    const left = [
+      ...room.field.rest(LAPS).map((x) => ({ p: x.b, prog: x.prog, time: Date.now() - room.startAt + Math.max(0, x.left) * 1000 })),
+    ].sort((a, b) => a.time - b.time);
+    for (const x of left) {
+      room.finishOrder.push(x.p.id);
+      Object.assign(x.p, { finished: true, time: Math.round(x.time), place: room.finishOrder.length });
+    }
+  }
+  const list = racers(room)
     .filter((p) => p.racing)
     .sort((a, b) => (a.place || 99) - (b.place || 99))
     .map((p) => ({ id: p.id, name: p.name, color: p.color, place: p.place || null, time: p.time }));
@@ -327,6 +372,7 @@ function scheduleReset(room) {
   setTimeout(() => {
     if (room.raceSeq !== seq || !rooms.has(room.code)) return;
     room.phase = 'lobby';
+    clearBots(room);
     for (const p of room.players) {
       p.ready = false;
       p.racing = false;
@@ -344,7 +390,8 @@ function handle(p, m) {
   switch (m.type) {
     case 'join': {
       if (p.joined) return;
-      const r = getRoom(cleanRoom(m.room));
+      const code = cleanRoom(m.room);
+      const r = code === 'MAIN' ? quickRoom() : getRoom(code);
       if (joinedPlayers(r).length >= MAX_PLAYERS) {
         send(p, { type: 'full' });
         return;
@@ -436,7 +483,7 @@ function handle(p, m) {
       p.place = room.finishOrder.length;
       broadcast(room, { type: 'finished', id: p.id, time, place: p.place });
       broadcast(room, lobbyInfo(room));
-      if (room.finishOrder.length === 1) room.graceTimer = setTimeout(() => endRace(room), FINISH_GRACE_MS);
+      if (!room.graceTimer) room.graceTimer = setTimeout(() => endRace(room), FINISH_GRACE_MS);
       checkRaceEnd(room);
       break;
     }
@@ -498,7 +545,22 @@ setInterval(() => {
   const t = Date.now();
   for (const room of rooms.values()) {
     const list = [];
-    for (const p of room.players) if (p.joined && p.state) list.push({ id: p.id, ...p.state });
+    if (room.field) {
+      const dt = Math.min(0.25, (t - (room.botT || t)) / 1000);
+      if (t >= room.startAt) room.field.step(dt, joinedPlayers(room).filter((p) => p.racing && p.state).map((p) => Object.assign(p.state, { finished: p.finished })));
+      if (room.phase === 'race')
+        for (const b of room.field.done(LAPS)) {
+          room.finishOrder.push(b.id);
+          Object.assign(b, { finished: true, time: t - room.startAt, place: room.finishOrder.length });
+          broadcast(room, { type: 'finished', id: b.id, time: b.time, place: b.place });
+        }
+      list.push(...room.field.states());
+    }
+    room.botT = t;
+    for (const p of room.players) if (p.joined && p.state) {
+      const { hint, finished, ...s } = p.state; // служебные поля ботов игрокам не нужны
+      list.push({ id: p.id, ...s });
+    }
     if (list.length > 1) broadcast(room, { type: 'snap', t, players: list });
   }
 }, 1000 / SNAPSHOT_HZ);

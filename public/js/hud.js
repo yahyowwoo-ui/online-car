@@ -158,9 +158,10 @@ export class Hud {
     [...el.children].forEach((c, i) => c.classList.toggle('on', !go && i < n));
   }
 
-  setDrift(points) {
+  setDrift(points, ready) {
     const el = (this.driftEl ??= $('drift'));
     el.classList.toggle('hidden', points < 1);
+    el.classList.toggle('ready', !!ready);
     if (points >= 1) (this.driftPts ??= $('driftPts')).textContent = `+${Math.round(points)}`;
   }
 

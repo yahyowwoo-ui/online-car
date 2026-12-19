@@ -55,6 +55,7 @@
       <div id="chMeterBox" class="hidden"><div class="bar"><i id="chMeter"></i></div></div>
     </div>
     <div id="center" class="hidden"></div>
+    <div id="rejoin" class="hidden" role="alert"><b>Связь пропала</b><span id="rejoinTxt"></span></div>
     <div id="msg" role="status" aria-live="polite"></div>
     <div id="touch" class="hidden">
       <div class="tl"><b data-k="KeyA"><svg><use href="#i-left"/></svg></b><b data-k="KeyD"><svg><use href="#i-right"/></svg></b></div>
@@ -82,7 +83,7 @@
   <div id="menu" class="overlay">
     <section class="screen" data-screen="home">
       <h1>Nitro<span>Rush</span></h1>
-      <button id="playBtn" type="button" class="main big"><svg><use href="#i-play"/></svg><span id="playTxt">Играть</span></button>
+      <button id="playBtn" type="button" class="main big" disabled><svg><use href="#i-play"/></svg><span id="playTxt">Играть</span></button>
       <button id="friendsBtn" type="button"><svg><use href="#i-users"/></svg>Играть с друзьями</button>
       <div class="two">
         <button id="garageBtn" type="button"><svg><use href="#i-car"/></svg>Гараж</button>
@@ -131,7 +132,7 @@
       </div>
       <footer><button type="button" class="main back">Готово</button></footer>
     </section>
-    <p id="menuErr" role="alert"></p>
+    <p id="menuErr" role="alert">Загрузка…</p>
   </div>
 
   <div id="results" class="overlay dim hidden">

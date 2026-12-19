@@ -4,6 +4,7 @@ const http = require('http');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -27,6 +28,8 @@ const RACE_MAX_MS = 600000;     // гонка не дольше 10 минут: �
 const CHASE_MS = 150000;       // погоня: столько беглецу нужно продержаться
 const CATCH_DIST_M = 25;       // «поймал» засчитываем, только если полицейский правда рядом
 const QUICK_MS = 8000;          // общая комната («Играть»): старт через 8 с после первого готового, остальных не ждём
+const AWAY_MS = 15000;         // связь пропала в заезде: столько машину ведёт бот и ждём игрока обратно
+const SILENT_MS = 6000;        // игрок в заезде молчит дольше — считаем связь потерянной
 const ROLES = ['race', 'cop', 'runner'];
 
 const MIME = {
@@ -178,6 +181,69 @@ function quickRoom() {
     if (!r || (r.phase === 'lobby' && joinedPlayers(r).length < MAX_PLAYERS)) return getRoom(code);
   }
   return getRoom('MAIN');
+}
+
+// ---------- обрыв связи в заезде ----------
+function goAway(p) {
+  const room = p.room;
+  p.away = true;
+  p.awayTimer = setTimeout(() => drop(p), AWAY_MS);
+  if (Bots && p.state) {
+    if (!room.field) {
+      room.field = new Bots.BotField(botTrack, []);
+      room.field.t = Math.max(0, (Date.now() - room.startAt) / 1000);
+    }
+    room.field.add(p, p.state);
+    p.dist0 = p.dist;
+  }
+  broadcast(room, { type: 'away', id: p.id, on: true });
+}
+
+// игрок вернулся с новым соединением: продолжает с того места, куда его довёз бот
+function resume(ws, token) {
+  const p = typeof token === 'string' && token.length === 32 ? [...players.values()].find((x) => x.joined && x.token === token) : null;
+  if (!p) return null;
+  const old = p.ws, room = p.room, was = p.away;
+  p.ws = ws;
+  if (old !== ws) old.terminate();
+  clearTimeout(p.awayTimer);
+  p.away = false;
+  p.alive = true;
+  p.heard = p.lastAt = Date.now();
+  p.budget = MAX_SPEED_MS;
+  p.rejects = 0;
+  if (room.field) room.field.remove(p.id);
+  send(p, {
+    type: 'resumed', serverTime: Date.now(), phase: room.phase, racing: p.racing, finished: p.finished, place: p.place, time: p.time,
+    state: p.state, caught: joinedPlayers(room).filter((x) => x.caught).map((x) => x.id),
+  });
+  if (room.phase === 'results' && room.lastEnd) send(p, room.lastEnd);
+  send(p, lobbyInfo(room));
+  if (was) broadcast(room, { type: 'away', id: p.id, on: false });
+  return p;
+}
+
+// игрок ушёл совсем
+function drop(p) {
+  clearTimeout(p.awayTimer);
+  players.delete(p.id);
+  const room = p.room;
+  if (!p.joined || !room) return;
+  p.joined = false;
+  room.players.delete(p);
+  if (room.field) room.field.remove(p.id);
+  if (room.players.size === 0) {
+    clearTimeout(room.graceTimer);
+    clearTimeout(room.chaseTimer);
+    clearTimeout(room.quickTimer);
+    rooms.delete(room.code);
+    return;
+  }
+  broadcast(room, { type: 'left', id: p.id });
+  quickStart(room);
+  broadcast(room, lobbyInfo(room));
+  checkRaceEnd(room);
+  checkAllReady(room);
 }
 
 // участники заезда: игроки и боты
@@ -353,7 +419,7 @@ function endRace(room) {
     .filter((p) => p.racing)
     .sort((a, b) => (a.place || 99) - (b.place || 99))
     .map((p) => ({ id: p.id, name: p.name, color: p.color, place: p.place || null, time: p.time }));
-  broadcast(room, { type: 'results', list });
+  broadcast(room, (room.lastEnd = { type: 'results', list }));
   broadcast(room, lobbyInfo(room));
   scheduleReset(room);
 }
@@ -362,7 +428,7 @@ function endChase(room, result) {
   if (room.phase === 'results' || room.phase === 'lobby') return;
   clearTimeout(room.chaseTimer);
   room.phase = 'results';
-  broadcast(room, { type: 'chaseEnd', result, time: Date.now() - room.startAt });
+  broadcast(room, (room.lastEnd = { type: 'chaseEnd', result, time: Date.now() - room.startAt }));
   broadcast(room, lobbyInfo(room));
   scheduleReset(room);
 }
@@ -372,6 +438,8 @@ function scheduleReset(room) {
   setTimeout(() => {
     if (room.raceSeq !== seq || !rooms.has(room.code)) return;
     room.phase = 'lobby';
+    for (const p of [...room.players]) if (p.away) drop(p); // не вернулись до конца заезда
+    if (!rooms.has(room.code)) return;
     clearBots(room);
     for (const p of room.players) {
       p.ready = false;
@@ -402,9 +470,10 @@ function handle(p, m) {
       p.look = cleanLook(m.look);
       p.role = ROLES.includes(m.role) ? m.role : 'race';
       p.joined = true;
+      p.token = crypto.randomBytes(16).toString('hex'); // по нему игрок вернётся после обрыва связи
       p.room = r;
       r.players.add(p);
-      send(p, { type: 'welcome', id: p.id, serverTime: Date.now(), laps: LAPS, room: r.code });
+      send(p, { type: 'welcome', id: p.id, serverTime: Date.now(), laps: LAPS, room: r.code, token: p.token });
       broadcast(r, lobbyInfo(r));
       break;
     }
@@ -472,24 +541,29 @@ function handle(p, m) {
       checkRaceEnd(room);
       break;
     }
-    case 'finish': {
-      if (room.phase !== 'race' || room.game === 'chase' || !p.racing || p.finished) return;
-      const time = Date.now() - room.startAt;
-      if (time < MIN_RACE_MS) return;
-      if (p.dist < TRACK_LEN * LAPS * 0.85) return; // реально проехал почти всю дистанцию
-      p.finished = true;
-      p.time = time;
-      room.finishOrder.push(p.id);
-      p.place = room.finishOrder.length;
-      broadcast(room, { type: 'finished', id: p.id, time, place: p.place });
-      broadcast(room, lobbyInfo(room));
-      if (!room.graceTimer) room.graceTimer = setTimeout(() => endRace(room), FINISH_GRACE_MS);
-      checkRaceEnd(room);
+    case 'finish':
+      finish(p);
       break;
-    }
     default:
       break;
   }
+}
+
+// финиш игрока (сам доехал или его довёз бот, пока не было связи)
+function finish(p) {
+  const room = p.room;
+  if (room.phase !== 'race' || room.game === 'chase' || !p.racing || p.finished) return;
+  const time = Date.now() - room.startAt;
+  if (time < MIN_RACE_MS) return;
+  if (p.dist < TRACK_LEN * LAPS * 0.85) return; // реально проехал почти всю дистанцию
+  p.finished = true;
+  p.time = time;
+  room.finishOrder.push(p.id);
+  p.place = room.finishOrder.length;
+  broadcast(room, { type: 'finished', id: p.id, time, place: p.place });
+  broadcast(room, lobbyInfo(room));
+  if (!room.graceTimer) room.graceTimer = setTimeout(() => endRace(room), FINISH_GRACE_MS);
+  checkRaceEnd(room);
 }
 
 wss.on('connection', (ws) => {
@@ -498,9 +572,9 @@ wss.on('connection', (ws) => {
     return;
   }
   const id = nextId++;
-  const p = {
+  let p = {
     ws, id, name: 'Гонщик', color: '#ff2d55', role: 'race', gameRole: 'race', caught: false, joined: false, ready: false, room: null,
-    racing: false, finished: false, place: 0, time: null, state: null, alive: true,
+    racing: false, finished: false, place: 0, time: null, state: null, alive: true, away: false, token: '', heard: Date.now(),
   };
   players.set(id, p);
 
@@ -518,25 +592,21 @@ wss.on('connection', (ws) => {
     } catch {
       return;
     }
+    p.heard = t;
+    if (m && m.type === 'resume' && !p.joined) {
+      const back = resume(ws, m.token);
+      if (!back) return send(p, { type: 'resumeFail' });
+      players.delete(p.id);
+      p = back;
+      return;
+    }
     if (m && typeof m.type === 'string' && (p.joined || m.type === 'join' || m.type === 'ping')) handle(p, m);
   });
   ws.on('close', () => {
-    players.delete(id);
+    if (p.ws !== ws) return; // игрок уже вернулся с новым соединением
     const room = p.room;
-    if (!p.joined || !room) return;
-    room.players.delete(p);
-    if (room.players.size === 0) {
-      clearTimeout(room.graceTimer);
-      clearTimeout(room.chaseTimer);
-      clearTimeout(room.quickTimer);
-      rooms.delete(room.code);
-      return;
-    }
-    broadcast(room, { type: 'left', id });
-    quickStart(room);
-    broadcast(room, lobbyInfo(room));
-    checkRaceEnd(room);
-    checkAllReady(room);
+    if (p.joined && room && p.racing && !p.finished && !p.caught && (room.phase === 'countdown' || room.phase === 'race')) goAway(p);
+    else drop(p);
   });
 });
 
@@ -547,14 +617,30 @@ setInterval(() => {
     const list = [];
     if (room.field) {
       const dt = Math.min(0.25, (t - (room.botT || t)) / 1000);
-      if (t >= room.startAt) room.field.step(dt, joinedPlayers(room).filter((p) => p.racing && p.state).map((p) => Object.assign(p.state, { finished: p.finished })));
+      if (t >= room.startAt) room.field.step(dt, joinedPlayers(room).filter((p) => p.racing && p.state && !p.away).map((p) => Object.assign(p.state, { finished: p.finished })));
       if (room.phase === 'race')
         for (const b of room.field.done(LAPS)) {
+          if (b.finished) continue; // заезд уже закончился на этом же шаге
+          if (!b.bot) {
+            finish(b);
+            continue;
+          }
           room.finishOrder.push(b.id);
           Object.assign(b, { finished: true, time: t - room.startAt, place: room.finishOrder.length });
           broadcast(room, { type: 'finished', id: b.id, time: b.time, place: b.place });
         }
-      list.push(...room.field.states());
+      // машина игрока без связи: бот обновляет её место и пройденный путь
+      const away = new Map(room.field.cars.filter((c) => !c.b.bot).map((c) => [c.b.id, c]));
+      for (const st of room.field.states()) {
+        const c = away.get(st.id);
+        if (!c) {
+          list.push(st);
+          continue;
+        }
+        const { id, ...rest } = st;
+        c.b.state = rest;
+        c.b.dist = c.b.dist0 + Math.max(0, c.q - c.q0);
+      }
     }
     room.botT = t;
     for (const p of room.players) if (p.joined && p.state) {
@@ -577,9 +663,17 @@ if (SELF_URL && typeof fetch === 'function') {
   }, 10 * 60 * 1000);
 }
 
+// связь «зависла» без закрытия (телефон сменил сеть): не ждём, сразу отдаём руль боту
+setInterval(() => {
+  const t = Date.now();
+  for (const p of players.values())
+    if (p.joined && p.racing && !p.finished && !p.away && (p.room.phase === 'race' || p.room.phase === 'countdown') && t - p.heard > SILENT_MS) p.ws.terminate();
+}, 1000);
+
 // отключаем «мёртвые» соединения
 setInterval(() => {
   for (const p of players.values()) {
+    if (p.away) continue;
     if (!p.alive) {
       p.ws.terminate();
       continue;

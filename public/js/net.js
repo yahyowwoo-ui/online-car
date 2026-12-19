@@ -4,9 +4,10 @@ export class Net {
     this.ws = null;
     this.open = false;
     this.handlers = {};
+    this.heard = 0; // когда пришло последнее сообщение
   }
 
-  connect() {
+  connect(wait = 15000) {
     return new Promise((resolve, reject) => {
       const proto = location.protocol === 'https:' ? 'wss' : 'ws';
       const ws = (this.ws = new WebSocket(`${proto}://${location.host}`));
@@ -17,22 +18,27 @@ export class Net {
         try {
           ws.close();
         } catch {}
-      }, 15000);
+      }, wait);
       ws.onopen = () => {
         clearTimeout(timer);
+        if (ws !== this.ws) return ws.close();
         this.open = true;
+        this.heard = Date.now();
         resolve();
       };
       ws.onerror = (e) => {
         if (!this.open) reject(e);
       };
       ws.onclose = (e) => {
+        if (ws !== this.ws) return reject(new Error('replaced'));
         const was = this.open;
         this.open = false;
         if (was) this.emit('close', { reason: e.reason });
         else reject(new Error(e.reason || 'closed'));
       };
       ws.onmessage = (e) => {
+        if (ws !== this.ws) return;
+        this.heard = Date.now();
         let m;
         try {
           m = JSON.parse(e.data);
@@ -42,6 +48,18 @@ export class Net {
         if (m && typeof m.type === 'string') this.emit(m.type, m);
       };
     });
+  }
+
+  // соединение «зависло»: не ждём, пока браузер это заметит
+  drop() {
+    const ws = this.ws;
+    if (!this.open) return;
+    this.ws = null;
+    this.open = false;
+    try {
+      ws.close();
+    } catch {}
+    this.emit('close', {});
   }
 
   on(type, fn) {

@@ -56,6 +56,18 @@ export class BotField {
     });
   }
 
+  // игрок потерял связь: его машину с того же места ведёт бот
+  add(b, state) {
+    const N = this.track.N, pr = this.track.project(state.p[0], state.p[2]);
+    const lap = state.prog >= N ? Math.floor(state.prog / N) - 1 : pr.i > N / 2 ? -1 : 0;
+    const q = (lap * N + pr.i) * this.track.seg + pr.along, off = clamp(pr.off, -8, 8);
+    this.cars.push({ b, q, q0: q, off, vo: 0, v: Math.max(0, state.s), yaw: state.r, skill: 0.78, hold: 40, lane: clamp(off, -2, 2), phase: 0, wait: 0, brake: 0 });
+  }
+  // связь вернулась: убираем водителя-бота
+  remove(id) {
+    this.cars = this.cars.filter((c) => c.b.id !== id);
+  }
+
   // humans: [{ p:[x,y,z], s, prog, finished }] — их боты объезжают и под них подстраивают темп
   step(dt, humans) {
     const { track, line } = this, N = track.N, L = N * track.seg;

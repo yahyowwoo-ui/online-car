@@ -726,7 +726,8 @@ async function enter(code, mode, quick) {
   localStorage.setItem('nr_color', myColor);
   saveLook();
   engine.start();
-  if (isPhone && !isFs()) await toggleFullscreen(true);
+  // полный экран не должен задерживать старт: некоторые браузеры на запрос не отвечают
+  if (isPhone && !isFs()) await Promise.race([toggleFullscreen(true), new Promise((r) => setTimeout(r, 800))]);
   const t0 = Date.now();
   const tick = setInterval(() => {
     const s = Math.round((Date.now() - t0) / 1000);
@@ -765,8 +766,15 @@ $('readyBtn').onclick = (e) => {
 
 // ================= Сеть =================
 const isQuick = (code) => /^MAIN\d*$/.test(code); // общие комнаты быстрой игры
+let token = '', lostAt = 0, lapDirty = false;
 net.on('welcome', (m) => {
   myId = m.id;
+  token = m.token || '';
+  endRejoin();
+  if (myCar) {
+    scene.remove(myCar.group);
+    disposeCar(myCar.group, myCar);
+  }
   if (m.room) room = m.room; // общая комната занята гонкой — сервер открыл соседнюю
   autoGo = false;
   timeOffset = m.serverTime - Date.now();
@@ -793,7 +801,9 @@ net.on('welcome', (m) => {
 
 // синхронизация часов с сервером с учётом задержки сети
 let bestRtt = Infinity;
-setInterval(() => joined && net.send({ type: 'ping', c: Date.now() }), 5000);
+setInterval(() => joined && net.send({ type: 'ping', c: Date.now() }), 2000);
+// сервер молчит дольше 6 секунд — соединение зависло, переподключаемся
+setInterval(() => joined && !net.offline && net.open && Date.now() - net.heard > 6000 && net.drop(), 1000);
 net.on('pong', (m) => {
   const now = Date.now();
   const rtt = now - m.c;
@@ -858,6 +868,7 @@ net.on('countdown', (m) => {
     }
     chase.startOnline(myRole, m.startAt, m.chaseMs || 150000);
   } else if (chase.active) chase.stop();
+  lapDirty = false;
   phys.reset(g.pos, g.yaw);
   phys.nitro = 1;
   lastIdx = g.i;
@@ -1017,7 +1028,88 @@ $('inviteBtn').onclick = async (e) => {
 };
 if (net.offline) $('inviteBtn').classList.add('hidden');
 
-net.on('close', () => {
+// ================= Возврат после обрыва связи =================
+// 15 секунд пробуем вернуться сами; всё это время на сервере машину ведёт бот
+const REJOIN_MS = 15000;
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+let rejoinTimer = null;
+function endRejoin() {
+  lostAt = 0;
+  clearInterval(rejoinTimer);
+  $('rejoin').classList.add('hidden');
+}
+net.on('close', async () => {
+  if (!joined || !token) return leaveGame();
+  if (!lostAt) {
+    lostAt = Date.now();
+    const show = () => {
+      const left = Math.max(0, Math.ceil((lostAt + REJOIN_MS - Date.now()) / 1000));
+      $('rejoinTxt').textContent = `Возвращаем ${racing ? 'в гонку' : 'в игру'}: ${left} с`;
+    };
+    show();
+    $('rejoin').classList.remove('hidden');
+    clearInterval(rejoinTimer);
+    rejoinTimer = setInterval(show, 250);
+  }
+  const t0 = lostAt;
+  while (lostAt === t0 && Date.now() - t0 < REJOIN_MS) {
+    try {
+      await net.connect(4000);
+      return net.send({ type: 'resume', token }); // ответ: resumed или resumeFail
+    } catch {}
+    await pause(600);
+  }
+  if (lostAt === t0) leaveGame();
+});
+net.on('resumed', (m) => {
+  endRejoin();
+  for (const r of remotes.values()) r.buf.length = 0;
+  for (const id of m.caught || []) caughtIds.add(id);
+  if (racing && m.racing && game === 'race') {
+    if (m.finished) {
+      // бот довёз до финиша
+      finished = true;
+      finishTime = m.time;
+      myPlace = m.place;
+    } else if (m.state) takeBack(m.state);
+  } else if (racing && m.racing && m.state) takeBack(m.state);
+  hud.message('Связь вернулась', 1500);
+});
+// рядом с местом, куда довёз бот, — продолжаем со своего; далеко — садимся в машину там, где бот
+function takeBack(s) {
+  if (!finished && Math.hypot(s.p[0] - phys.pos.x, s.p[2] - phys.pos.z) < 60) return;
+  const N = track.N, nitro = phys.nitro;
+  phys.reset(new THREE.Vector3(...s.p), s.r);
+  phys.nitro = nitro;
+  phys.vx = Math.sin(s.r) * s.s;
+  phys.vz = Math.cos(s.r) * s.s;
+  phys.proj = track.project(s.p[0], s.p[2]);
+  lastIdx = phys.proj.i;
+  camYaw = s.r;
+  finished = false;
+  if (game !== 'race') return;
+  lap = s.prog >= N ? Math.min(laps, Math.floor(s.prog / N)) : 0;
+  halfway = lastIdx > N * 0.4;
+  lapDirty = true; // часть круга ехал бот — в лучший круг не идёт
+  ghostRec = [];
+}
+// не успели вернуться (или сервер перезапустился): заходим в ту же комнату заново
+net.on('resumeFail', () => {
+  token = '';
+  for (const id of [...remotes.keys()]) removeRemote(id);
+  racing = finished = false;
+  if (chase.active) chase.stop();
+  hud.setStartLights(-1);
+  hud.center('');
+  phase = 'lobby';
+  net.send({ type: 'join', name: myName, color: myColor, model: myModel, look: myLook, room, role: chaseMode });
+});
+net.on('away', (m) => {
+  if (m.id !== myId) hud.message(m.on ? `${nameOf(m.id)}: пропала связь, едет бот` : `${nameOf(m.id)} снова в игре`, 2500);
+});
+
+function leaveGame() {
+  endRejoin();
   joined = false;
   document.body.classList.remove('ingame');
   engine.silence();
@@ -1039,7 +1131,7 @@ net.on('close', () => {
   showPreview();
   $('menu').classList.remove('hidden');
   $('lost').classList.remove('hidden');
-});
+}
 
 function syncRemotes(list) {
   const ids = new Set();
@@ -1231,8 +1323,11 @@ function updateLocal(dt, now) {
         halfway = false;
         if (lap >= 2) {
           const lt = now - lapStart;
-          if (lt < bestLap) bestLap = lt;
-          onLapDone(lt);
+          if (!lapDirty) {
+            if (lt < bestLap) bestLap = lt;
+            onLapDone(lt);
+          } else ghostRec = [];
+          lapDirty = false;
         } else ghostRec = [];
         lapStart = now;
         if (lap > laps) {
@@ -1628,6 +1723,7 @@ function frame() {
 }
 frame();
 window.__nrReady = true; // игра запустилась — экран ошибки больше не нужен
+
 
 
 

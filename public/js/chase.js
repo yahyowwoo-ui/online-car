@@ -43,20 +43,20 @@ export class Chase {
     this.car = createCar(role === 'runner' ? '#2a5bff' : '#ff2a4d', botModel, {
       plate: randomPlate(), flag: 'wave', paint: paints[Math.floor(Math.random() * paints.length)],
     });
-    this.car.group.add(makeLabel(role === 'runner' ? 'ПОЛИЦИЯ' : 'БЕГЛЕЦ', role === 'runner' ? '#2a5bff' : '#ff2a4d'));
+    this.car.group.add(makeLabel(role === 'runner' ? 'Полиция' : 'Беглец', role === 'runner' ? '#2a5bff' : '#ff2a4d'));
     this.scene.add(this.car.group);
     this.place();
 
     const e = this.el;
     e.box.classList.remove('hidden');
     e.box.classList.toggle('cop', role === 'cop');
-    e.role.textContent = role === 'runner' ? 'Вы убегаете' : 'Вы полиция';
+    e.role.textContent = role === 'runner' ? 'Ты убегаешь' : 'Ты полиция';
     e.meterBox.classList.toggle('hidden', role !== 'cop');
     this.hud.center(role === 'runner' ? 'ПОГОНЯ!' : 'ВПЕРЁД!', 1400, 'small');
     this.hud.message(
       role === 'runner'
-        ? `Полиция на хвосте! Продержитесь ${Math.round(RUN_TIME / 60 * 10) / 10} мин — не дайте себя заблокировать`
-        : 'Догоните беглеца и держитесь рядом, пока не заполнится шкала задержания',
+        ? `Полиция на хвосте! Продержись ${Math.round(RUN_TIME / 60 * 10) / 10} мин — не дай себя заблокировать`
+        : 'Догони беглеца и держись рядом, пока не заполнится шкала задержания',
       5000
     );
   }
@@ -72,12 +72,12 @@ export class Chase {
     const e = this.el;
     e.box.classList.remove('hidden');
     e.box.classList.toggle('cop', role === 'cop');
-    e.role.textContent = role === 'runner' ? 'Вы убегаете' : 'Вы полиция';
+    e.role.textContent = role === 'runner' ? 'Ты убегаешь' : 'Ты полиция';
     e.meterBox.classList.remove('hidden');
     this.hud.message(
       role === 'runner'
-        ? `Полиция стартует позади вас. Продержитесь ${Math.round((this.limit / 60) * 10) / 10} мин и не дайте прижать себя!`
-        : 'Догоните беглеца и держитесь вплотную, пока не заполнится шкала задержания',
+        ? `Полиция стартует позади тебя. Продержись ${Math.round((this.limit / 60) * 10) / 10} мин и не дай прижать себя!`
+        : 'Догони беглеца и держись вплотную, пока не заполнится шкала задержания',
       6000
     );
   }
@@ -128,7 +128,7 @@ export class Chase {
       this.engine.slowmo(true);
     } else {
       this.slowT = 99;
-      this.hud.center(result === 'escaped' ? 'ВЫ УШЛИ ОТ ПОГОНИ!' : 'ПОДОЗРЕВАЕМЫЙ СКРЫЛСЯ', 0, 'small');
+      this.hud.center(result === 'escaped' ? 'УДАЛОСЬ УЙТИ!' : 'ПОДОЗРЕВАЕМЫЙ СКРЫЛСЯ', 0, 'small');
     }
   }
 
@@ -308,7 +308,7 @@ export class Chase {
     }
     const off = Math.sin(this.t * 0.33 + this.weave) * 4.2;
     const inp = this.aim(off, mul, gap < 45);
-    // шкала задержания: держитесь рядом
+    // шкала задержания: держись рядом
     if (dist < 11) this.meter += gdt / 2.6;
     else this.meter = Math.max(0, this.meter - gdt / 6);
     if (this.meter >= 1) this.arrest();
@@ -423,7 +423,7 @@ export class Chase {
         this.lockPlayer = true;
         this.endT = 0;
         this.slowT = 99;
-        this.hud.center(this.role === 'runner' ? 'ВЫ УШЛИ ОТ ПОГОНИ!' : 'ПОДОЗРЕВАЕМЫЙ СКРЫЛСЯ', 0, 'small');
+        this.hud.center(this.role === 'runner' ? 'ПОБЕГ УДАЛСЯ: УДАЛОСЬ УЙТИ!' : 'ПОДОЗРЕВАЕМЫЙ СКРЫЛСЯ', 0, 'small');
       }
       return;
     }
@@ -440,14 +440,14 @@ export class Chase {
       if (this.slowT >= 2.4 && !this.shown) {
         this.shown = true;
         this.engine.slowmo(false);
-        this.hud.center(this.result === 'caught' ? 'ВАС ПОЙМАЛИ!' : 'ПОДОЗРЕВАЕМЫЙ ЗАДЕРЖАН!', 0, this.result === 'caught' ? 'warn big' : 'small');
+        this.hud.center(this.result === 'caught' ? 'ТЕБЯ ПОЙМАЛИ!' : 'ПОДОЗРЕВАЕМЫЙ ЗАДЕРЖАН!', 0, this.result === 'caught' ? 'warn big' : 'small');
       }
       if (this.slowT > 4.5) this.cine = null;
     }
     this.endT += dt;
     if (this.endT > 2.5 && !this.hinted) {
       this.hinted = true;
-      this.hud.message(this.online ? 'Скоро снова лобби — нажмите «Готов» для новой погони' : 'Enter — ещё раз, Esc — в меню', 6000);
+      this.hud.message(this.online ? 'Скоро снова лобби — нажми «Готов» для новой погони' : 'Enter — ещё раз, Esc — в меню', 6000);
     }
     if (this.endT > 8 && !this.online) this.restart();
   }
@@ -465,7 +465,7 @@ export class Chase {
     const left = Math.max(0, limit - this.t);
     const m = Math.floor(left / 60), s = Math.floor(left % 60);
     e.time.textContent = `${m}:${String(s).padStart(2, '0')}`;
-    const who = this.role === 'runner' ? 'ПОЛИЦИЯ' : 'БЕГЛЕЦ';
+    const who = this.role === 'runner' ? 'Полиция' : 'Беглец';
     e.dist.textContent = Number.isFinite(dist) ? `${who}: ${Math.round(dist)} м` : `${who}: —`;
     e.dist.classList.toggle('near', dist < 40);
     if (this.role === 'cop' || this.online) e.meter.style.width = `${Math.round(clamp(this.meter, 0, 1) * 100)}%`;
@@ -473,7 +473,7 @@ export class Chase {
 
   mapDot() {
     if (!this.active || this.online) return null;
-    return { x: this.phys.pos.x, z: this.phys.pos.z, color: this.role === 'runner' ? '#2a5bff' : '#ff2a4d', name: this.role === 'runner' ? 'ПОЛИЦИЯ' : 'БЕГЛЕЦ' };
+    return { x: this.phys.pos.x, z: this.phys.pos.z, color: this.role === 'runner' ? '#2a5bff' : '#ff2a4d', name: this.role === 'runner' ? 'Полиция' : 'Беглец' };
   }
 }
 

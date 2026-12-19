@@ -134,15 +134,23 @@ export class Hud {
     g.textAlign = 'center';
     g.textBaseline = 'bottom';
     g.lineJoin = 'round';
-    for (const c of cars) {
+    const boxes = []; // подписи не налезают друг на друга: место уже занято — остаётся только точка
+    for (const c of [...cars].sort((a, b) => (b.me ? 1 : 0) - (a.me ? 1 : 0))) {
       if (!c.name) continue;
       const t = c.name.length > 11 ? c.name.slice(0, 10) + '…' : c.name;
       // карта круглая: подпись сдвигаем внутрь круга, чтобы номер места и ник не обрезались
       const W = this.map.width, H = this.map.height, half = g.measureText(t).width / 2 + 3 * k;
       let z = this.tz(c.z) - (c.me ? 14 : 9) * k;
-      z = Math.max(fs + H * 0.07, Math.min(H - 6 * k, z));
+      const lim = Math.sqrt(Math.max(0, (H * 0.46) ** 2 - half * half)); // на этой высоте подпись ещё целиком в круге
+      z = Math.max(H / 2 - lim + fs, Math.min(H / 2 + lim, z));
       const dy = Math.max(Math.abs(z - H / 2), Math.abs(z - fs - H / 2)), r = Math.sqrt(Math.max(0, (H / 2) ** 2 - dy * dy)) * 0.92;
       const x = Math.max(W / 2 - r + half, Math.min(W / 2 + r - half, this.tx(c.x)));
+      const hit = (zz) => boxes.some((b) => Math.abs(b.x - x) < b.half + half && Math.abs(b.z - zz) < fs * 1.05);
+      if (hit(z)) {
+        z = Math.min(H / 2 + lim, this.tz(c.z) + 9 * k + fs);
+        if (hit(z)) continue;
+      }
+      boxes.push({ x, z, half });
       g.lineWidth = fs * 0.32;
       g.strokeStyle = NAVY;
       g.strokeText(t, x, z);

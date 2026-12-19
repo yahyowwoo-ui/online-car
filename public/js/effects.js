@@ -107,6 +107,7 @@ export class Smoke {
     for (let i = 0; i < count; i++) this.mesh.setColorAt(i, this.col.set(0xffffff)), this.mesh.setMatrixAt(i, ZERO);
     this.next = 0;
     this.skip = 0;
+    this.every = 2; // берём каждый второй клуб; на слабых устройствах — реже
     this.m = new THREE.Matrix4();
     this.s = new THREE.Vector3();
     scene.add(this.mesh);
@@ -114,7 +115,7 @@ export class Smoke {
 
   // вызывающий код просит дым чаще, чем нужно крупным граням: берём каждый второй запрос
   emit(x, y, z, vx, vz, color = 0xffffff) {
-    if (this.skip++ % 2) return;
+    if (this.skip++ % this.every) return;
     const i = this.next++ % this.parts.length, s = this.parts[i];
     s.p.set(x + (Math.random() - 0.5) * 0.5, y + 0.35, z + (Math.random() - 0.5) * 0.5);
     s.v.set(vx * 0.12 + (Math.random() - 0.5) * 2, 0.9 + Math.random() * 1.1, vz * 0.12 + (Math.random() - 0.5) * 2);

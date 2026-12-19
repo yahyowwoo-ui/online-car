@@ -49,7 +49,7 @@
       <div id="nitroBar"><div id="nitroFill"></div></div>
     </div>
     <div id="chaseHud" class="hidden">
-      <div id="chRole">Вы убегаете</div>
+      <div id="chRole">Ты убегаешь</div>
       <div id="chTime">2:30</div>
       <div id="chDist">Полиция: 0 м</div>
       <div id="chMeterBox" class="hidden"><div class="bar"><i id="chMeter"></i></div></div>
@@ -69,7 +69,7 @@
       <b data-k="KeyR" class="rs" aria-label="Вернуть на трассу"><svg><use href="#i-reset"/></svg></b>
       <b data-k="KeyC" class="rs cm" aria-label="Камера"><svg><use href="#i-cam"/></svg></b>
     </div>
-    <div id="help"><kbd>W</kbd>газ<kbd>S</kbd>тормоз<kbd>A</kbd><kbd>D</kbd>руль<kbd>Пробел</kbd>дрифт<kbd>T</kbd>нитро<kbd>R</kbd>на трассу</div>
+    <div id="help"><span><kbd>W</kbd>газ</span><span><kbd>S</kbd>тормоз</span><span><kbd>A</kbd><kbd>D</kbd>руль</span><span><kbd>Пробел</kbd>дрифт</span><span><kbd>T</kbd>нитро</span><span><kbd>R</kbd>на трассу</span></div>
   </div>
 
   <div id="lobbyPanel" class="panel hidden">
@@ -159,6 +159,7 @@
         <div class="field" id="sideRow">Поворот
           <div class="seg" id="sideSeg"><button type="button" data-v="left">Слева</button><button type="button" data-v="right">Справа</button></div></div>
         <div class="field" id="sensRow">Чувствительность руля <b id="sensVal" class="val"></b><input id="sens" type="range" min="0.5" max="2" step="0.1"></div>
+        <div class="field">Графика<div class="seg" id="gfxSeg"><button type="button" data-v="auto">Авто</button><button type="button" data-v="low">Низкая</button><button type="button" data-v="high">Высокая</button></div></div>
         <div class="field">Звук<div class="seg" id="sndSeg"><button type="button" data-v="on">Вкл</button><button type="button" data-v="off">Выкл</button></div></div>
         <button id="fsBtn2" type="button">Полный экран</button>
         <p class="hint" id="fsHint"></p>
@@ -188,17 +189,17 @@
       window.__nrBootFail = show;
       try {
         var c = document.createElement('canvas');
-        if (!(c.getContext('webgl2') || c.getContext('webgl'))) show('Этот браузер не поддерживает 3D-графику (WebGL). Откройте игру в Safari или Chrome.');
+        if (!(c.getContext('webgl2') || c.getContext('webgl'))) show('Этот браузер не поддерживает 3D-графику (WebGL). Открой игру в Safari или Chrome.');
       } catch (e) { show('Этот браузер не поддерживает 3D-графику (WebGL).'); }
       window.addEventListener('error', function (e) {
-        show('Ошибка запуска: ' + (e.message || 'скрипт не загрузился') + '. Попробуйте обновить страницу или открыть её в Safari или Chrome.');
+        show('Ошибка запуска: ' + (e.message || 'скрипт не загрузился') + '. Попробуй обновить страницу или открыть её в Safari или Chrome.');
       }, true);
-      setTimeout(function () { show('Игра долго загружается. Проверьте интернет и обновите страницу.'); }, 25000);
+      setTimeout(function () { show('Игра долго загружается. Проверь интернет и обнови страницу.'); }, 25000);
       document.getElementById('bootReload').onclick = function () { location.reload(); };
       document.getElementById('bootCopy').onclick = function () {
         var u = location.href;
-        if (navigator.clipboard) navigator.clipboard.writeText(u).then(function () { document.getElementById('bootCopy').textContent = 'Скопировано'; }, function () { prompt('Скопируйте ссылку:', u); });
-        else prompt('Скопируйте ссылку:', u);
+        if (navigator.clipboard) navigator.clipboard.writeText(u).then(function () { document.getElementById('bootCopy').textContent = 'Скопировано'; }, function () { prompt('Скопируй ссылку:', u); });
+        else prompt('Скопируй ссылку:', u);
       };
     })();
   </script>

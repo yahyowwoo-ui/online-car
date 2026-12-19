@@ -50,6 +50,14 @@ export class Net {
     });
   }
 
+  // закрыть без события «close»
+  quiet() {
+    const ws = this.ws;
+    this.ws = null;
+    this.open = false;
+    if (ws) ws.close();
+  }
+
   // соединение «зависло»: не ждём, пока браузер это заметит
   drop() {
     const ws = this.ws;

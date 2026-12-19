@@ -41,11 +41,15 @@ scene.add(sun, sun.target);
 
 // Графика одинаковая на ПК, Android и iPhone: те же эффекты, тени, свечение и дождь.
 // Если устройство не тянет, снижается только чёткость (разрешение), а не эффекты — картинка та же.
-let highQuality = true;
+let quality = ['low', 'high'].includes(localStorage.getItem('nr_gfx')) ? localStorage.getItem('nr_gfx') : 'auto';
+let autoLow = false; // «Авто» само выключило тени и часть дыма: устройство не тянет
+let highQuality = quality !== 'low';
 let dynScale = 1;
 function applyQuality() {
+  highQuality = quality !== 'low' && !(quality === 'auto' && autoLow);
+  if (smoke) smoke.every = highQuality ? 2 : 5;
   sun.castShadow = highQuality;
-  const pr = (highQuality ? Math.min(devicePixelRatio, 1.5) : 1) * dynScale;
+  const pr = (quality === 'low' ? 1 : Math.min(devicePixelRatio, 1.5)) * dynScale;
   renderer.setPixelRatio(pr);
   onResize();
 }
@@ -117,7 +121,7 @@ function onLapDone(lapMs) {
   if (lapMs > 0 && lapMs <= bestLap && ghostRec.length > 20) {
     ghostBest = ghostRec;
     if (!ghostCar) makeGhost();
-    hud.message(`Лучший круг ${fmtTime(lapMs)} — теперь с вами едет призрак`, 2500);
+    hud.message(`Лучший круг ${fmtTime(lapMs)} — теперь с тобой едет призрак`, 2500);
   }
   ghostRec = [];
 }
@@ -159,7 +163,7 @@ function syncSolo() {
   else if (!alone && chase.active && !chase.online) {
     chase.stop();
     hud.center('');
-    hud.message('Друг в комнате! Оба нажмите «Готов» — начнётся погоня друг с другом', 6000);
+    hud.message('Друг в комнате! Нажмите оба «Готов» — начнётся погоня друг с другом', 6000);
   }
 }
 function startChase() {
@@ -222,15 +226,14 @@ addEventListener('keydown', (e) => {
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
   if (e.repeat || !joined) return;
   if (e.code === 'Enter' && chase.active && !chase.online && chase.state === 'done') chase.restart();
-  if (e.code === 'Escape') location.reload();
+  if (e.code === 'Escape') openSettings($('settings').classList.contains('hidden')); // выход — кнопкой, чтобы не потерять гонку случайно
   if (e.code === 'KeyR') respawn();
   if (e.code === 'KeyC') camMode ^= 1;
   if (e.code === 'KeyF') toggleFullscreen();
   if (e.code === 'KeyM') hud.message(engine.toggleMute() ? 'Звук выключен' : 'Звук включён', 1500);
   if (e.code === 'KeyQ') {
-    highQuality = !highQuality;
-    applyQuality();
-    hud.message(highQuality ? 'Графика: высокая' : 'Графика: низкая (быстрее)', 1500);
+    setQuality(quality === 'low' ? 'high' : 'low');
+    hud.message(quality !== 'low' ? 'Графика: высокая' : 'Графика: низкая (быстрее)', 1500);
   }
 });
 addEventListener('keyup', (e) => (keys[e.code] = false));
@@ -385,7 +388,7 @@ $('fsHint').textContent = standalone
   ? 'Игра открыта во весь экран.'
   : canFs
     ? (isPhone ? '' : 'Клавиша F — во весь экран и обратно.')
-    : 'На iPhone: «Поделиться» → «На экран Домой». Запускайте игру с этой иконки — она откроется во весь экран, как приложение.';
+    : 'На iPhone: «Поделиться» → «На экран Домой». Запускай игру с этой иконки — она откроется во весь экран, как приложение.';
 $('fsBtn2').classList.toggle('hidden', !canFs);
 
 function applyControls() {
@@ -405,6 +408,7 @@ function applyControls() {
   $('sensRow').classList.toggle('hidden', settings.ctl !== 'wheel');
   $('sens').value = settings.sens;
   $('sensVal').textContent = '×' + settings.sens.toFixed(1);
+  for (const b of $('gfxSeg').children) b.classList.toggle('on', b.dataset.v === quality);
   for (const b of $('sndSeg').children) b.classList.toggle('on', (b.dataset.v === 'off') === !!engine.muted);
 }
 function openSettings(show) {
@@ -421,7 +425,14 @@ $('fsBtn2').onclick = (e) => {
   toggleFullscreen();
 };
 $('homeSet').onclick = () => openSettings(true);
-$('exitBtn').onclick = () => location.reload();
+// выход по кнопке: возвращаться в заезд после перезагрузки не нужно
+let leaving = false;
+const exitToMenu = () => {
+  leaving = true;
+  sessionStorage.removeItem('nr_back');
+  location.reload();
+};
+$('exitBtn').onclick = exitToMenu;
 $('setClose').onclick = (e) => {
   e.currentTarget.blur();
   openSettings(false);
@@ -458,6 +469,19 @@ $('sens').oninput = (e) => {
   settings.sens = Number(e.target.value);
   localStorage.setItem('nr_sens', String(settings.sens));
   applyControls();
+};
+function setQuality(v) {
+  quality = v;
+  autoLow = false;
+  localStorage.setItem('nr_gfx', v);
+  applyQuality();
+  applyControls();
+}
+$('gfxSeg').onclick = (e) => {
+  const v = e.target.dataset && e.target.dataset.v;
+  if (!v) return;
+  e.target.blur();
+  setQuality(v);
 };
 $('sndSeg').onclick = (e) => {
   const v = e.target.dataset && e.target.dataset.v;
@@ -679,6 +703,7 @@ loadCarModels((p) => ($('menuErr').textContent = `Загрузка ${Math.round(
   menuBusy(false);
   $('menuErr').textContent = '';
   showPreview();
+  returnAfterReload();
 }, () => {
   $('menuErr').textContent = 'Машины не загрузились. Проверь интернет и обнови страницу.';
 });
@@ -747,7 +772,7 @@ async function enter(code, mode, quick) {
 }
 $('playBtn').onclick = () => (viaLink ? enter(room, friendMode, false) : enter('MAIN', 'race', true));
 $('friendsGo').onclick = () => enter(room, friendMode, false);
-$('lostBtn').onclick = $('menuBtn').onclick = () => location.reload();
+$('lostBtn').onclick = $('menuBtn').onclick = exitToMenu;
 $('againBtn').onclick = () => {
   autoReady = true;
   $('againBtn').disabled = true;
@@ -767,10 +792,19 @@ $('readyBtn').onclick = (e) => {
 // ================= Сеть =================
 const isQuick = (code) => /^MAIN\d*$/.test(code); // общие комнаты быстрой игры
 let token = '', lostAt = 0, lapDirty = false;
+let keepSolo = false;
+const soloChase = () => chase.active && !chase.online;
 net.on('welcome', (m) => {
   myId = m.id;
   token = m.token || '';
   endRejoin();
+  if (keepSolo) {
+    // погоня с ботом шла и без связи — просто продолжаем
+    keepSolo = false;
+    if (m.room) room = m.room;
+    timeOffset = m.serverTime - Date.now();
+    return;
+  }
   if (myCar) {
     scene.remove(myCar.group);
     disposeCar(myCar.group, myCar);
@@ -961,7 +995,7 @@ function nameOf(id) {
 net.on('finished', (m) => {
   if (m.id === myId) {
     myPlace = m.place;
-    hud.center(m.place === 1 ? 'ВЫ ПОБЕДИЛИ!' : `ФИНИШ! ${m.place} МЕСТО`, 5000, 'small');
+    hud.center(m.place === 1 ? 'ПОБЕДА!' : `ФИНИШ! ${m.place} МЕСТО`, 5000, 'small');
   } else {
     const r = remotes.get(m.id);
     if (r) {
@@ -1022,7 +1056,7 @@ $('inviteBtn').onclick = async (e) => {
   } catch {}
   const local = /^(\d+\.){3}\d+$/.test(new URL(link).hostname);
   hud.message(
-    (copied ? 'Ссылка скопирована: ' : 'Ссылка: ') + link + (local ? ' — работает только в той же Wi-Fi сети. Для игры через интернет откройте ' + ONLINE_SITE : ''),
+    (copied ? 'Ссылка скопирована: ' : 'Ссылка: ') + link + (local ? ' — работает только в той же Wi-Fi сети. Для игры через интернет открой ' + ONLINE_SITE : ''),
     9000
   );
 };
@@ -1043,25 +1077,33 @@ net.on('close', async () => {
   if (!lostAt) {
     lostAt = Date.now();
     const show = () => {
+      $('rejoin').classList.toggle('hidden', soloChase());
       const left = Math.max(0, Math.ceil((lostAt + REJOIN_MS - Date.now()) / 1000));
       $('rejoinTxt').textContent = `Возвращаем ${racing ? 'в гонку' : 'в игру'}: ${left} с`;
     };
     show();
-    $('rejoin').classList.remove('hidden');
     clearInterval(rejoinTimer);
     rejoinTimer = setInterval(show, 250);
   }
   const t0 = lostAt;
-  while (lostAt === t0 && Date.now() - t0 < REJOIN_MS) {
+  while (lostAt === t0 && (soloChase() || Date.now() - t0 < REJOIN_MS)) {
     try {
       await net.connect(4000);
       return net.send({ type: 'resume', token }); // ответ: resumed или resumeFail
     } catch {}
-    await pause(600);
+    await pause(Date.now() - t0 < REJOIN_MS ? 600 : 3000);
   }
   if (lostAt === t0) leaveGame();
 });
 net.on('resumed', (m) => {
+  if (!joined) {
+    // страницу обновили посреди заезда: восстанавливаем его и садимся в машину там, где её ведёт бот
+    net.emit('welcome', { ...m, token });
+    if (m.racing) {
+      net.emit('countdown', { ...m, slots: { [m.id]: 0 } });
+      finished = true; // чтобы takeBack взял место бота
+    }
+  }
   endRejoin();
   for (const r of remotes.values()) r.buf.length = 0;
   for (const id of m.caught || []) caughtIds.add(id);
@@ -1075,6 +1117,33 @@ net.on('resumed', (m) => {
   } else if (racing && m.racing && m.state) takeBack(m.state);
   hud.message('Связь вернулась', 1500);
 });
+// Обновили страницу во время заезда: ключ возврата живёт в этой вкладке 15 секунд
+setInterval(() => {
+  if (leaving || !joined) return;
+  if (racing && !finished && token) sessionStorage.setItem('nr_back', JSON.stringify({ token, room, name: myName, model: myModel, color: myColor, mode: chaseMode, t: Date.now() }));
+  else sessionStorage.removeItem('nr_back');
+}, 1000);
+async function returnAfterReload() {
+  let b = null;
+  try {
+    b = JSON.parse(sessionStorage.getItem('nr_back'));
+  } catch {}
+  if (!b || !b.token || Date.now() - b.t > REJOIN_MS) return;
+  menuBusy(true);
+  $('menuErr').textContent = 'Возвращаем в гонку…';
+  ({ token, room, name: myName, color: myColor, mode: chaseMode } = b);
+  if (CAR_MODELS[b.model]) myModel = b.model;
+  try {
+    await net.connect(8000);
+    net.send({ type: 'resume', token });
+  } catch {
+    $('menuErr').textContent = '';
+    menuBusy(false);
+  }
+  // звук браузер разрешает только после касания
+  for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => engine.start(), { once: true });
+}
+
 // рядом с местом, куда довёз бот, — продолжаем со своего; далеко — садимся в машину там, где бот
 function takeBack(s) {
   if (!finished && Math.hypot(s.p[0] - phys.pos.x, s.p[2] - phys.pos.z) < 60) return;
@@ -1096,9 +1165,17 @@ function takeBack(s) {
 // не успели вернуться (или сервер перезапустился): заходим в ту же комнату заново
 net.on('resumeFail', () => {
   token = '';
+  if (!joined) {
+    // после перезагрузки страницы заезд уже закончился — остаёмся в меню
+    sessionStorage.removeItem('nr_back');
+    $('menuErr').textContent = '';
+    menuBusy(false);
+    return net.quiet();
+  }
+  keepSolo = soloChase();
   for (const id of [...remotes.keys()]) removeRemote(id);
   racing = finished = false;
-  if (chase.active) chase.stop();
+  if (chase.active && !keepSolo) chase.stop();
   hud.setStartLights(-1);
   hud.center('');
   phase = 'lobby';
@@ -1173,7 +1250,7 @@ function renderLobby() {
       dot.style.background = p.color;
       const name = document.createElement('span');
       name.className = 'lname';
-      name.textContent = p.name + (p.id === myId ? ' (вы)' : '');
+      name.textContent = p.name + (p.id === myId ? ' (ты)' : '');
       const st = document.createElement('span');
       st.className = 'st';
       const roleTxt = { cop: 'полиция', runner: 'убегает' };
@@ -1470,6 +1547,9 @@ function collideRemotes() {
         phys.pos.x += nx * push * 0.6;
         phys.pos.z += nz * push * 0.6;
         const vn = phys.vx * nx + phys.vz * nz;
+        const kick = Math.min(0.5, push * 0.4 + Math.max(0, -vn) * 0.02);
+        r.bx = THREE.MathUtils.clamp((r.bx || 0) - nx * kick, -0.7, 0.7);
+        r.bz = THREE.MathUtils.clamp((r.bz || 0) - nz * kick, -0.7, 0.7);
         if (vn < 0) {
           phys.vx -= nx * vn * 1.2;
           phys.vz -= nz * vn * 1.2;
@@ -1546,9 +1626,11 @@ function updateRemotes(dt, now) {
     const pr = track.project(s.x, s.z, r.hint);
     r.hint = pr.i;
     const pitch = -Math.atan(pr.slope * (Math.sin(s.r) * pr.t.x + Math.cos(s.r) * pr.t.z));
-    r.car.group.position.set(s.x, s.y, s.z);
+    r.bx = (r.bx || 0) * Math.exp(-dt * 4);
+    r.bz = (r.bz || 0) * Math.exp(-dt * 4);
+    r.car.group.position.set(s.x + r.bx, s.y, s.z + r.bz);
     r.car.group.rotation.set(pitch, s.r, 0, 'YXZ');
-    setCarDetail(r.car, Math.hypot(s.x - camera.position.x, s.z - camera.position.z));
+    setCarDetail(r.car, Math.hypot(s.x - camera.position.x, s.z - camera.position.z) * (highQuality ? 1 : 2.2));
     animateCar(r.car, dt, s.s, 0, !!s.n, !!s.b);
     if (r.prevYaw !== undefined && dt > 0) {
       let dr = s.r - r.prevYaw;
@@ -1664,7 +1746,7 @@ function updateMenuCamera(dt) {
 }
 
 // средний кадр дольше ~24 мс (меньше ~40 FPS) — чуть снижаем разрешение; запас есть — возвращаем
-let perfT = 0, perfN = 0, perfMs0 = 0, perfStuck = 0;
+let lowTry = 0, perfT = 0, perfN = 0, perfMs0 = 0, perfStuck = 0;
 function adaptResolution(dt) {
   if (!joined || document.hidden) return;
   perfT += dt;
@@ -1673,6 +1755,16 @@ function adaptResolution(dt) {
   const ms = (perfT / perfN) * 1000;
   perfT = 0;
   perfN = 0;
+  // проверяем, помогло ли выключение теней; нет (например, экономия заряда держит 30 кадров) — возвращаем
+  if (lowTry) {
+    if (ms > lowTry * 0.9) {
+      autoLow = false;
+      perfStuck = ms;
+      applyQuality();
+    }
+    lowTry = 0;
+    return;
+  }
   let next = dynScale;
   // Экономия заряда держит 30 кадров, а слабый процессор не разгрузить чёткостью: если два шага вниз
   // не ускорили игру, возвращаем чёткую картинку и больше её не мылим (пока не станет заметно хуже).
@@ -1680,6 +1772,13 @@ function adaptResolution(dt) {
   if (perfStuck && ms < perfStuck * 1.4) return;
   perfStuck = 0;
   if (dynScale < 0.85 && ms > 24 && ms > perfMs0 * 0.92) {
+    if (quality === 'auto' && !autoLow) {
+      autoLow = true;
+      lowTry = ms;
+      dynScale = 1;
+      applyQuality();
+      return;
+    }
     perfStuck = ms;
     next = 1;
   } else if (ms > 24 && dynScale > 0.55) next = Math.max(0.55, dynScale - 0.1);
@@ -1723,8 +1822,3 @@ function frame() {
 }
 frame();
 window.__nrReady = true; // игра запустилась — экран ошибки больше не нужен
-
-
-
-
-

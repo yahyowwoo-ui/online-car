@@ -220,7 +220,8 @@ function resume(ws, token) {
   p.rejects = 0;
   if (room.field) room.field.remove(p.id);
   send(p, {
-    type: 'resumed', serverTime: Date.now(), phase: room.phase, racing: p.racing, finished: p.finished, place: p.place, time: p.time,
+    type: 'resumed', id: p.id, room: room.code, laps: LAPS, startAt: room.startAt, game: room.game, chaseMs: CHASE_MS,
+    roles: Object.fromEntries(joinedPlayers(room).filter((x) => x.racing).map((x) => [x.id, x.gameRole])), serverTime: Date.now(), phase: room.phase, racing: p.racing, finished: p.finished, place: p.place, time: p.time,
     state: p.state, caught: joinedPlayers(room).filter((x) => x.caught).map((x) => x.id),
   });
   if (room.phase === 'results' && room.lastEnd) send(p, room.lastEnd);

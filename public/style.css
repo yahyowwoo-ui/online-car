@@ -128,8 +128,8 @@ input[type=range] { height: 32px; padding: 0; background: none; accent-color: va
 #rejoin b { display: block; font-size: 20px; font-style: italic; }
 #help { position: absolute; left: 50%; bottom: calc(136px + var(--sb)); transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 12px 16px; white-space: nowrap; background: var(--glass); border-radius: var(--r); transition: opacity .25s; }
 #help.fade { opacity: 0; }
-kbd { min-width: 32px; padding: 4px 8px; margin-left: 8px; font: inherit; text-align: center; color: var(--navy); background: var(--white); border-radius: 8px; }
-kbd + kbd { margin-left: 0; }
+#help span { display: flex; align-items: center; gap: 8px; margin: 0 4px; }
+kbd { min-width: 32px; padding: 4px 8px; font: inherit; text-align: center; color: var(--navy); background: var(--white); border-radius: 8px; }
 
 /* погоня */
 #chaseHud { position: absolute; top: calc(16px + var(--st)); left: 50%; transform: translateX(-50%); min-width: 232px; padding: 8px 24px 12px; text-align: center; background: var(--navy); border-radius: var(--r); }
@@ -231,7 +231,9 @@ body.swapped.wheelmode #touch .rs { right: calc(208px + var(--sr)); }
   #setBtn { top: calc(16px + var(--st)); right: calc(152px + var(--sr)); }
   #speed { font-size: 56px; }
   #lights i { width: 32px; height: 32px; }
-  #help { bottom: calc(104px + var(--sb)); }
+  /* низкое окно: подсказка в углу, машину не закрывает */
+  #help { left: calc(16px + var(--sl)); bottom: calc(16px + var(--sb)); transform: none; display: grid; grid-template-columns: auto auto; gap: 4px 8px; padding: 8px; }
+  #help span { margin: 0; }
   #resPos { font-size: 80px; }
   .cols > table { max-height: 128px; }
   .panel { width: 264px; padding: 12px; gap: 8px; max-height: calc(100% - 32px); }

@@ -77,7 +77,7 @@ export class BotField {
     for (const h of humans) {
       const pr = track.project(h.p[0], h.p[2], h.hint ?? -1);
       h.hint = pr.i;
-      if (Math.abs(pr.off) < WALL) all.push({ q: pr.i * track.seg + pr.along, off: pr.off, v: h.s });
+      if (Math.abs(pr.off) < WALL) all.push({ q: pr.i * track.seg + pr.along, off: pr.off, v: h.s, human: true });
       if (!h.finished) lead = Math.max(lead, (h.prog >= N ? h.prog - N : h.prog) * track.seg);
     }
     for (const c of this.cars) {
@@ -94,6 +94,11 @@ export class BotField {
         let d = o.q - (((c.q % L) + L) % L);
         d -= Math.round(d / L) * L;
         const side = c.off - o.off;
+        // игрок врезался: бота отбрасывает в сторону, удар сзади подталкивает, спереди — тормозит
+        if (o.human && Math.abs(d) < 4.6 && Math.abs(side) < 2.2) {
+          c.vo = (Math.sign(side) || 1) * 3.5;
+          c.v = d < 0 ? c.v + Math.max(0, o.v - c.v) * 0.3 : c.v * 0.96;
+        }
         if (d > 0 && d < 7 + Math.max(0, c.v - o.v) * 1.4 && Math.abs(side) < 2.9) {
           // объезжаем с той стороны, где больше места
           const s = Math.abs(side) > 0.8 ? Math.sign(side) : o.off > 0 ? -1 : 1;

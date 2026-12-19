@@ -205,6 +205,30 @@ function goAway(p) {
   broadcast(room, { type: 'away', id: p.id, on: true });
 }
 
+// ---------- круги считает сервер ----------
+// p.run — путь по трассе в точках: до линии старта меньше нуля, полный круг — track.N.
+// Игрок присылает только место машины; где он на трассе и когда финишировал, решает сервер.
+function trackRun(p, pos, moved) {
+  const N = botTrack.N, room = p.room;
+  if (room.phase !== 'race' || p.run === null) {
+    p.run = botTrack.project(pos[0], pos[2]).i - N; // на решётке: сразу за линией старта
+    p.moved = 0;
+    return;
+  }
+  p.moved += moved;
+  const last = ((p.run % N) + N) % N;
+  const pr = botTrack.project(pos[0], pos[2], last);
+  if (Math.abs(pr.off) > 20) return; // далеко от дороги — путь не идёт
+  let d = pr.i - last;
+  d -= Math.round(d / N) * N;
+  // продвинулся по трассе сильно больше, чем проехал (срезал, перескочил) — этот круг не в счёт
+  if (d * botTrack.seg > p.moved * 3 + 15) d -= N;
+  p.run += d;
+  p.moved = 0;
+}
+// в тех же единицах, что у ботов и в игре
+const progOf = (p) => (p.run < 0 ? p.run : botTrack.N + p.run);
+
 // игрок вернулся с новым соединением: продолжает с того места, куда его довёз бот
 function resume(ws, token) {
   const p = typeof token === 'string' && token.length === 32 ? [...players.values()].find((x) => x.joined && x.token === token) : null;
@@ -372,6 +396,8 @@ function startCountdown(room, list = joinedPlayers(room)) {
     p.budget = 0;
     p.rejects = 0;
     p.lastAt = 0;
+    p.run = null;
+    p.moved = 0;
     p.racing = true;
     p.finished = false;
     p.place = 0;
@@ -507,6 +533,7 @@ function handle(p, m) {
       // проверка скорости во время гонки. Через интернет сообщения часто приходят пачками
       // (после паузы — сразу несколько), поэтому считаем «запас пути» за всё прошедшее время,
       // а не по каждому сообщению отдельно: честный путь засчитывается полностью, телепорт — нет.
+      let moved = 0;
       if (room.phase === 'race' && p.racing && p.state && p.lastAt) {
         const dt = Math.max(0, (now - p.lastAt) / 1000);
         p.budget = Math.min(MAX_SPEED_MS * 3, (p.budget || 0) + MAX_SPEED_MS * dt + 2);
@@ -520,14 +547,18 @@ function handle(p, m) {
           d = 0;
         }
         p.rejects = 0;
+        moved = d;
         if (d <= p.budget) {
           p.dist += d;
           p.budget -= d;
         } else p.budget = 0; // возврат на трассу (R) в пройденный путь не идёт
       }
       p.lastAt = now;
-      p.state = { p: m.p, r: m.r, s: m.s, prog: m.prog, n: m.n ? 1 : 0, b: m.b ? 1 : 0 };
+      const counted = botTrack && p.racing && !p.finished && room.game === 'race';
+      if (counted) trackRun(p, m.p, moved);
+      p.state = { p: m.p, r: m.r, s: m.s, prog: counted ? progOf(p) : m.prog, n: m.n ? 1 : 0, b: m.b ? 1 : 0 };
       if (isNum(m.m, 1.01) && m.m > 0) p.state.m = Math.round(m.m * 100) / 100;
+      if (counted && p.run >= LAPS * botTrack.N) finish(p);
       break;
     }
     case 'role': {
@@ -550,6 +581,8 @@ function handle(p, m) {
     }
     case 'finish':
       finish(p);
+      // игра решила, что это финиш, а сервер — нет: возвращаем игрока в гонку с верным кругом
+      if (botTrack && room.phase === 'race' && room.game === 'race' && p.racing && !p.finished && p.run !== null) send(p, { type: 'noFinish', prog: progOf(p) });
       break;
     default:
       break;
@@ -562,7 +595,8 @@ function finish(p) {
   if (room.phase !== 'race' || room.game === 'chase' || !p.racing || p.finished) return;
   const time = Date.now() - room.startAt;
   if (time < MIN_RACE_MS) return;
-  if (p.dist < TRACK_LEN * LAPS * 0.85) return; // реально проехал почти всю дистанцию
+  // проехал все круги; 12 точек — запас на путь, пройденный между двумя сообщениями
+  if (botTrack ? p.run === null || p.run < LAPS * botTrack.N - 12 : p.dist < TRACK_LEN * LAPS * 0.85) return;
   p.finished = true;
   p.time = time;
   room.finishOrder.push(p.id);
@@ -581,7 +615,7 @@ wss.on('connection', (ws) => {
   const id = nextId++;
   let p = {
     ws, id, name: 'Гонщик', color: '#ff2d55', role: 'race', gameRole: 'race', caught: false, joined: false, ready: false, room: null,
-    racing: false, finished: false, place: 0, time: null, state: null, alive: true, away: false, token: '', heard: Date.now(),
+    racing: false, finished: false, place: 0, time: null, state: null, alive: true, away: false, run: null, moved: 0, token: '', heard: Date.now(),
   };
   players.set(id, p);
 
@@ -646,6 +680,7 @@ setInterval(() => {
         }
         const { id, ...rest } = st;
         c.b.state = rest;
+        c.b.run = rest.prog >= botTrack.N ? rest.prog - botTrack.N : rest.prog;
         c.b.dist = c.b.dist0 + Math.max(0, c.q - c.q0);
       }
     }

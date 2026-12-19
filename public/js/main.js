@@ -992,8 +992,20 @@ function nameOf(id) {
   return p ? p.name : 'Игрок';
 }
 
+// сервер не засчитал финиш: продолжаем с того круга, который насчитал он
+net.on('noFinish', (m) => {
+  if (!racing || game !== 'race') return;
+  finished = false;
+  lap = m.prog >= track.N ? Math.min(laps, Math.floor(m.prog / track.N)) : 0;
+  halfway = (((m.prog % track.N) + track.N) % track.N) > track.N * 0.4;
+  lapDirty = true;
+  hud.center(`КРУГ ${Math.max(1, lap)} ИЗ ${laps}`, 2000, 'small');
+});
+
 net.on('finished', (m) => {
   if (m.id === myId) {
+    if (!finished) finishTime = m.time;
+    finished = true;
     myPlace = m.place;
     hud.center(m.place === 1 ? 'ПОБЕДА!' : `ФИНИШ! ${m.place} МЕСТО`, 5000, 'small');
   } else {

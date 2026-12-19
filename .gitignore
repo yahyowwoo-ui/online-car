@@ -8,3 +8,6 @@ car/
 nitro-rush.html
 public/_test.html
 .claude/
+
+# машины из архива без лицензии: только для игры на этом компьютере, не выкладывать
+models-local/

@@ -46,7 +46,13 @@ const MIME = {
 };
 
 // ---------- статические файлы ----------
+// Свои машины для игры на этом компьютере: models-local/<имя>.glb заменяет public/models/<имя>.glb.
+// Папка не попадает в Git, поэтому на сайте всегда машины из public/models.
+const LOCAL_MODELS = path.join(__dirname, 'models-local');
+
 function resolveFile(urlPath) {
+  const own = /^\/models\/([a-z0-9-]+\.glb)$/.exec(urlPath);
+  if (own && fs.existsSync(path.join(LOCAL_MODELS, own[1]))) return path.join(LOCAL_MODELS, own[1]);
   let root = PUBLIC_DIR;
   let rel = urlPath;
   if (urlPath.startsWith('/vendor/three/')) {

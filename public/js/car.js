@@ -11,7 +11,7 @@ export const NITRO_SPEED = 80; // м/с ≈ 288 км/ч
 // ---------- список машин и красок ----------
 export const CAR_MODELS = { sport: 'Комета', coupe: 'Стрела', hatch: 'Искра', sedan: 'Барс', jeep: 'Памир', bus: 'Караван', police: 'Патруль' };
 export const CAR_SPECS = {
-  sport: 'Гоночный болид', coupe: 'Спортивное купе', hatch: 'Быстрый хэтчбек', sedan: 'Большой седан',
+  sport: 'Спортивная машина', coupe: 'Спортивное купе', hatch: 'Быстрый хэтчбек', sedan: 'Большой седан',
   jeep: 'Горный внедорожник', bus: 'Весёлый фургон', police: 'Полицейский седан с мигалкой',
 };
 export const POLICE_MODELS = ['police'];

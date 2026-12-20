@@ -3,24 +3,19 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ROAD_HALF, CURB_W, WALL, smoothstep } from './track.js';
-import { SUPER_IDS, buildSuper } from './supercars.js';
 import { attachLook, mountsFromBox, PLATE_SHARED } from './plates.js';
 
 export const MAX_SPEED = 62;   // м/с ≈ 223 км/ч
 export const NITRO_SPEED = 80; // м/с ≈ 288 км/ч
 
 // ---------- список машин и красок ----------
-export const CAR_MODELS = {
-  phantom: 'Фантом', gepard: 'Гепард', buran: 'Буран', molniya: 'Молния', shahin: 'Шаҳин', police: 'Патруль',
-  sport: 'Комета', coupe: 'Стрела', hatch: 'Искра', sedan: 'Барс', jeep: 'Памир', bus: 'Караван',
-};
+export const CAR_MODELS = { sport: 'Комета', coupe: 'Стрела', hatch: 'Искра', sedan: 'Барс', jeep: 'Памир', bus: 'Караван', police: 'Патруль' };
 export const CAR_SPECS = {
-  phantom: 'Гиперкар с антикрылом', gepard: 'Быстрое купе', buran: 'Мощный маслкар', molniya: 'Гранд-турер', shahin: 'Заряженное купе',
   sport: 'Спортивная машина', coupe: 'Спортивное купе', hatch: 'Быстрый хэтчбек', sedan: 'Большой седан',
   jeep: 'Горный внедорожник', bus: 'Весёлый фургон', police: 'Полицейский седан с мигалкой',
 };
 export const POLICE_MODELS = ['police'];
-export const DEFAULT_MODEL = 'phantom';
+export const DEFAULT_MODEL = 'coupe';
 export const PAINTS = {
   red: { name: 'Красный', hex: 0xe3262e },
   orange: { name: 'Оранжевый', hex: 0xff8a1e },
@@ -36,24 +31,16 @@ export const paintHex = (id) => '#' + (PAINTS[id] || PAINTS[DEFAULT_PAINT]).hex.
 
 // ---------- общие материалы и мелкие детали ----------
 const carMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
-// гладкие машины: лак с отражениями (окружение задаёт карта), колёса матовые
-const paintMat = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.42, roughness: 0.2, envMapIntensity: 1.25 });
-const tireMat = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.2, roughness: 0.6 });
-const lampMat = new THREE.MeshBasicMaterial({ vertexColors: true });
 const brakeMat = new THREE.MeshBasicMaterial({ color: 0xff2a1c });
 const flameMat = new THREE.MeshBasicMaterial({ color: 0xffb52e });
 const unitBox = new THREE.BoxGeometry(1, 1, 1);
 const flameGeo = new THREE.ConeGeometry(0.15, 0.95, 5).rotateX(-Math.PI / 2).translate(0, 0, -0.45);
-const SHARED = new Set([carMat, paintMat, tireMat, lampMat, brakeMat, flameMat, unitBox, flameGeo, ...PLATE_SHARED]);
+const SHARED = new Set([carMat, brakeMat, flameMat, unitBox, flameGeo, ...PLATE_SHARED]);
 
 const models = {}; // id → { body, wheel, far, R, wheels, size }
 let loaded = 0;
 export async function loadCarModels(onProgress) {
-  const loader = new GLTFLoader(), ids = Object.keys(CAR_MODELS).filter((n) => !SUPER_IDS.includes(n));
-  for (const n of SUPER_IDS) {
-    const m = (models[n] = buildSuper(n));
-    for (const k of ['body', 'glow', 'wheel', 'far']) SHARED.add(m[k]);
-  }
+  const loader = new GLTFLoader(), ids = Object.keys(CAR_MODELS);
   await Promise.all(
     ids.map(async (n) => {
       const g = await loader.loadAsync(`/models/${n}.glb`);
@@ -84,10 +71,9 @@ function paintGeo(id, part, paint) {
     if (k > 0) col.setXYZ(i, c.r * k, c.g * k, c.b * k);
   }
   g = new THREE.BufferGeometry();
-  if (src.index) g.setIndex(src.index);
+  g.setIndex(src.index);
   g.setAttribute('position', src.attributes.position);
   g.setAttribute('color', col);
-  if (src.attributes.normal && models[id].smooth) g.setAttribute('normal', src.attributes.normal);
   g.boundingBox = src.boundingBox;
   g.computeBoundingSphere();
   painted.set(key, g);
@@ -120,15 +106,13 @@ export function createCar(color, model, look = {}) {
     m.castShadow = shadow;
     return m;
   };
-  const smooth = !!M.smooth;
-  const shell = mk(paintGeo(id, 'body', paint), smooth ? paintMat : carMat, true);
-  const far = mk(paintGeo(id, 'far', paint), smooth ? paintMat : carMat, false);
-  if (M.glow) body.add(mk(M.glow, lampMat, false));
+  const shell = mk(paintGeo(id, 'body', paint), carMat, true);
+  const far = mk(paintGeo(id, 'far', paint), carMat, false);
   far.visible = false;
   body.add(shell, detail);
   group.add(far);
 
-  const wheels = new THREE.InstancedMesh(M.wheel, smooth ? tireMat : carMat, 4); // 4 колеса — один вызов отрисовки
+  const wheels = new THREE.InstancedMesh(M.wheel, carMat, 4); // 4 колеса — один вызов отрисовки
   wheels.castShadow = true;
   wheels.frustumCulled = false;
   group.add(wheels);
@@ -137,8 +121,8 @@ export function createCar(color, model, look = {}) {
   const brake = new THREE.Group();
   for (const s of [-1, 1]) {
     const b = mk(unitBox, brakeMat, false);
-    b.scale.set(W * (smooth ? 0.13 : 0.17), smooth ? 0.05 : 0.08, 0.05);
-    b.position.set(s * W * 0.29, smooth ? 0.72 : bb.min.y + H * 0.5, bb.min.z + (smooth ? 0.02 : -0.01));
+    b.scale.set(W * 0.17, 0.08, 0.05);
+    b.position.set(s * W * 0.29, bb.min.y + H * 0.5, bb.min.z - 0.01);
     brake.add(b);
   }
   brake.visible = false;
@@ -151,9 +135,7 @@ export function createCar(color, model, look = {}) {
   body.add(brake, ...flames);
 
   const car = { group, body, shell, far, detail, wheels, brake, flames, wheelR: M.R, hubs: M.wheels, spin: 0, steerA: 0 };
-  const mounts = mountsFromBox(bb);
-  if (M.flag) mounts.flagWave.set(...M.flag);
-  const look2 = attachLook({ body: detail }, look, mounts);
+  const look2 = attachLook({ body: detail }, look, mountsFromBox(bb));
   car.flag = look2.flag;
   car.setPlate = look2.setPlate;
   car.setPaint = (p) => {
@@ -167,11 +149,11 @@ export function createCar(color, model, look = {}) {
     const P = M.body.attributes.position;
     let z = 0, n = 0;
     for (let i = 0; i < P.count; i++) if (P.getY(i) > bb.max.y - 0.04) (z += P.getZ(i)), n++;
-    z = M.smooth ? M.roofZ : z / (n || 1);
+    z /= n || 1;
     car.siren = [0xff2a2a, 0x2a6bff].map((hex, i) => {
       const l = mk(unitBox, new THREE.MeshBasicMaterial({ color: hex }), false);
       l.scale.set(0.46, 0.15, 0.34);
-      l.position.set(i ? 0.25 : -0.25, (M.smooth ? M.roofY : bb.max.y) - 0.03, z);
+      l.position.set(i ? 0.25 : -0.25, bb.max.y - 0.03, z);
       l.userData = { on: new THREE.Color(hex), off: new THREE.Color(hex).multiplyScalar(0.25) };
       body.add(l);
       return l;
@@ -347,7 +329,7 @@ export class CarPhysics {
     this.vx = this.vz = this.fwd = this.lat = this.steer = 0;
     this.hint = -1;
     this.driftMode = false;
-    this.charge = this.miniT = this.rushT = 0;
+    this.charge = this.miniT = 0;
     this.grip = DRIFT.grip;
   }
 
@@ -366,19 +348,17 @@ export class CarPhysics {
     else if (this.nitro >= 0.15) this.nitroLock = false;
     const useNitro = !!(input.nitro && input.up && !this.nitroLock && fwd > 2);
     this.miniT = input.down ? 0 : Math.max(0, this.miniT - dt);
-    this.rushT = Math.max(0, (this.rushT || 0) - dt); // сила «Ускорение»
-    this.boosting = useNitro || this.miniT > 0 || this.rushT > 0;
+    this.boosting = useNitro || this.miniT > 0;
     if (useNitro) this.nitro = Math.max(0, this.nitro - 0.33 * dt);
     else this.nitro = Math.min(1, this.nitro + (this.drifting ? 0.14 : 0.05) * dt);
 
     const absOff0 = Math.abs(pr0.off);
     this.onCurb = absOff0 > ROAD_HALF && absOff0 < ROAD_HALF + CURB_W && track.isCurb(pr0.i);
     const draft = input.draft || 0; // слипстрим за другой машиной
-    const top = ((this.rushT > 0 ? NITRO_SPEED + 4 : useNitro ? NITRO_SPEED : this.miniT > 0 ? MAX_SPEED + 9 : MAX_SPEED) + draft * 7) * (this.onRoad ? 1 : 0.6);
+    const top = ((useNitro ? NITRO_SPEED : this.miniT > 0 ? MAX_SPEED + 9 : MAX_SPEED) + draft * 7) * (this.onRoad ? 1 : 0.6);
     let a = 0;
     if (input.up) a += ((this.boosting ? 38 : 24) + draft * 6) * Math.max(0.08, 1 - Math.max(0, fwd) / top);
     if (this.miniT > 0 && fwd < top) a += 13;
-    if (this.rushT > 0 && input.up && fwd < top) a += 24;
     if (this.onCurb) fwd -= fwd * 0.12 * dt;
     if (input.down) a -= fwd > 1 ? 45 : fwd > -14 ? 15 : 0;
     this.braking = !!(input.down && fwd > 1);

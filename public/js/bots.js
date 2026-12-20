@@ -5,7 +5,7 @@ import { WALL } from './track.js';
 export const GRID = 6; // столько машин на старте: свободные места занимают боты
 
 const NAMES = ['Рустам', 'Ҷамшед', 'Ғайрат', 'Қосим', 'Далер', 'Фируз', 'Шухрат', 'Сомон', 'Парвиз', 'Баҳром'];
-const MODELS = ['phantom', 'gepard', 'buran', 'molniya', 'shahin'];
+const MODELS = ['coupe', 'hatch', 'sport', 'sedan', 'jeep'];
 const PAINTS = [['blue', '#2464e0'], ['yellow', '#ffc91f'], ['green', '#2fa84f'], ['orange', '#ff8a1e'], ['teal', '#12b5bd'], ['white', '#f4f4f0'], ['black', '#2d323d'], ['red', '#e3262e']];
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const shuffle = (a) => a.map((v) => [Math.random(), v]).sort((x, y) => x[0] - y[0]).map((x) => x[1]);
@@ -88,12 +88,6 @@ export class BotField {
       // к концу гонки отпускают вперёд: каждый бот держит свой отрыв, слабые пропускают сразу
       const mood = gap > c.hold ? 1 - Math.min(0.32, (gap - c.hold) / 160) : gap < -30 ? 1 + Math.min(0.08, -gap / 1500) : 1;
       let vmax = line.v[(i + 2) % N] * c.skill * mood * (c.b.finished ? 0.6 : 1);
-      // силы: удар — теряет скорость, ускорение — рывок
-      c.stun = Math.max(0, (c.stun || 0) - dt);
-      c.rush = Math.max(0, (c.rush || 0) - dt);
-      if (c.stun > 0) vmax = Math.min(vmax, c.wreck ? 0 : 14);
-      else c.wreck = false;
-      if (c.rush > 0) vmax = Math.min(80, vmax * 1.14);
       let want = clamp(line.off[(i + 14) % N] + c.lane + Math.sin(this.t * 0.25 + c.phase) * 0.8, -5.8, 5.8);
       for (const o of all) {
         if (o.c === c) continue;
@@ -125,16 +119,6 @@ export class BotField {
     }
   }
 
-  // попадание по боту
-  hit(id, kind, side) {
-    const c = this.cars.find((x) => x.b.id === id);
-    if (!c) return;
-    c.stun = kind === 'wreck' ? 2 : 0.8;
-    c.wreck = kind === 'wreck';
-    if (kind === 'wave') c.vo = (side || 1) * 6;
-    else c.v *= 0.5;
-  }
-
   // бот проехал дистанцию?
   done(laps) {
     return this.cars.filter((c) => !c.b.finished && c.q >= laps * this.track.N * this.track.seg).map((c) => c.b);
@@ -163,7 +147,7 @@ export class BotField {
       const yaw = Math.atan2(tx, tz) + Math.atan2(c.vo, Math.max(6, c.v)) + clamp(track.curv[i] * c.v * 0.16, -0.22, 0.22);
       return {
         id: c.b.id, p: [r2(mix(a.x, b.x) + mix(sa.x, sb.x) * c.off), r2(mix(a.y, b.y)), r2(mix(a.z, b.z) + mix(sa.z, sb.z) * c.off)],
-        r: Math.round((yaw + (c.stun > 0 ? Math.sin(c.stun * 9) * 0.5 : 0)) * 1000) / 1000, s: r2(c.v), prog: this.prog(c), n: c.rush > 0 ? 1 : 0, b: c.brake,
+        r: Math.round(yaw * 1000) / 1000, s: r2(c.v), prog: this.prog(c), n: 0, b: c.brake,
       };
     });
   }

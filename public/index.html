@@ -48,7 +48,6 @@
       <div><span id="speed">0</span><span class="unit">км/ч</span></div>
       <div id="nitroBar"><div id="nitroFill"></div></div>
     </div>
-    <div id="powers" class="hidden"><span></span><span></span><div id="hpBar"><div id="hpFill"></div></div></div>
     <div id="chaseHud" class="hidden">
       <div id="chRole">Ты убегаешь</div>
       <div id="chTime">2:30</div>
@@ -61,7 +60,6 @@
     <div id="touch" class="hidden">
       <div class="tl"><b data-k="KeyA"><svg><use href="#i-left"/></svg></b><b data-k="KeyD"><svg><use href="#i-right"/></svg></b></div>
       <div class="tr">
-        <b data-k="KeyE" class="pw"><svg viewBox="0 0 24 24"></svg><em>Сила</em></b>
         <b data-k="KeyT" class="n"><svg><use href="#i-bolt"/></svg><em>Нитро</em></b>
         <b data-k="Space" class="d"><svg><use href="#i-drift"/></svg><em>Дрифт</em></b>
         <b data-k="KeyS" class="br"><svg><use href="#i-brake"/></svg><em>Тормоз</em></b>
@@ -71,7 +69,7 @@
       <b data-k="KeyR" class="rs" aria-label="Вернуть на трассу"><svg><use href="#i-reset"/></svg></b>
       <b data-k="KeyC" class="rs cm" aria-label="Камера"><svg><use href="#i-cam"/></svg></b>
     </div>
-    <div id="help"><span><kbd>W</kbd>газ</span><span><kbd>S</kbd>тормоз</span><span><kbd>A</kbd><kbd>D</kbd>руль</span><span><kbd>Пробел</kbd>дрифт</span><span><kbd>T</kbd>нитро</span><span><kbd>R</kbd>на трассу</span><span><kbd>E</kbd>сила</span></div>
+    <div id="help"><span><kbd>W</kbd>газ</span><span><kbd>S</kbd>тормоз</span><span><kbd>A</kbd><kbd>D</kbd>руль</span><span><kbd>Пробел</kbd>дрифт</span><span><kbd>T</kbd>нитро</span><span><kbd>R</kbd>на трассу</span></div>
   </div>
 
   <div id="lobbyPanel" class="panel hidden">
@@ -100,9 +98,6 @@
           <input id="codeInput" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false">
         </label>
         <p class="hint">Отправь другу ссылку или впиши сюда его код.</p>
-        <div class="field">Карта
-          <div class="seg"><button type="button" data-map-id="city">Город</button><button type="button" data-map-id="day">Горы</button></div>
-        </div>
         <div class="field">Режим
           <div class="seg" id="modeSeg"><button type="button" data-v="race">Гонка</button><button type="button" data-v="runner">Я убегаю</button><button type="button" data-v="cop">Я полиция</button></div>
         </div>
@@ -137,7 +132,6 @@
       </div>
       <footer><button type="button" class="main back">Готово</button></footer>
     </section>
-    <div id="mapPick" class="seg"><button type="button" data-map-id="city">Ночной город</button><button type="button" data-map-id="day">Горная дорога</button></div>
     <p id="menuErr" role="alert">Загрузка…</p>
   </div>
 

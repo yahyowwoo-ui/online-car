@@ -229,23 +229,11 @@ export class SpeedBlur {
     this.scene = new THREE.Scene();
     this.scene.add(quad);
     this.cam = new THREE.Camera();
-    // свечение ярких мест: уменьшенная копия кадра → только яркое → размыли → прибавили
-    const pass = (fragmentShader, o = {}) => new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, toneMapped: false, vertexShader: this.mat.vertexShader, fragmentShader, uniforms: { map: { value: null }, d: { value: new THREE.Vector2() }, k: { value: 1 } }, ...o });
-    this.bright = pass('uniform sampler2D map; uniform vec2 d; varying vec2 u; void main() { vec3 c = (texture2D(map, u + d).rgb + texture2D(map, u - d).rgb + texture2D(map, u + vec2(d.x, -d.y)).rgb + texture2D(map, u + vec2(-d.x, d.y)).rgb) * 0.25; float m = max(c.r, max(c.g, c.b)); gl_FragColor = vec4(c * smoothstep(0.62, 1.0, m), 1.0); }');
-    this.soft = pass('uniform sampler2D map; uniform vec2 d; varying vec2 u; void main() { vec3 c = texture2D(map, u).rgb * 0.2; for (int i = 1; i < 5; i++) { float w = 0.2 - float(i) * 0.04 + 0.02; vec2 o = d * (float(i) * 1.7); c += (texture2D(map, u + o).rgb + texture2D(map, u - o).rgb) * w * 0.8; } gl_FragColor = vec4(c, 1.0); }');
-    this.plus = pass('uniform sampler2D map; uniform float k; varying vec2 u; void main() { gl_FragColor = vec4(texture2D(map, u).rgb * k, 1.0); }', { transparent: true, blending: THREE.AdditiveBlending });
-    this.quad = quad;
-  }
-  draw(renderer, mat, map, target) {
-    this.quad.material = mat;
-    mat.uniforms.map.value = map;
-    renderer.setRenderTarget(target);
-    renderer.render(this.scene, this.cam);
   }
   // want — нужная сила 0..1
-  render(renderer, dt, want, bloom = 0) {
+  render(renderer, dt, want) {
     this.k += (want - this.k) * Math.min(1, dt * 5);
-    if (this.k < 0.03 && !bloom) return;
+    if (this.k < 0.03) return;
     renderer.getDrawingBufferSize(this.size);
     if (!this.tex || this.tex.image.width !== this.size.x || this.tex.image.height !== this.size.y) {
       if (this.tex) this.tex.dispose();
@@ -257,25 +245,7 @@ export class SpeedBlur {
     this.mat.uniforms.k.value = this.k;
     const auto = renderer.autoClear;
     renderer.autoClear = false;
-    if (bloom) {
-      const w = Math.max(2, this.size.x >> 2), h = Math.max(2, this.size.y >> 2);
-      if (!this.a) (this.a = new THREE.WebGLRenderTarget(w, h, { depthBuffer: false })), (this.b = this.a.clone());
-      if (this.a.width !== w || this.a.height !== h) this.a.setSize(w, h), this.b.setSize(w, h);
-      this.bright.uniforms.d.value.set(0.25 / w, 0.25 / h);
-      this.draw(renderer, this.bright, this.tex, this.a);
-      for (const s of [1, 2.2]) {
-        this.soft.uniforms.d.value.set(s / w, 0);
-        this.draw(renderer, this.soft, this.a.texture, this.b);
-        this.soft.uniforms.d.value.set(0, s / h);
-        this.draw(renderer, this.soft, this.b.texture, this.a);
-      }
-      renderer.setRenderTarget(null);
-    }
-    if (this.k >= 0.03) this.draw(renderer, this.mat, this.tex, null);
-    if (bloom) {
-      this.plus.uniforms.k.value = bloom;
-      this.draw(renderer, this.plus, this.a.texture, null);
-    }
+    renderer.render(this.scene, this.cam);
     renderer.autoClear = auto;
   }
 }

@@ -92,7 +92,7 @@ export class Hud {
 
   drawMap(cars) {
     const now = performance.now();
-    if (now - this.lastMap < 66) return; // 15 раз в секунду достаточно
+    if (now - this.lastMap < 33) return; // 30 раз в секунду достаточно
     this.lastMap = now;
     const g = this.mctx, k = this.mscale;
     g.clearRect(0, 0, this.map.width, this.map.height);

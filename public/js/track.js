@@ -6,17 +6,7 @@ export const ROAD_HALF = 8;   // половина ширины асфальта
 export const CURB_W = 1.6;    // ширина поребрика / обочины
 export const WALL = 15;       // расстояние от центра до отбойника
 
-// Опорные точки замкнутых трасс: [x, высота, z]
-export const MAPS = {
-  city: { name: 'Ночной город', powers: true },
-  day: { name: 'Горная дорога', powers: false },
-};
-export const cleanMap = (v) => (v === 'day' || v === 'city' ? v : 'day');
-const CITY = [
-  [-130, 0, -205], [0, 0, -207], [120, 0, -203], [215, 2, -185], [272, 6, -115], [282, 9, -10], [258, 8, 85], [185, 3, 128],
-  [95, 0, 108], [40, 0, 40], [-32, 0, 18], [-82, 0, 78], [-92, 0, 170], [-150, 0, 232], [-240, 0, 222], [-296, 0, 150],
-  [-306, 0, 40], [-306, 0, -80], [-270, 0, -175], [-205, 0, -204],
-];
+// Опорные точки замкнутой трассы: [x, высота, z]
 const CONTROL = [
   [-200, 0, -150], [0, 2, -175], [200, 6, -150], [285, 10, -60], [265, 13, 60],
   [180, 9, 125], [100, 4, 95], [35, 2, 150], [60, 6, 240], [-40, 11, 285],
@@ -29,15 +19,8 @@ export function smoothstep(a, b, x) {
 }
 
 export class Track {
-  constructor(map = 'day') {
-    this.load(map);
-  }
-
-  // сменить карту на месте: все, кто держит эту трассу, сразу едут по новой
-  load(map) {
-    this.map = map;
-    this.botLine = null;
-    const pts = (map === 'city' ? CITY : CONTROL).map(([x, y, z]) => new THREE.Vector3(x, y, z));
+  constructor() {
+    const pts = CONTROL.map(([x, y, z]) => new THREE.Vector3(x, y, z));
     this.curve = new THREE.CatmullRomCurve3(pts, true, 'centripetal');
     this.length = this.curve.getLength();
     const N = (this.N = Math.round(this.length / 1.5));

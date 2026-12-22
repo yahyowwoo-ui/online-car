@@ -703,12 +703,34 @@ function showPreview() {
   $('carSpec').textContent = CAR_SPECS[myModel] || '';
   updatePaintName();
   updateModeHint();
+  markCar();
 }
-const stepCar = (d) => {
-  myModel = MODEL_IDS[(MODEL_IDS.indexOf(myModel) + d + MODEL_IDS.length) % MODEL_IDS.length];
-  localStorage.setItem('nr_model', myModel);
+const stepCar = (d) => pickCar(MODEL_IDS[(MODEL_IDS.indexOf(myModel) + d + MODEL_IDS.length) % MODEL_IDS.length]);
+const pickCar = (id) => {
+  myModel = id;
+  localStorage.setItem('nr_model', id);
   showPreview();
 };
+for (const id of MODEL_IDS) {
+  const b = document.createElement('button'), img = new Image(208, 112);
+  b.type = 'button';
+  b.dataset.id = id;
+  b.setAttribute('aria-label', CAR_MODELS[id]);
+  img.alt = '';
+  img.loading = 'lazy';
+  img.src = (window.__ASSETS || {})[id + '.webp'] || `/cars/${id}.webp`;
+  b.append(img);
+  b.onclick = () => pickCar(id);
+  $('cars').append(b);
+}
+function markCar() {
+  for (const b of $('cars').children) {
+    const on = b.dataset.id === myModel;
+    b.classList.toggle('sel', on);
+    b.setAttribute('aria-pressed', on);
+    if (on && b.offsetWidth) $('cars').scrollLeft = b.offsetLeft - $('cars').offsetLeft - ($('cars').clientWidth - b.offsetWidth) / 2;
+  }
+}
 $('carPrev').onclick = () => stepCar(-1);
 $('carNext').onclick = () => stepCar(1);
 $('modeSeg').onclick = (e) => {
@@ -746,7 +768,7 @@ modelsReady.catch(() => {});
 showScreen('home');
 
 // --- осмотр машины в гараже: перетаскивание и приближение ---
-const garageView = { yaw: 0.7, pitch: 0.16, dist: 6.2, idle: 99, drag: null };
+const garageView = { yaw: 0.7, pitch: 0.16, dist: 6.9, idle: 99, drag: null };
 canvas.addEventListener('pointerdown', (e) => {
   if (joined) return;
   garageView.drag = { x: e.clientX, y: e.clientY, id: e.pointerId };

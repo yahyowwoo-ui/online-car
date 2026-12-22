@@ -93,6 +93,11 @@ input[type=range] { height: 32px; padding: 0; background: none; accent-color: va
 .pick > div { flex: 1; min-width: 0; }
 .pick b { display: block; font-size: 24px; font-style: italic; }
 .pick span { font-size: 16px; line-height: 1.2; color: var(--soft); display: block; }
+.cars { display: flex; gap: 8px; margin: -4px; padding: 4px; overflow-x: auto; scrollbar-width: none; scroll-behavior: smooth; overscroll-behavior-x: contain; }
+.cars::-webkit-scrollbar { display: none; }
+.cars button { flex: 0 0 104px; width: 104px; min-height: 64px; padding: 4px; background: var(--navy2); box-shadow: none; border-radius: 8px; }
+.cars button.sel { background: var(--acc); }
+.cars img { display: block; width: 96px; height: 52px; pointer-events: none; }
 .swatches { display: grid; grid-template-columns: repeat(8, 1fr); gap: 8px; margin-top: 8px; }
 .swatch { width: 100%; min-height: 0; aspect-ratio: 1; padding: 0; border-radius: 8px; box-shadow: none; }
 .swatch.sel { outline: 4px solid var(--white); outline-offset: -1px; }
@@ -247,6 +252,9 @@ body.swapped.wheelmode #touch .rs { right: calc(208px + var(--sr)); }
   .two { gap: 12px; }
   .card { padding: 16px; gap: 12px; }
   .card .body { gap: 12px; }
+  /* машину выбирают картинками: стрелки и описание не нужны, зато цвет виден сразу */
+  .pick .icon, .pick span { display: none; }
+  [data-screen=garage] footer button { min-height: 48px; }
   [data-screen=friends] .body .hint:first-of-type { display: none; }
   #codeInput { height: 56px; }
   #posNum { font-size: 64px; }

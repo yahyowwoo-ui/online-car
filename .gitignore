@@ -11,6 +11,8 @@ public/_test.html
 
 # машины из архива без лицензии: только для игры на этом компьютере, не выкладывать
 models-local/
+models-archive/
 
 # своя версия игры для правок (внутри машины из models-local)
 moya-igra.html
+*.blend1

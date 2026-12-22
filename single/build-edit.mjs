@@ -35,6 +35,7 @@ for (const f of fs.readdirSync(path.join(pub, 'models')).filter((f) => f.endsWit
   const own = path.join(root, 'models-local', f);
   assets[f] = 'data:model/gltf-binary;base64,' + fs.readFileSync(fs.existsSync(own) ? own : path.join(pub, 'models', f)).toString('base64');
 }
+for (const f of fs.readdirSync(path.join(pub, 'cars'))) assets[f] = 'data:image/webp;base64,' + fs.readFileSync(path.join(pub, 'cars', f)).toString('base64');
 const fonts = [];
 const css = fs.readFileSync(path.join(pub, 'style.css'), 'utf8').replace(/@font-face \{[\s\S]*?\}\n/g, (r) => {
   fonts.push(r.replace(/url\(\/fonts\/([\w-]+\.woff2)\)/, (_, f) => `url(data:font/woff2;base64,${fs.readFileSync(path.join(pub, 'fonts', f)).toString('base64')})`).replace(/\n\s*/g, ' '));

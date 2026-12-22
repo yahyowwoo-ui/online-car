@@ -31,6 +31,7 @@ const mdir = path.join(pub, 'models');
 for (const f of fs.readdirSync(mdir)) {
   if (f.endsWith('.glb')) assets[f] = 'data:model/gltf-binary;base64,' + fs.readFileSync(path.join(mdir, f)).toString('base64');
 }
+for (const f of fs.readdirSync(path.join(pub, 'cars'))) assets[f] = 'data:image/webp;base64,' + fs.readFileSync(path.join(pub, 'cars', f)).toString('base64');
 
 const css = fs.readFileSync(path.join(pub, 'style.css'), 'utf8').replace(/url\(\/fonts\/([\w-]+\.woff2)\)/g, (_, f) => `url(data:font/woff2;base64,${fs.readFileSync(path.join(pub, 'fonts', f)).toString('base64')})`);
 let html = fs.readFileSync(path.join(pub, 'index.html'), 'utf8');

@@ -98,6 +98,18 @@ export function disposeCar(group, car) {
   });
 }
 
+const V3 = (a) => new THREE.Vector3(...a);
+function mounts(M, bb) {
+  const m = mountsFromBox(bb);
+  if (M.plateF) m.plateF.pos = V3(M.plateF);
+  if (M.plateR) {
+    m.plateR.pos = V3(M.plateR);
+    m.emblem.pos = V3([M.plateR[0], M.plateR[1] + 0.21, M.plateR[2]]);
+  }
+  if (M.flag) m.flagWave = V3(M.flag);
+  return m;
+}
+
 // Машина. Перед смотрит в +Z, колёса стоят на y = 0. Размер столкновений у всех моделей одинаковый.
 export function createCar(color, model, look = {}) {
   const police = model === 'police', id = models[model] ? model : DEFAULT_MODEL, M = models[id];
@@ -121,24 +133,27 @@ export function createCar(color, model, look = {}) {
   group.add(wheels);
 
   const bb = M.body.boundingBox, W = bb.max.x - bb.min.x, H = bb.max.y - bb.min.y;
+  // у своих машин (scripts/make-cars.py) места стоп-сигналов, выхлопа, номеров и флага записаны в модели
+  const bl = M.brake || [W * 0.29, bb.min.y + H * 0.5, bb.min.z - 0.01, W * 0.17, 0.08];
+  const ex = M.exhaust || [0.4, bb.min.y + 0.18, bb.min.z];
   const brake = new THREE.Group();
   for (const s of [-1, 1]) {
     const b = mk(unitBox, brakeMat, false);
-    b.scale.set(W * 0.17, 0.08, 0.05);
-    b.position.set(s * W * 0.29, bb.min.y + H * 0.5, bb.min.z - 0.01);
+    b.scale.set(bl[3] + 0.02, bl[4] + 0.02, 0.05);
+    b.position.set(s * bl[0], bl[1], bl[2]);
     brake.add(b);
   }
   brake.visible = false;
   const flames = [-1, 1].map((s) => {
     const f = mk(flameGeo, flameMat, false);
-    f.position.set(s * 0.4, bb.min.y + 0.18, bb.min.z);
+    f.position.set(s * ex[0], ex[1], ex[2]);
     f.visible = false;
     return f;
   });
   body.add(brake, ...flames);
 
   const car = { group, body, shell, far, detail, wheels, brake, flames, wheelR: M.R, hubs: M.wheels, spin: 0, steerA: 0 };
-  const look2 = attachLook({ body: detail }, look, mountsFromBox(bb));
+  const look2 = attachLook({ body: detail }, look, mounts(M, bb));
   car.flag = look2.flag;
   car.setPlate = look2.setPlate;
   car.setPaint = (p) => {

@@ -1,2 +1,2 @@
-Машины: Kenney Car Kit 3.1 (www.kenney.nl), лицензия CC0 1.0.
-Переведены в формат игры скриптом scripts/convert-cars.mjs.
+Машины: свои модели NITRO RUSH, сделаны в Blender скриптом scripts/make-cars.py.
+Исходник для правки: blender/cars.blend.

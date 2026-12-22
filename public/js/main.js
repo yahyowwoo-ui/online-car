@@ -729,16 +729,19 @@ $('copyBtn').onclick = async () => {
   setTimeout(() => (t.textContent = 'Ссылка'), 2500);
 };
 const menuBusy = (on) => { for (const id of ['playBtn', 'friendsGo']) $(id).disabled = on; };
-menuBusy(true);
-$('menuErr').textContent = 'Загрузка 0%';
-loadCarModels((p) => ($('menuErr').textContent = `Загрузка ${Math.round(p * 100)}%`)).then(() => {
-  menuBusy(false);
-  $('menuErr').textContent = '';
+menuBusy(false); // скрипт загрузился — можно жать «Играть»
+$('menuErr').textContent = '';
+// Машины грузятся, пока игрок вписывает ник: кнопка «Играть» доступна сразу, а ждём машины только если они ещё не готовы
+let modelsOk = false, modelsPct = 0;
+const modelsReady = loadCarModels((p) => (modelsPct = Math.round(p * 100))).then(() => {
+  modelsOk = true;
+  if ($('menuErr').textContent.startsWith('Загрузка')) $('menuErr').textContent = '';
   showPreview();
   returnAfterReload();
 }, () => {
   $('menuErr').textContent = 'Машины не загрузились. Проверь интернет и обнови страницу.';
 });
+modelsReady.catch(() => {});
 showScreen('home');
 
 // --- осмотр машины в гараже: перетаскивание и приближение ---
@@ -776,6 +779,18 @@ let autoReady = false;
 async function enter(code, mode, quick) {
   if (needName()) return;
   menuBusy(true);
+  if (!modelsOk) {
+    const tick = setInterval(() => ($('menuErr').textContent = `Загрузка машин ${modelsPct}%`), 150);
+    try {
+      await modelsReady;
+    } catch {
+      clearInterval(tick);
+      menuBusy(false);
+      return;
+    } finally {
+      clearInterval(tick);
+    }
+  }
   room = code;
   chaseMode = mode;
   autoReady = quick;

@@ -5,6 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const zlib = require('zlib');
 const { WebSocketServer } = require('ws');
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -65,6 +66,28 @@ function resolveFile(urlPath) {
   return file;
 }
 
+// Файлы игры: сжимаем один раз и держим в памяти; метка ETag — чтобы при повторном заходе ничего не качать заново
+const staticCache = new Map();
+const PACK = new Set(['.html', '.js', '.css', '.json', '.glb', '.svg']);
+function getStatic(file, done) {
+  fs.stat(file, (err, st) => {
+    if (err || !st.isFile()) return done(err || new Error('нет файла'));
+    const c = staticCache.get(file);
+    if (c && c.mtime === st.mtimeMs && c.size === st.size) return done(null, c);
+    fs.readFile(file, (err2, raw) => {
+      if (err2) return done(err2);
+      const ext = path.extname(file).toLowerCase();
+      const f = {
+        mtime: st.mtimeMs, size: st.size, raw, type: MIME[ext] || 'application/octet-stream',
+        etag: '"' + crypto.createHash('sha1').update(raw).digest('base64').slice(0, 20) + '"',
+        gz: PACK.has(ext) && raw.length > 1024 ? zlib.gzipSync(raw, { level: 9 }) : null,
+      };
+      staticCache.set(file, f);
+      done(null, f);
+    });
+  });
+}
+
 const server = http.createServer((req, res) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.writeHead(405);
@@ -106,17 +129,22 @@ const server = http.createServer((req, res) => {
     res.writeHead(403);
     return res.end();
   }
-  fs.readFile(file, (err, data) => {
+  getStatic(file, (err, f) => {
     if (err) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
       return res.end('Не найдено');
     }
-    res.writeHead(200, {
-      'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
-      'Cache-Control': 'no-cache',
-      'X-Content-Type-Options': 'nosniff',
-    });
-    res.end(req.method === 'HEAD' ? undefined : data);
+    const head = { 'Content-Type': f.type, 'Cache-Control': 'no-cache', ETag: f.etag, Vary: 'Accept-Encoding', 'X-Content-Type-Options': 'nosniff' };
+    // файл не менялся — браузер берёт свою копию, ничего не качаем
+    if (req.headers['if-none-match'] === f.etag) {
+      res.writeHead(304, head);
+      return res.end();
+    }
+    const gz = f.gz && /\bgzip\b/.test(req.headers['accept-encoding'] || '');
+    if (gz) head['Content-Encoding'] = 'gzip';
+    head['Content-Length'] = (gz ? f.gz : f.raw).length;
+    res.writeHead(200, head);
+    res.end(req.method === 'HEAD' ? undefined : gz ? f.gz : f.raw);
   });
 });
 

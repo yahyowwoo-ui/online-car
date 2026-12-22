@@ -804,7 +804,7 @@ async function enter(code, mode, quick) {
   if (room !== 'SOLO') history.replaceState(null, '', room === 'MAIN' ? location.pathname : `?room=${room}`);
   net.send({ type: 'join', name: myName, color: myColor, model: myModel, look: myLook, room, role: chaseMode });
 }
-$('playBtn').onclick = () => (needName() ? 0 : viaLink ? enter(room, friendMode, false) : showScreen('play'));
+$('playBtn').onclick = () => (needName() ? 0 : viaLink ? enter(room, friendMode, false) : net.canOnline ? showScreen('play') : $('offlineBtn').click());
 $('friendsGo').onclick = () => enter(room, friendMode, false);
 $('lostBtn').onclick = $('menuBtn').onclick = exitToMenu;
 $('againBtn').onclick = () => {

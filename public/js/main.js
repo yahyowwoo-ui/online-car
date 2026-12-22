@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { Track, WALL } from './track.js';
 import { World } from './world.js';
 import {
-  createCar, animateCar, setCarDetail, makeLabel, disposeCar, CarPhysics, MAX_SPEED, CAR_MODELS, loadCarModels,
+  createCar, modelsLoaded, animateCar, setCarDetail, makeLabel, disposeCar, CarPhysics, MAX_SPEED, CAR_MODELS, loadCarModels,
   PAINTS, POLICE_MODELS, CAR_SPECS, DEFAULT_MODEL, DEFAULT_PAINT, paintHex,
 } from './car.js';
 import { cleanPlate, randomPlate, cleanFlag, drawPlate, REGIONS } from './plates.js';
@@ -689,6 +689,7 @@ function updateModeHint() {
 
 let previewCar = null;
 function showPreview() {
+  if (!modelsLoaded()) return; // гараж открыли раньше, чем загрузились машины: покажем их после загрузки
   if (previewCar) {
     scene.remove(previewCar.group);
     disposeCar(previewCar.group, previewCar);

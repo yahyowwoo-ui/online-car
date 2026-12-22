@@ -58,6 +58,9 @@ export async function loadCarModels(onProgress) {
   );
 }
 
+// машины уже загружены? (до этого машину не создать)
+export const modelsLoaded = () => Object.keys(models).length > 0;
+
 // Перекрашенная геометрия: вершины общие, свой только цвет. Одинаковые машины одной краски делят её между собой.
 const painted = new Map();
 function paintGeo(id, part, paint) {

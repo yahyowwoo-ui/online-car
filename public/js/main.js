@@ -192,7 +192,8 @@ let room = cleanRoom(new URLSearchParams(location.search).get('room'));
 if (room.length < 3) room = 'MAIN';
 // пришли по ссылке друга — главная кнопка сразу ведёт в его комнату
 const viaLink = room !== 'MAIN';
-const newRoom = () => Math.random().toString(36).slice(2, 7).toUpperCase().replace(/[^A-Z0-9]/g, 'X').padEnd(5, '7');
+// код комнаты без похожих знаков (I и 1, O и 0, L): его легко продиктовать и вписать в браузер
+const newRoom = () => Array.from({ length: 5 }, () => 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 31)]).join('');
 
 // ссылка-приглашение: на этом компьютере подставляем адрес в локальной сети
 // постоянный адрес игры в интернете (Render)

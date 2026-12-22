@@ -34,6 +34,7 @@
   </svg>
   <canvas id="game"></canvas>
 
+  <div id="boostFx" aria-hidden="true"></div>
   <div id="hud" class="hidden">
     <div id="raceInfo" class="hidden">
       <div id="pos"><span id="posNum">1</span><span id="posOf">/1</span></div>
@@ -74,20 +75,30 @@
 
   <div id="lobbyPanel" class="panel hidden">
     <h3 id="lobbyTitle">Комната</h3>
+    <p class="link" id="lobbyLink" title="Нажми, чтобы скопировать"></p>
     <ul id="lobbyList"></ul>
     <p id="lobbyHint" class="hint"></p>
-    <button id="readyBtn" type="button" class="main">Готов</button>
-    <button id="inviteBtn" type="button"><svg><use href="#i-copy"/></svg>Пригласить</button>
+    <div class="row"><button id="readyBtn" type="button" class="main">Готов</button>
+    <button id="inviteBtn" type="button" aria-label="Пригласить друга"><svg><use href="#i-copy"/></svg>Позвать</button></div>
   </div>
 
   <div id="menu" class="overlay">
     <section class="screen" data-screen="home">
       <h1>Nitro<span>Rush</span></h1>
+      <label class="nick"><span>Твой ник</span><input id="nameInput" maxlength="16" placeholder="Например, Рустам" autocomplete="off" enterkeyhint="go"></label>
       <button id="playBtn" type="button" class="main big" disabled><svg><use href="#i-play"/></svg><span id="playTxt">Играть</span></button>
-      <button id="friendsBtn" type="button"><svg><use href="#i-users"/></svg>Играть с друзьями</button>
       <div class="two">
         <button id="garageBtn" type="button"><svg><use href="#i-car"/></svg>Гараж</button>
         <button id="homeSet" type="button"><svg><use href="#i-gear"/></svg>Настройки</button>
+      </div>
+    </section>
+
+    <section class="screen card" data-screen="play" hidden>
+      <header><button type="button" class="icon back" aria-label="Назад"><svg><use href="#i-left"/></svg></button><h2>Как играть?</h2></header>
+      <div class="body choose">
+        <button id="onlineBtn" type="button" class="main"><svg><use href="#i-play"/></svg><span><b>Онлайн</b><small>Гонка с людьми и ботами</small></span></button>
+        <button id="friendsBtn" type="button"><svg><use href="#i-users"/></svg><span><b>С друзьями</b><small>Своя комната по ссылке</small></span></button>
+        <button id="offlineBtn" type="button"><svg><use href="#i-car"/></svg><span><b>Офлайн</b><small>Без интернета, с ботами</small></span></button>
       </div>
     </section>
 
@@ -98,6 +109,7 @@
           <input id="codeInput" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false">
         </label>
         <p class="hint">Отправь другу ссылку или впиши сюда его код.</p>
+        <p class="link" id="friendLink"></p>
         <div class="field">Режим
           <div class="seg" id="modeSeg"><button type="button" data-v="race">Гонка</button><button type="button" data-v="runner">Я убегаю</button><button type="button" data-v="cop">Я полиция</button></div>
         </div>
@@ -113,9 +125,6 @@
           <div><b id="carName"></b><span id="carSpec"></span></div>
           <button id="carNext" type="button" class="icon" aria-label="Следующая машина"><svg><use href="#i-right"/></svg></button></div>
         <div class="field">Цвет <span id="paintName" class="val"></span><div id="paints" class="swatches"></div></div>
-        <label class="field">Ник
-          <input id="nameInput" maxlength="16" placeholder="Например, Рустам" autocomplete="off" enterkeyhint="done">
-        </label>
         <div class="field">Номер
           <canvas id="platePreview" width="512" height="112"></canvas>
           <div class="seg" id="plateStyle"><button type="button" data-v="tj">Таджикский</button><button type="button" data-v="custom">Свой текст</button></div>

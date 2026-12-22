@@ -51,6 +51,18 @@ button.icon { width: 56px; padding: 8px; flex: none; }
 .screen { width: 360px; max-width: 100%; display: flex; flex-direction: column; gap: 16px; }
 #menu h1 { font-size: 72px; font-style: italic; line-height: .86; letter-spacing: -3px; text-transform: uppercase; color: var(--white); margin: 0 0 16px;
   text-shadow: 0 4px 0 var(--navy), 4px 4px 0 var(--navy), -2px 0 0 var(--navy), 0 -2px 0 var(--navy), 2px 0 0 var(--navy); transform: rotate(-3deg); transform-origin: 0 100%; }
+/* выбор: онлайн, с друзьями, офлайн */
+.choose button { justify-content: flex-start; min-height: 72px; text-align: left; }
+.choose button span { display: flex; flex-direction: column; }
+.choose b { font-size: 20px; font-style: italic; }
+.choose small { font-size: 16px; opacity: .75; }
+/* ссылка в комнату: её можно вписать в браузер */
+.link { padding: 8px 12px; font-size: 16px; color: var(--acc); background: var(--navy2); border-radius: 8px; word-break: break-all; user-select: text; -webkit-user-select: text; cursor: pointer; pointer-events: auto; }
+.link:empty { display: none; }
+.nick { display: block; }
+.nick span { display: block; font-size: 16px; color: var(--white); text-shadow: 0 2px 0 var(--navy); }
+.nick input { margin-top: 4px; box-shadow: 0 4px 0 #aeb9d0; }
+.nick input.need { outline: 4px solid var(--acc); }
 #menu h1 span { display: block; margin-left: 24px; color: var(--acc); }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .two button { padding: 8px; font-size: 16px; gap: 8px; }
@@ -92,6 +104,11 @@ input[type=range] { height: 32px; padding: 0; background: none; accent-color: va
 #platePreview { display: block; width: 100%; max-width: 256px; height: auto; margin: 8px auto 0; }
 
 /* ---------- гонка ---------- */
+/* нитро: края экрана светлеют и синеют — чувствуется рывок */
+#boostFx { position: fixed; inset: 0; pointer-events: none; opacity: 0; transition: opacity .25s; background: radial-gradient(ellipse at 50% 55%, transparent 52%, rgba(120, 200, 255, .22) 78%, rgba(220, 245, 255, .45) 100%); }
+body.boosting #boostFx { opacity: 1; transition-duration: .08s; }
+body:not(.ingame) #boostFx { display: none; }
+@media (prefers-reduced-motion: reduce) { #boostFx { display: none; } }
 #hud { position: fixed; inset: 0; pointer-events: none; font-variant-numeric: tabular-nums; }
 #raceInfo { position: absolute; top: calc(16px + var(--st)); left: calc(24px + var(--sl)); font-style: italic; line-height: 1; }
 #raceInfo, #speedo, #drift, #center { text-shadow: 0 2px 0 var(--navy), 2px 0 0 var(--navy), -2px 0 0 var(--navy), 0 -2px 0 var(--navy), 0 4px 0 var(--navy); }
@@ -118,6 +135,7 @@ input[type=range] { height: 32px; padding: 0; background: none; accent-color: va
 #drift.ready small::after { content: "Ускорение"; font-size: 20px; }
 #drift span { font-size: 40px; color: var(--acc); }
 #center { position: absolute; top: 30%; left: 50%; transform: translate(-50%, -50%); width: max-content; max-width: 92vw; text-align: center; font-size: clamp(64px, 14vw, 136px); font-style: italic; line-height: 1; animation: pop .2s ease-out; }
+#center.count { top: 42%; font-size: clamp(80px, 16vw, 150px); color: var(--acc); }
 #center.small { font-size: clamp(32px, 6vw, 64px); }
 #center.warn { font-size: clamp(24px, 4vw, 40px); padding: 12px 24px; color: var(--navy); background: var(--acc); border-radius: var(--r); text-shadow: none; }
 #center.warn.big { font-size: clamp(40px, 8vw, 88px); }
@@ -145,7 +163,9 @@ kbd { min-width: 32px; padding: 4px 8px; font: inherit; text-align: center; colo
 .panel h3 { font-size: 20px; font-style: italic; }
 .panel button { min-height: 48px; font-size: 16px; }
 #lobbyList { list-style: none; overflow-y: auto; min-height: 32px; scrollbar-width: none; }
-#lobbyList li { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+#lobbyList li { display: flex; align-items: center; gap: 8px; padding: 4px 0; min-height: 28px; }
+#lobbyList { min-height: 56px; }
+.panel .row button { width: auto; padding: 4px 12px; }
 #lobbyList li.me .lname { color: var(--acc); }
 .dot { width: 16px; height: 16px; border-radius: 4px; flex: none; display: inline-block; }
 .lname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -216,7 +236,12 @@ body.swapped.wheelmode #touch .rs { right: calc(208px + var(--sr)); }
   #menu { padding-left: calc(24px + var(--sl)); }
   .screen { width: 336px; gap: 12px; }
   .screen.card { width: 368px; height: 100%; }
-  #menu h1 { font-size: 52px; letter-spacing: -2px; margin-bottom: 12px; }
+  #menu h1 { font-size: 40px; letter-spacing: -1px; margin-bottom: 4px; }
+  #menu h1 span { display: inline; margin-left: 12px; }
+  .nick { display: flex; align-items: center; gap: 12px; }
+  .nick span { flex: none; }
+  .nick input { height: 48px; margin: 0; }
+  button.big { min-height: 64px; }
   button.big { min-height: 72px; font-size: 28px; }
   .two { gap: 12px; }
   .card { padding: 16px; gap: 12px; }
@@ -237,9 +262,13 @@ body.swapped.wheelmode #touch .rs { right: calc(208px + var(--sr)); }
   #resPos { font-size: 80px; }
   .cols > table { max-height: 128px; }
   .panel { width: 264px; padding: 12px; gap: 8px; max-height: calc(100% - 32px); }
-  body.touch .panel { max-height: calc(100% - 208px); min-height: 168px; }
+  body.touch .panel { max-height: calc(100% - 136px); }
+  body.touch .panel h3 { font-size: 16px; }
+  body.touch #lobbyList li { padding: 2px 0; }
   body.touch.lobbyOpen #touch .rs { display: none; }
   body.touch .panel .hint { display: none; }
+  .choose button { min-height: 64px; }
+  .choose { gap: 8px; }
   body.touch .panel button { min-height: 40px; padding: 4px 8px; }
 }
 /* телефон вертикально: меню внизу, в гонке — просьба повернуть */

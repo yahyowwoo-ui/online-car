@@ -1,5 +1,7 @@
 // Подключение к серверу игры через WebSocket
-export class Net {
+import { Net as OfflineNet } from '../../single/net-offline.js';
+
+class OnlineNet {
   constructor() {
     this.ws = null;
     this.open = false;
@@ -80,5 +82,46 @@ export class Net {
 
   send(obj) {
     if (this.open && this.ws.readyState === 1) this.ws.send(JSON.stringify(obj));
+  }
+}
+
+// Переключатель: онлайн (сервер) или офлайн (вся гонка в браузере, с ботами). Игра подписывается один раз — на оба
+export class Net {
+  constructor() {
+    this.online = new OnlineNet();
+    this.local = new OfflineNet();
+    this.cur = this.online;
+    this.canOnline = true;
+  }
+  use(mode) {
+    this.cur = mode === 'offline' ? this.local : this.online;
+  }
+  get offline() {
+    return this.cur.offline === true;
+  }
+  get open() {
+    return this.cur.open;
+  }
+  get heard() {
+    return this.cur.heard;
+  }
+  on(type, fn) {
+    this.online.on(type, fn);
+    this.local.on(type, fn);
+  }
+  emit(type, m) {
+    this.cur.emit(type, m);
+  }
+  connect(wait) {
+    return this.cur.connect(wait);
+  }
+  send(m) {
+    this.cur.send(m);
+  }
+  drop() {
+    if (this.cur.drop) this.cur.drop();
+  }
+  quiet() {
+    if (this.cur.quiet) this.cur.quiet();
   }
 }

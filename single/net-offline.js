@@ -21,6 +21,11 @@ export class Net {
     this.startAt = 0;
     this.seq = 0;
     this.botId = 0;
+    this.canOnline = false; // отдельный файл без сервера: только офлайн
+  }
+  use() {}
+  get open() {
+    return true;
   }
   botStep() {
     const t = Date.now(), p = this.me;

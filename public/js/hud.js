@@ -40,6 +40,7 @@ export class Hud {
     for (const cv of [this.map]) {
       const r = cv.getBoundingClientRect();
       if (!r.width) continue;
+      if (cv === this.map) this.mapCss = r.width;
       const w = Math.round(r.width * dpr), h = Math.round(r.height * dpr);
       if (cv.width !== w || cv.height !== h) {
         cv.width = w;
@@ -90,9 +91,33 @@ export class Hud {
     this.lastMap = 0;
   }
 
+  // ник с обводкой рисуем один раз и дальше копируем готовую картинку
+  label(t, fs, me) {
+    const key = `${t}|${fs}|${me ? 1 : 0}`;
+    let l = (this.labels ??= new Map()).get(key);
+    if (l) return l;
+    if (this.labels.size > 80) this.labels.clear();
+    const c = document.createElement('canvas'), g = c.getContext('2d'), font = `800 ${fs}px ${FONT}`;
+    g.font = font;
+    const w = g.measureText(t).width + fs * 0.4;
+    c.width = Math.ceil(w + 4);
+    c.height = Math.ceil(fs * 1.6);
+    g.font = font;
+    g.textAlign = 'center';
+    g.textBaseline = 'bottom';
+    g.lineJoin = 'round';
+    g.lineWidth = fs * 0.32;
+    g.strokeStyle = NAVY;
+    g.strokeText(t, c.width / 2, c.height - fs * 0.25);
+    g.fillStyle = me ? YELLOW : '#ffffff';
+    g.fillText(t, c.width / 2, c.height - fs * 0.25);
+    this.labels.set(key, (l = { c, w }));
+    return l;
+  }
+
   drawMap(cars) {
     const now = performance.now();
-    if (now - this.lastMap < 33) return; // 30 раз в секунду достаточно
+    if (now - this.lastMap < 66) return; // 15 раз в секунду достаточно
     this.lastMap = now;
     const g = this.mctx, k = this.mscale;
     g.clearRect(0, 0, this.map.width, this.map.height);
@@ -129,7 +154,7 @@ export class Hud {
     }
     // ники над точками: свой — жёлтым, остальные — цветом машины
     // 12 px на любом экране, иначе на телефоне не прочитать
-    const fs = Math.round((12 * this.map.width) / (this.map.clientWidth || 220));
+    const fs = Math.round((12 * this.map.width) / (this.mapCss || 220)); // ширину не спрашиваем у страницы: это заставляет её пересчитываться
     g.font = `800 ${fs}px ${FONT}`;
     g.textAlign = 'center';
     g.textBaseline = 'bottom';
@@ -139,7 +164,7 @@ export class Hud {
       if (!c.name) continue;
       const t = c.name.length > 11 ? c.name.slice(0, 10) + '…' : c.name;
       // карта круглая: подпись сдвигаем внутрь круга, чтобы номер места и ник не обрезались
-      const W = this.map.width, H = this.map.height, half = g.measureText(t).width / 2 + 3 * k;
+      const W = this.map.width, H = this.map.height, lab = this.label(t, fs, c.me), half = lab.w / 2;
       let z = this.tz(c.z) - (c.me ? 14 : 9) * k;
       const lim = Math.sqrt(Math.max(0, (H * 0.46) ** 2 - half * half)); // на этой высоте подпись ещё целиком в круге
       z = Math.max(H / 2 - lim + fs, Math.min(H / 2 + lim, z));
@@ -151,11 +176,7 @@ export class Hud {
         if (hit(z)) continue;
       }
       boxes.push({ x, z, half });
-      g.lineWidth = fs * 0.32;
-      g.strokeStyle = NAVY;
-      g.strokeText(t, x, z);
-      g.fillStyle = c.me ? YELLOW : '#ffffff';
-      g.fillText(t, x, z);
+      g.drawImage(lab.c, Math.round(x - lab.c.width / 2), Math.round(z - lab.c.height + fs * 0.25));
     }
   }
 
@@ -197,10 +218,14 @@ export class Hud {
   setRace(visible, pos, total, lap, laps, timeMs) {
     this.el.raceInfo.classList.toggle('hidden', !visible);
     if (!visible) return;
-    this.el.posNum.textContent = pos;
-    this.el.posOf.textContent = `/${total}`;
-    this.el.lapNum.textContent = lap;
-    this.el.lapTotal.textContent = laps;
+    const key = `${pos}/${total}/${lap}/${laps}`;
+    if (this.last.race !== key) {
+      this.last.race = key;
+      this.el.posNum.textContent = pos;
+      this.el.posOf.textContent = `/${total}`;
+      this.el.lapNum.textContent = lap;
+      this.el.lapTotal.textContent = laps;
+    }
     this.el.timer.textContent = fmtTime(timeMs);
   }
 

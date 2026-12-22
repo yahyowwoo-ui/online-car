@@ -9,7 +9,7 @@ import { cleanPlate, randomPlate, cleanFlag, drawPlate, REGIONS } from './plates
 import { Net } from './net.js';
 import { Hud, fmtTime } from './hud.js';
 import { EngineAudio } from './audio.js';
-import { Smoke, SkidMarks, Sparks, SpeedLines, SpeedBlur } from './effects.js';
+import { Smoke, SkidMarks, Sparks, SpeedLines, SpeedBlur, ContactShadows, Confetti } from './effects.js';
 import { Chase } from './chase.js';
 
 const $ = (id) => document.getElementById(id);
@@ -19,6 +19,7 @@ const canvas = $('game');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.setSize(innerWidth, innerHeight);
+renderer.debug.checkShaderErrors = false; // проверка шейдеров нужна только при разработке и тормозит старт
 renderer.toneMapping = THREE.NoToneMapping; // чистые насыщенные цвета палитры
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -73,9 +74,11 @@ const sparks = new Sparks(scene);
 scene.add(camera); // полоски скорости привязаны к камере
 const speedLines = new SpeedLines(camera);
 const speedBlur = new SpeedBlur();
+const blobs = new ContactShadows(scene);
+const confetti = new Confetti(camera);
 // выключено в системе «меньше движения» — по умолчанию без размытия; выбор в настройках важнее
 let blurOn = (localStorage.getItem('nr_blur') || (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'off' : 'on')) === 'on';
-let driftPts = 0, driftIdle = 0, crashCd = 0, wasBoosting = false;
+let wasMini = false, driftPts = 0, driftIdle = 0, crashCd = 0, wasBoosting = false;
 let skidDist = 0, smokeAcc = 0, sparkAcc = 0;
 
 // ---- призрак лучшего круга ----
@@ -215,7 +218,7 @@ let myName = '', myColor = '#e3262e';
 let racing = false, startAt = 0, lap = 0, lastIdx = 0, halfway = false, finished = false;
 let myPlace = 0, lapStart = 0, bestLap = Infinity, finishTime = 0, myProg = 0, ready = false;
 let lobbyPlayers = [];
-let stuckT = 0, camMode = 0, camYaw = 0, shake = 0, wrongWayT = 0, sendAcc = 0, boardAcc = 0, lastCountdown = '';
+let lastNum = "", timerAt = 0, stuckT = 0, camMode = 0, camYaw = 0, shake = 0, wrongWayT = 0, sendAcc = 0, boardAcc = 0, lastCountdown = '';
 const remotes = new Map();
 const phys = new CarPhysics();
 let myCar = null;
@@ -553,22 +556,38 @@ function showScreen(n) {
   if (n === 'friends') {
     if (room === 'MAIN') room = newRoom();
     $('codeInput').value = room;
+    showLink($('friendLink'));
   }
   if (previewCar) showPreview();
 }
 for (const b of document.querySelectorAll('#menu .back')) b.onclick = () => showScreen('home');
 $('friendsBtn').onclick = () => showScreen('friends');
+$('onlineBtn').onclick = () => enter('MAIN', 'race', true);
+$('offlineBtn').onclick = () => {
+  net.use('offline');
+  enter('SOLO', 'race', true);
+};
+// отдельный файл без сервера: сразу офлайн
+if (!net.canOnline) for (const id of ['onlineBtn', 'friendsBtn']) $(id).classList.add('hidden');
 $('garageBtn').onclick = () => showScreen('garage');
-if (net.offline) $('friendsBtn').classList.add('hidden');
-if (viaLink) $('playTxt').textContent = 'К друзьям';
+if (viaLink) $('playTxt').textContent = `В комнату ${room}`; // пришли по ссылке друга: одна кнопка — и ты у него
 // ник необязателен: если не введён, придумываем сами
-const DEFAULT_NICK = 'Гонщик ' + (10 + Math.floor(Math.random() * 90));
-nameInput.placeholder = DEFAULT_NICK;
 nameInput.addEventListener('input', () => localStorage.setItem('nr_name', cleanName(nameInput.value)));
-nameInput.addEventListener('keydown', (e) => e.key === 'Enter' && nameInput.blur());
+// ник обязателен, как раньше: Enter в поле — сразу играть
+nameInput.addEventListener('keydown', (e) => e.key === 'Enter' && (nameInput.blur(), $('playBtn').click()));
+nameInput.addEventListener('input', () => nameInput.classList.remove('need'));
+function needName() {
+  if (cleanName(nameInput.value)) return false;
+  showScreen('home');
+  nameInput.classList.add('need');
+  $('menuErr').textContent = 'Напиши свой ник — его увидят друзья';
+  nameInput.focus();
+  return true;
+}
 $('codeInput').addEventListener('input', () => {
   $('codeInput').value = room = cleanRoom($('codeInput').value);
   $('friendsGo').disabled = room.length < 3;
+  showLink($('friendLink'));
 });
 
 // --- цвет кузова: меняется мгновенно, без пересборки машины ---
@@ -754,12 +773,15 @@ canvas.addEventListener(
 // быстрая игра — общая комната, «Готов» нажимается сам; к друзьям — комната из ссылки или кода
 let autoReady = false;
 async function enter(code, mode, quick) {
+  if (needName()) return;
   menuBusy(true);
   room = code;
   chaseMode = mode;
   autoReady = quick;
   if (mode === 'cop') myModel = 'police';
-  myName = cleanName(nameInput.value) || DEFAULT_NICK;
+  myName = cleanName(nameInput.value);
+  localStorage.setItem('nr_name', myName);
+  if (code !== 'SOLO') net.use('online');
   localStorage.setItem('nr_color', myColor);
   saveLook();
   engine.start();
@@ -779,10 +801,10 @@ async function enter(code, mode, quick) {
   } finally {
     clearInterval(tick);
   }
-  history.replaceState(null, '', room === 'MAIN' ? location.pathname : `?room=${room}`);
+  if (room !== 'SOLO') history.replaceState(null, '', room === 'MAIN' ? location.pathname : `?room=${room}`);
   net.send({ type: 'join', name: myName, color: myColor, model: myModel, look: myLook, room, role: chaseMode });
 }
-$('playBtn').onclick = () => (viaLink ? enter(room, friendMode, false) : enter('MAIN', 'race', true));
+$('playBtn').onclick = () => (needName() ? 0 : viaLink ? enter(room, friendMode, false) : showScreen('play'));
 $('friendsGo').onclick = () => enter(room, friendMode, false);
 $('lostBtn').onclick = $('menuBtn').onclick = exitToMenu;
 $('againBtn').onclick = () => {
@@ -932,18 +954,16 @@ net.on('snap', (m) => {
     if (s.id === myId) continue;
     const r = remotes.get(s.id);
     if (!r) continue;
-    s.t = m.t;
+    // у машины друга своё время — когда он её отправил. По нему и ведём: ровно, даже если пакеты пришли пачкой
+    s.t = s.t || m.t;
     r.seen = m.t;
     r.prog = s.prog;
     r.m = s.m || 0;
-    // у игрока с плохим интернетом новые данные приходят пачками: сервер повторяет старое место.
-    // Повторы не берём, а промежуток между настоящими обновлениями запоминаем — под него подстроится задержка показа.
     const prev = r.buf[r.buf.length - 1];
-    if (prev && prev.p[0] === s.p[0] && prev.p[2] === s.p[2] && prev.r === s.r && m.t - prev.t < 1500) continue;
-    if (prev) {
-      const gap = Math.min(700, m.t - prev.t);
-      r.late = r.late === undefined || gap > r.late ? gap : r.late + (gap - r.late) * 0.03;
-    }
+    if (prev && s.t <= prev.t) continue; // повтор того же места
+    // насколько обновления запаздывают: под это подстраивается задержка показа (быстро растёт, медленно спадает)
+    const lag = Math.max(0, Math.min(800, serverNow() - s.t));
+    r.late = r.late === undefined || lag > r.late ? lag : r.late + (lag - r.late) * 0.02;
     r.buf.push(s);
     if (r.buf.length > 40) r.buf.shift();
     r.prog = s.prog;
@@ -1020,6 +1040,7 @@ net.on('finished', (m) => {
     finished = true;
     myPlace = m.place;
     hud.center(m.place === 1 ? 'ПОБЕДА!' : `ФИНИШ! ${m.place} МЕСТО`, 5000, 'small');
+    if (m.place <= 3) confetti.burst();
   } else {
     const r = remotes.get(m.id);
     if (r) {
@@ -1066,7 +1087,7 @@ net.on('results', (m) => {
 
 net.on('left', (m) => removeRemote(m.id));
 net.on('full', () => {
-  $('menuErr').textContent = 'В комнате уже 12 игроков. Создай свою: «Играть с друзьями».';
+  $('menuErr').textContent = 'В комнате уже 14 игроков. Создай свою: «Играть с друзьями».';
   menuBusy(false);
 });
 
@@ -1242,7 +1263,8 @@ function syncRemotes(list) {
     let r = remotes.get(p.id);
     if (!r) {
       const car = createCar(p.color, p.model, p.look || {});
-      car.group.add(makeLabel(p.name, p.color));
+      car.tag = makeLabel(p.name, p.color);
+      car.group.add(car.tag);
       car.group.visible = false;
       scene.add(car.group);
       r = { car, buf: [], hint: -1, name: p.name, color: p.color, prog: -1e9, x: 0, z: 0, yaw: 0, shown: false };
@@ -1262,6 +1284,21 @@ function removeRemote(id) {
   disposeCar(r.car.group, r.car);
   remotes.delete(id);
 }
+
+// ссылка в комнату коротким текстом (без https://): её можно продиктовать и вписать в браузер
+let lobbyLinkFor = '';
+async function showLink(el) {
+  const want = room, l = await inviteLink();
+  if (want === room) el.textContent = l.replace(/^https?:\/\//, '');
+}
+for (const id of ['lobbyLink', 'friendLink'])
+  $(id).onclick = async () => {
+    const l = await inviteLink();
+    try {
+      await navigator.clipboard.writeText(l);
+      hud.message('Ссылка скопирована', 1500);
+    } catch {}
+  };
 
 function renderLobby() {
   const list = $('lobbyList');
@@ -1290,8 +1327,15 @@ function renderLobby() {
   const me = lobbyPlayers.find((p) => p.id === myId);
   ready = !!(me && me.ready);
   const btn = $('readyBtn');
-  btn.textContent = ready ? 'Отменить' : 'Готов';
-  $('lobbyTitle').textContent = isQuick(room) ? 'Общая комната' : `Комната ${room}`;
+  // кого ждём — видно прямо на кнопке
+  const wait = lobbyPlayers.filter((p) => !p.ready && p.id !== myId).length;
+  btn.textContent = ready ? (wait ? `Ждём ещё ${wait}` : 'Отменить') : 'Готов';
+  $('lobbyTitle').textContent = room === 'SOLO' ? 'Офлайн' : isQuick(room) ? 'Общая комната' : `Комната ${room}`;
+  if (lobbyLinkFor !== room) {
+    lobbyLinkFor = room;
+    $('lobbyLink').textContent = '';
+    if (!isQuick(room) && room !== 'SOLO' && !net.offline) showLink($('lobbyLink'));
+  }
   btn.classList.toggle('on', ready);
   btn.disabled = phase !== 'lobby';
   lobbyHint();
@@ -1383,7 +1427,20 @@ function updateLocal(dt, now) {
       crashCd = 0.3;
     }
   }
-  if (phys.boosting && !wasBoosting) engine.burst(1, 'nitro');
+  if (phys.boosting && !wasBoosting) {
+    engine.burst(1, 'nitro');
+    // рывок: искры и дым из выхлопа, камеру чуть дёргает
+    shake = Math.max(shake, 0.18);
+    for (const s of [-0.4, 0.4]) {
+      const ex = phys.pos.x - hx * 2.3 + rx * s, ez = phys.pos.z - hz * 2.3 + rz * s;
+      sparks.emit(ex, phys.pos.y + 0.35, ez, -phys.vx * 0.3, -phys.vz * 0.3, 10);
+      smoke.emit(ex, phys.pos.y, ez, -phys.vx * 0.2, -phys.vz * 0.2);
+    }
+  }
+  // ускорение после дрифта — короткая вспышка надписи
+  if (phys.miniT > 0 && !wasMini) hud.message('Ускорение!', 900);
+  wasMini = phys.miniT > 0;
+  document.body.classList.toggle('boosting', phys.boosting);
   wasBoosting = phys.boosting;
   updateGhost(dt, now);
   if (phys.scrape && Math.abs(phys.fwd) > 5) {
@@ -1479,7 +1536,8 @@ function updateLocal(dt, now) {
     const standings = computeStandings();
     const myPos = standings.findIndex((s) => s.me) + 1;
     hud.setRace(raceVisible, myPos || 1, standings.length || 1, Math.min(Math.max(lap, 1), laps), laps, timeMs);
-  } else if (raceVisible) {
+  } else if (raceVisible && performance.now() - timerAt > 60) {
+    timerAt = performance.now();
     $('timer').textContent = fmtTime(timeMs);
   }
 
@@ -1494,6 +1552,12 @@ function updateLocal(dt, now) {
       lastCountdown = txt;
       engine.beep(left > 0 ? 440 : 880, left > 0 ? 0.18 : 0.6);
       if (left <= 0) hud.center('GO!', 900);
+    }
+    // крупные 3 · 2 · 1 в последние секунды
+    const num = left > 0 && left <= 3000 ? String(Math.ceil(left / 1000)) : '';
+    if (num && num !== lastNum) {
+      lastNum = num;
+      hud.center(num, 950, 'count');
     }
   } else if (lastCountdown === 'GO!') {
     hud.setStartLights(-1);
@@ -1513,6 +1577,7 @@ function updateLocal(dt, now) {
     const r2 = (x) => Math.round(x * 100) / 100;
     net.send({
       type: 'state',
+      t: Math.round(serverNow()),
       p: [r2(phys.pos.x), r2(phys.pos.y), r2(phys.pos.z)],
       r: Math.round(phys.yaw * 1000) / 1000,
       s: r2(phys.fwd),
@@ -1554,36 +1619,45 @@ function computeStandings() {
 
 // столкновения с другими машинами (каждая машина — два круга)
 function collideRemotes() {
+  // Машину друга мы видим чуть в прошлом (~0,1 с). Удар считаем там, где она сейчас: продлеваем её движение вперёд.
+  // На каждую машину — одно, самое глубокое касание, и мягкий ответ: без «телепорта» и дрожи.
   const R = 1.05, minD = R * 2;
   const hx = Math.sin(phys.yaw), hz = Math.cos(phys.yaw);
   for (const r of remotes.values()) {
     if (!r.shown) continue;
-    const ox = Math.sin(r.yaw), oz = Math.cos(r.yaw);
-    for (const a of [1.25, -1.25]) {
-      for (const b of [1.25, -1.25]) {
-        const ax = phys.pos.x + hx * a, az = phys.pos.z + hz * a;
-        const bx = r.x + ox * b, bz = r.z + oz * b;
-        const dx = ax - bx, dz = az - bz;
+    const ox = Math.sin(r.yaw), oz = Math.cos(r.yaw), lead = Math.min(0.3, (r.delay || 120) / 1000) * (r.spd || 0);
+    const cx = r.x + ox * lead, cz = r.z + oz * lead;
+    if ((cx - phys.pos.x) ** 2 + (cz - phys.pos.z) ** 2 > 36) continue;
+    let best = 0, nx = 0, nz = 0;
+    for (const a of [1.25, 0, -1.25]) {
+      for (const b of [1.25, 0, -1.25]) {
+        const dx = phys.pos.x + hx * a - (cx + ox * b), dz = phys.pos.z + hz * a - (cz + oz * b);
         const d2 = dx * dx + dz * dz;
         if (d2 >= minD * minD || d2 < 1e-6) continue;
-        const d = Math.sqrt(d2), nx = dx / d, nz = dz / d;
-        const push = minD - d;
-        phys.pos.x += nx * push * 0.6;
-        phys.pos.z += nz * push * 0.6;
-        const vn = phys.vx * nx + phys.vz * nz;
-        const kick = Math.min(0.5, push * 0.4 + Math.max(0, -vn) * 0.02);
-        r.bx = THREE.MathUtils.clamp((r.bx || 0) - nx * kick, -0.7, 0.7);
-        r.bz = THREE.MathUtils.clamp((r.bz || 0) - nz * kick, -0.7, 0.7);
-        if (vn < 0) {
-          phys.vx -= nx * vn * 1.2;
-          phys.vz -= nz * vn * 1.2;
-          if (-vn > 6) {
-            shake = Math.min(1, -vn / 25);
-            if (crashCd <= 0) {
-              engine.burst(-vn / 30);
-              crashCd = 0.3;
-            }
-          }
+        const d = Math.sqrt(d2), push = minD - d;
+        if (push > best) (best = push), (nx = dx / d), (nz = dz / d);
+      }
+    }
+    if (!best) continue;
+    // расталкиваемся плавно: половину за кадр
+    const p = Math.min(best, 0.9) * 0.5;
+    phys.pos.x += nx * p;
+    phys.pos.z += nz * p;
+    // скорость их машины вдоль удара: толкаем только то, что летит навстречу
+    const ovn = (ox * nx + oz * nz) * (r.spd || 0), vn = phys.vx * nx + phys.vz * nz - ovn;
+    const kick = Math.min(0.45, p * 0.5 + Math.max(0, -vn) * 0.015);
+    r.bx = THREE.MathUtils.clamp((r.bx || 0) - nx * kick, -0.6, 0.6);
+    r.bz = THREE.MathUtils.clamp((r.bz || 0) - nz * kick, -0.6, 0.6);
+    if (vn < 0) {
+      phys.vx -= nx * vn * 0.6;
+      phys.vz -= nz * vn * 0.6;
+      // искры там, где машины соприкоснулись
+      if (-vn > 4) sparks.emit(phys.pos.x - nx * 1.05, phys.pos.y + 0.5, phys.pos.z - nz * 1.05, phys.vx * 0.5, phys.vz * 0.5, Math.min(14, Math.round(-vn)));
+      if (-vn > 9) {
+        shake = Math.max(shake, Math.min(0.45, -vn / 40));
+        if (crashCd <= 0) {
+          engine.burst(-vn / 35);
+          crashCd = 0.35;
         }
       }
     }
@@ -1624,7 +1698,8 @@ function updateRemotes(dt, now) {
   for (const r of remotes.values()) {
     const last = r.buf[r.buf.length - 1];
     // задержка показа подстраивается под качество связи игрока (от 0,12 до 0,6 с)
-    const renderT = now - Math.max(120, Math.min(700, (r.late || 0) + 60));
+    r.delay = Math.max(100, Math.min(800, (r.late || 0) + 70));
+    const renderT = now - r.delay;
     const s = last && now - (r.seen || last.t) < 3000 ? sampleRemote(r, renderT) : null;
     const wasShown = r.shown;
     r.shown = !!s;
@@ -1644,6 +1719,7 @@ function updateRemotes(dt, now) {
       dy = Math.atan2(Math.sin(dy), Math.cos(dy));
       r.yaw += dy * k;
     }
+    r.spd = s.s; // скорость друга — для удара там, где он сейчас
     s.x = r.x;
     s.z = r.z;
     s.r = r.yaw;
@@ -1654,7 +1730,9 @@ function updateRemotes(dt, now) {
     r.bz = (r.bz || 0) * Math.exp(-dt * 4);
     r.car.group.position.set(s.x + r.bx, s.y, s.z + r.bz);
     r.car.group.rotation.set(pitch, s.r, 0, 'YXZ');
-    setCarDetail(r.car, Math.hypot(s.x - camera.position.x, s.z - camera.position.z) * (highQuality ? 1 : 2.2));
+    const camD = Math.hypot(s.x - camera.position.x, s.z - camera.position.z);
+    setCarDetail(r.car, camD * (highQuality ? 1 : 2.2));
+    if (r.car.tag) r.car.tag.visible = camD > 11 && camD < 140; // вплотную ник закрывал бы полэкрана
     animateCar(r.car, dt, s.s, 0, !!s.n, !!s.b);
     if (r.prevYaw !== undefined && dt > 0) {
       let dr = s.r - r.prevYaw;
@@ -1813,6 +1891,7 @@ function adaptResolution(dt) {
   }
 }
 
+const blobList = [];
 const clock = new THREE.Clock();
 function frame() {
   requestAnimationFrame(frame);
@@ -1832,6 +1911,15 @@ function frame() {
   updateRemotes(dt, now);
   smoke.update(dt * ts);
   sparks.update(dt * ts);
+  confetti.update(dt);
+  if (joined) {
+    blobList.length = 0;
+    if (myCar) blobList.push({ x: phys.pos.x, y: phys.pos.y, z: phys.pos.z, yaw: phys.yaw });
+    for (const r of remotes.values()) if (r.shown) blobList.push({ x: r.x, y: r.car.group.position.y, z: r.z, yaw: r.yaw });
+    const bot = chase.car && chase.car.group.visible ? chase.car.group.position : null;
+    if (bot) blobList.push({ x: bot.x, y: bot.y, z: bot.z, yaw: chase.car.group.rotation.y });
+  } else if (previewCar) blobList.length = 0, blobList.push({ x: previewCar.group.position.x, y: previewCar.group.position.y, z: previewCar.group.position.z, yaw: previewCar.group.rotation.y });
+  blobs.update(blobList);
   speedLines.update(dt, joined ? Math.abs(phys.fwd) : 0, phys.boosting);
   if (joined) {
     const cars = [];

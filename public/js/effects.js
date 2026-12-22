@@ -249,3 +249,83 @@ export class SpeedBlur {
     renderer.autoClear = auto;
   }
 }
+
+// Мягкая тень под каждой машиной: машина «стоит» на дороге даже вдали, где живой тени нет. Один вызов отрисовки
+export class ContactShadows {
+  constructor(scene, max = 16) {
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 128;
+    const g = c.getContext('2d'), l = g.createRadialGradient(32, 32, 2, 32, 32, 31);
+    l.addColorStop(0, 'rgba(0,0,0,.7)');
+    l.addColorStop(0.55, 'rgba(0,0,0,.35)');
+    l.addColorStop(1, 'rgba(0,0,0,0)');
+    g.setTransform(1, 0, 0, 2, 0, 0); // овал: длиннее вдоль машины
+    g.fillStyle = l;
+    g.fillRect(0, 0, 64, 64);
+    const geo = new THREE.PlaneGeometry(2.9, 5.6).rotateX(-Math.PI / 2);
+    this.mesh = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, color: 0x1a2140 }), max);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 1;
+    this.mesh.count = 0;
+    this.m = new THREE.Matrix4();
+    this.q = new THREE.Quaternion();
+    this.up = new THREE.Vector3(0, 1, 0);
+    this.p = new THREE.Vector3();
+    this.s = new THREE.Vector3(1, 1, 1);
+    scene.add(this.mesh);
+  }
+  // list: [{ x, y, z, yaw }]
+  update(list) {
+    let i = 0;
+    for (const c of list) {
+      if (i >= this.mesh.instanceMatrix.count) break;
+      this.mesh.setMatrixAt(i++, this.m.compose(this.p.set(c.x, c.y + 0.04, c.z), this.q.setFromAxisAngle(this.up, c.yaw), this.s));
+    }
+    this.mesh.count = i;
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
+}
+
+// Конфетти на финише: падают перед камерой
+export class Confetti {
+  constructor(camera, n = 70) {
+    this.mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.07, 0.11), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, fog: false, depthTest: false }), n);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 9;
+    this.mesh.visible = false;
+    const cols = [0xffc61a, 0xffffff, 0xe3262e, 0x2464e0, 0x2fa84f, 0x12b5bd], c = new THREE.Color();
+    this.parts = Array.from({ length: n }, (_, i) => {
+      this.mesh.setColorAt(i, c.set(cols[i % cols.length]));
+      return { p: new THREE.Vector3(), v: new THREE.Vector3(), a: 0, w: 0 };
+    });
+    this.t = 9;
+    this.m = new THREE.Matrix4();
+    this.q = new THREE.Quaternion();
+    this.e = new THREE.Euler();
+    this.s = new THREE.Vector3(1, 1, 1);
+    camera.add(this.mesh);
+  }
+  burst() {
+    this.t = 0;
+    this.mesh.visible = true;
+    for (const p of this.parts) {
+      p.p.set((Math.random() - 0.5) * 3.2, 1.2 + Math.random() * 1.4, -2.2 - Math.random() * 1.5);
+      p.v.set((Math.random() - 0.5) * 1.2, -0.4 - Math.random() * 0.8, 0);
+      p.a = Math.random() * 6;
+      p.w = 4 + Math.random() * 8;
+    }
+  }
+  update(dt) {
+    if (!this.mesh.visible) return;
+    this.t += dt;
+    if (this.t > 3.5) return (this.mesh.visible = false);
+    this.parts.forEach((p, i) => {
+      p.p.addScaledVector(p.v, dt);
+      p.p.x += Math.sin(this.t * 3 + i) * dt * 0.3;
+      p.a += p.w * dt;
+      this.mesh.setMatrixAt(i, this.m.compose(p.p, this.q.setFromEuler(this.e.set(p.a, p.a * 0.7, 0)), this.s));
+    });
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
+}

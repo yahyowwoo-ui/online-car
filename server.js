@@ -14,7 +14,7 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 const THREE_DIR = path.join(__dirname, 'node_modules', 'three');
 
 const LAPS = 3;
-const MAX_PLAYERS = 12;
+const MAX_PLAYERS = 14;
 const COUNTDOWN_MS = 4000;
 const RESULTS_MS = 10000;
 const FINISH_GRACE_MS = 45000;
@@ -556,7 +556,10 @@ function handle(p, m) {
       p.lastAt = now;
       const counted = botTrack && p.racing && !p.finished && room.game === 'race';
       if (counted) trackRun(p, m.p, moved);
-      p.state = { p: m.p, r: m.r, s: m.s, prog: counted ? progOf(p) : m.prog, n: m.n ? 1 : 0, b: m.b ? 1 : 0 };
+      // время отправки по часам сервера: по нему друзья плавно ведут машину, даже если сообщения пришли неровно
+      let ts = isNum(m.t, 1e15) && Math.abs(m.t - now) < 10000 ? Math.round(m.t) : now;
+      if (p.state && p.state.t && ts <= p.state.t) ts = p.state.t + 1;
+      p.state = { t: ts, p: m.p, r: m.r, s: m.s, prog: counted ? progOf(p) : m.prog, n: m.n ? 1 : 0, b: m.b ? 1 : 0 };
       if (isNum(m.m, 1.01) && m.m > 0) p.state.m = Math.round(m.m * 100) / 100;
       if (counted && p.run >= LAPS * botTrack.N) finish(p);
       break;
@@ -619,6 +622,8 @@ wss.on('connection', (ws) => {
   };
   players.set(id, p);
 
+  // ошибка одного соединения (слишком большое или битое сообщение) не должна ронять сервер для всех
+  ws.on('error', () => ws.terminate());
   ws.on('pong', () => (p.alive = true));
   let bucket = MSG_PER_SEC, lastFill = Date.now();
   ws.on('message', (raw) => {

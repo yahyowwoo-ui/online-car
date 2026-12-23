@@ -680,6 +680,7 @@ function showScreen(n) {
   if (n === 'friends') {
     roomTab('list');
   }
+  if (n === 'garage') renderStats(); // видно сразу, даже пока машины догружаются
   if (previewCar) showPreview();
 }
 for (const b of document.querySelectorAll('#menu .back')) b.onclick = () => showScreen('home');

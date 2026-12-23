@@ -112,7 +112,7 @@ export class BotField {
       const a = c.v < vmax ? Math.max(1, engineAccel(c.v) * 0.95 - airDrag(c.v)) : -Math.min(30, (c.v - vmax) * 6);
       c.brake = a < -6 ? 1 : 0;
       c.v = Math.max(0, c.v + a * dt);
-      const vo = clamp((want - c.off) * 1.6, -1, 1) * Math.min(5, c.v * 0.2);
+      const vo = clamp((want - c.off) * 1.6, -1, 1) * Math.min(5, Math.max(this.t > 6 ? 1.5 : 0, c.v * 0.2)); // даже медленно — объезжает, а не упирается
       c.vo += (vo - c.vo) * Math.min(1, dt * 5);
       c.off += c.vo * dt;
       // по внутренней стороне поворота путь короче

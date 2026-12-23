@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ROAD_HALF, CURB_W, WALL, smoothstep } from './track.js';
-import { ENGINE, GEARS, engineAccel, airDrag, nitroAccel, sideGrip } from './drive.js';
+import { ENGINE, GEARS, engineAccel, airDrag, nitroAccel, sideGrip, PLAIN } from './drive.js';
 import { attachLook, mountsFromBox, PLATE_SHARED } from './plates.js';
 
 export const MAX_SPEED = 68;   // м/с ≈ 245 км/ч (получается из drive.js: мотор против воздуха)
@@ -30,7 +30,22 @@ export const DEFAULT_PAINT = 'red';
 export const paintHex = (id) => '#' + (PAINTS[id] || PAINTS[DEFAULT_PAINT]).hex.toString(16).padStart(6, '0');
 
 // ---------- общие материалы и мелкие детали ----------
-const carMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+const carMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+// Лаковый блеск: краска, стёкла и хром отражают небо и солнце. Считается формулой, без текстур — дёшево и на телефоне.
+// Сколько блестит — в альфе цвета вершины (GLOSS в scripts/make-cars.py).
+carMat.onBeforeCompile = (s) => {
+  s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', `
+    float gloss = vColor.a;
+    vec3 eyeD = normalize(vViewPosition), refl = reflect(-eyeD, normal);
+    float upR = dot(refl, normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz));
+    float edge = pow(1.0 - max(dot(normal, eyeD), 0.0), 3.0);
+    vec3 sky = mix(vec3(0.16, 0.17, 0.18), mix(vec3(0.72, 0.84, 0.95), vec3(0.22, 0.55, 0.95), smoothstep(0.1, 0.85, upR)), smoothstep(-0.04, 0.08, upR));
+    outgoingLight = mix(outgoingLight, sky, gloss * (0.05 + 0.5 * edge));
+    #if NUM_DIR_LIGHTS > 0
+      outgoingLight += gloss * pow(max(dot(refl, directionalLights[0].direction), 0.0), 70.0) * vec3(1.0, 0.95, 0.85);
+    #endif
+    #include <opaque_fragment>`);
+};
 const brakeMat = new THREE.MeshBasicMaterial({ color: 0xff2a1c });
 const flameMat = new THREE.MeshBasicMaterial({ color: 0xffb52e });
 const unitBox = new THREE.BoxGeometry(1, 1, 1);
@@ -76,6 +91,7 @@ function paintGeo(id, part, paint) {
   g = new THREE.BufferGeometry();
   g.setIndex(src.index);
   g.setAttribute('position', src.attributes.position);
+  g.setAttribute('normal', src.attributes.normal);
   g.setAttribute('color', col);
   g.boundingBox = src.boundingBox;
   g.computeBoundingSphere();
@@ -298,7 +314,7 @@ export const DRIFT = {
   powerSpeed: 18, // м/с — с этой скорости занос начинается коротким тормозом в повороте
   tapMax: 0.45, // с — тормоз дольше этого — обычное торможение, без заноса
   grip: 7, // обычное сцепление на асфальте (чем больше, тем быстрее гасится боковое скольжение)
-  gripOff: 3.5, // вне дороги
+  gripOff: 6, // вне дороги
   gripHandbrake: 0.9, // на ручнике
   gripDrift: 1.9, // в заносе с газом — держит угол
   gripDriftLift: 4.2, // в заносе без газа — машина выравнивается
@@ -323,6 +339,8 @@ export const HANDLING = {
   yawMax: 2.2,    // рад/с — предел поворота на малой скорости
   inertia: 13,     // инерция кузова: меньше — машина «тяжелее» входит в поворот
   scrub: 0.16,    // сколько скорости съедает поворот на пределе шин
+  returnAngle: 0.26, // рад — под таким углом машина возвращается с обочины на дорогу
+  returnPull: 2.6, // сила этой помощи
   align: 0.9,     // руль отпущен — машина сама выравнивается вдоль дороги
 };
 
@@ -352,6 +370,8 @@ export class CarPhysics {
     this.miniT = 0;  // сколько ещё длится это ускорение
     this.grip = DRIFT.grip;
     this.yawV = 0; // скорость поворота кузова
+    this.sens = 1; // чувствительность руля из настроек: 0,5…2
+    this.spec = PLAIN; // характер машины (drive.js → CAR_STATS)
     this.gear = 1;
     this.shiftT = 0;
     this.brakeT = 0;
@@ -383,7 +403,7 @@ export class CarPhysics {
     // нитро
     if (this.nitro <= 0.001) this.nitroLock = true;
     else if (this.nitro >= 0.15) this.nitroLock = false;
-    const useNitro = !!(input.nitro && input.up && !this.nitroLock && fwd > 2);
+    const useNitro = !!(input.nitro && !input.down && !this.nitroLock && fwd > 1);
     this.miniT = input.down ? 0 : Math.max(0, this.miniT - dt);
     this.boosting = useNitro || this.miniT > 0;
     const draft = input.draft || 0; // слипстрим за другой машиной
@@ -405,17 +425,18 @@ export class CarPhysics {
     } else if (this.gear > 1 && v0 < GEARS[this.gear - 1] - 2.5) this.gear--;
     this.shiftT = Math.max(0, this.shiftT - dt);
 
-    let a = -Math.sign(fwd) * airDrag(fwd) * (1 - draft * 0.35);
-    if (input.up) {
-      a += engineAccel(v0) * (this.shiftT > 0 && !useNitro ? 0.2 : 1) + draft * 2;
+    const S = this.spec;
+    let a = -Math.sign(fwd) * airDrag(fwd) * (S.a / S.v ** 3) * (1 - draft * 0.35);
+    if (input.up || useNitro) {
+      a += engineAccel(v0) * S.a * (this.shiftT > 0 && !useNitro ? 0.2 : 1) + draft * 2;
       if (fwd < 0) a += 20; // катимся назад — газ сначала останавливает
     }
-    if (useNitro) a += nitroAccel(v0) * (this.kick > 0 ? 1.7 : 1);
+    if (useNitro) a += nitroAccel(v0) * S.n * (this.kick > 0 ? 1.5 : 1);
     if (this.miniT > 0) a += nitroAccel(v0 + 8) * 0.9;
     if (input.down) a -= fwd > 1 ? ENGINE.brake : fwd > -14 ? 15 : 0;
     this.braking = !!(input.down && fwd > 1);
     fwd += a * dt;
-    const drag = (this.onRoad ? 0 : 0.3) + (this.onCurb ? 0.1 : 0) + (input.up || input.down ? 0 : 0.16) + (input.handbrake ? 0.75 : 0);
+    const drag = (this.onRoad ? 0 : 0.13) + (this.onCurb ? 0.1 : 0) + (input.up || input.down || useNitro ? 0 : 0.16) + (input.handbrake ? 0.75 : 0);
     fwd -= fwd * drag * dt;
 
     // руль: кнопки (−1/0/1) или плавное значение у бота и на экране телефона
@@ -424,11 +445,12 @@ export class CarPhysics {
     const fast = Math.min(1, Math.abs(fwd) / MAX_SPEED);
     const turning = Math.abs(target) > Math.abs(this.steer) && target * this.steer >= 0;
     const rate = turning ? H.steerIn + (H.steerInFast - H.steerIn) * fast : H.steerBack;
-    this.steer += (target - this.steer) * Math.min(1, dt * rate * (this.driftMode ? 1.5 : 1));
-    const low = Math.min(1, Math.abs(fwd) / 8);
+    this.steer += (target - this.steer) * Math.min(1, dt * rate * this.sens * (this.driftMode ? 1.5 : 1));
+    const low = Math.max(this.onRoad || Math.abs(fwd) < 0.8 ? 0 : 0.45, Math.min(1, Math.abs(fwd) / 8)); // на обочине руль слушается и на малой скорости
     // быстрее, чем держат шины, повернуть нельзя: на скорости дуга шире, перед крутым поворотом надо тормозить или дрифтовать
-    const hold = sideGrip(Math.abs(fwd)) * (this.onRoad ? 1 : 0.6);
-    let yawRate = this.steer * Math.min(H.yawMax * low, hold / Math.max(1, Math.abs(fwd))) * (fwd < 0 ? -1 : 1);
+    const hold = sideGrip(Math.abs(fwd)) * S.g * (this.onRoad ? 1 : 0.9);
+    const gain = this.sens < 1 ? 0.5 + 0.5 * this.sens : 1 + (this.sens - 1) * 0.18;
+    let yawRate = this.steer * gain * Math.min(H.yawMax * low, hold / Math.max(1, Math.abs(fwd))) * (fwd < 0 ? -1 : 1);
     // ---- управляемый дрифт ----
     // вход: ручник на скорости или резкий руль с газом на большой скорости (перегазовка);
     // в заносе задняя ось держит меньше, газ поддерживает угол, контрруль и сброс газа выравнивают машину
@@ -487,6 +509,12 @@ export class CarPhysics {
       let da = Math.atan2(pr0.t.x, pr0.t.z) - this.yaw;
       da = Math.atan2(Math.sin(da), Math.cos(da));
       if (Math.abs(da) < 0.35) yawRate += da * H.align * Math.min(1, fwd / 30);
+    }
+    // съехал с дороги — машина сама подруливает обратно; руль игрока важнее
+    if (!this.onRoad && !this.driftMode && fwd > 1) {
+      let da = Math.atan2(pr0.t.x, pr0.t.z) - Math.sign(pr0.off) * H.returnAngle - this.yaw;
+      da = Math.atan2(Math.sin(da), Math.cos(da));
+      if (Math.abs(da) < 1.7) yawRate += Math.max(-0.6, Math.min(0.6, da)) * H.returnPull * (target * da < 0 ? 0.35 : 1);
     }
     // у кузова есть вес: поворот набирается и гаснет не мгновенно
     this.yawV += (yawRate - this.yawV) * Math.min(1, dt * H.inertia);
@@ -552,13 +580,13 @@ export class CarPhysics {
     }
 
     if (this.wallHit > 3) this.charge = this.miniT = 0; // удар в стену срывает дрифт
-    if (this.scrape && this.fwd > 6) {
+    if (this.scrape && this.fwd > 0.5) {
       // трёмся о стену: теряем немного скорости, нос отводит вдоль дороги — машина не прилипает
       this.vx -= this.vx * 0.25 * dt;
       this.vz -= this.vz * 0.25 * dt;
       let da = Math.atan2(pr.t.x, pr.t.z) - this.yaw;
       da = Math.atan2(Math.sin(da), Math.cos(da));
-      if (Math.abs(da) < 1.2) this.yaw += da * Math.min(1, dt * 4);
+      if (Math.abs(da) < 1.55) this.yaw += da * Math.min(1, dt * 4);
     }
 
     // высота и наклон по рельефу дороги

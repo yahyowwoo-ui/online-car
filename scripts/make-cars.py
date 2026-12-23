@@ -20,6 +20,8 @@ MATS = {
     'tire': ((30, 31, 35), 0), 'rim': ((206, 210, 216), 0), 'rimd': ((74, 78, 87), 0),
     'wood': ((178, 116, 62), 0), 'case': ((150, 62, 44), 0), 'board': ((255, 201, 31), 0),
 }
+# блеск: сколько неба отражает материал (пишется в альфу цвета, читает car.js)
+GLOSS = dict(paint=0.8, paint2=0.6, white=0.7, stripe=0.8, blue=0.8, glass=1, chrome=1, steel=0.6, rim=0.8, rimd=0.5, lamp=0.7, tail=0.6, amber=0.5, black=0.12, dark=0.15, board=0.6)
 NAMES = list(MATS)
 MI = {n: i for i, n in enumerate(NAMES)}
 B = lambda x, y, z: Vector((x, -z, y))
@@ -84,11 +86,40 @@ class Part:
 # ---------- кузов: сечения вдоль Z ----------
 # станция: (z, низ, верх, полуширина, высота ребра на боку)
 STR = 0.17  # полуширина полосы на капоте
+SUB = (3, 2, 3, 2)  # на сколько граней делим верх, плечо, верх и низ борта
 def ring(st, tuck, shoulder, crown):
     z, yb, yt, w, ym = st
     sh = min(shoulder, (yt - yb) * 0.3)
     half = [(STR, yt + crown), (w - 0.13, yt), (w - 0.025, yt - sh), (w, ym), (w - tuck, yb)]
-    return [(-x, y, z) for x, y in reversed(half)] + [(x, y, z) for x, y in half]
+    # сечение скругляем сплайном через опорные точки; src — к какому участку относится каждая грань
+    pts, src = [half[0]], []
+    for i in range(4):
+        a, b, c, d = half[max(0, i - 1)], half[i], half[i + 1], half[min(4, i + 2)]
+        m = SUB[i]
+        for j in range(1, m + 1):
+            t = j / m
+            pts.append(tuple(0.5 * (2 * b[q] + (c[q] - a[q]) * t + (2 * a[q] - 5 * b[q] + 4 * c[q] - d[q]) * t * t + (3 * b[q] - a[q] - 3 * c[q] + d[q]) * t ** 3) for q in (0, 1)))
+            src.append(i)
+    return [(-x, y, z) for x, y in reversed(pts)] + [(x, y, z) for x, y in pts], [3 - i for i in reversed(src)] + [4] + [5 + i for i in src] + [9]
+
+# плавная линия кузова: промежуточные сечения по монотонному кубическому сплайну (без «волн» и перелётов)
+def smooth(sts, step=0.2):
+    sts = sorted(sts, key=lambda s: s[0])
+    zs, n = [s[0] for s in sts], len(sts)
+    def tang(q):
+        h = [zs[i + 1] - zs[i] for i in range(n - 1)]
+        d = [(sts[i + 1][q] - sts[i][q]) / h[i] for i in range(n - 1)]
+        m = [d[0]] + [0 if d[i - 1] * d[i] <= 0 else 3 * (h[i - 1] + h[i]) / ((2 * h[i] + h[i - 1]) / d[i - 1] + (h[i] + 2 * h[i - 1]) / d[i]) for i in range(1, n - 1)] + [d[-1]]
+        return m
+    M = {q: tang(q) for q in range(1, 5)}
+    out = []
+    for i in range(n - 1):
+        h = zs[i + 1] - zs[i]
+        k = max(1, round(h / step))
+        for j in range(k):
+            t = j / k
+            out.append((zs[i] + h * t,) + tuple((2 * t ** 3 - 3 * t * t + 1) * sts[i][q] + (t ** 3 - 2 * t * t + t) * h * M[q][i] + (3 * t * t - 2 * t ** 3) * sts[i + 1][q] + (t ** 3 - t * t) * h * M[q][i + 1] for q in range(1, 5)))
+    return (out + [sts[-1]])[::-1]
 
 def at(sts, z):
     for a, b in zip(sts, sts[1:]):
@@ -101,19 +132,26 @@ def hull(p, C, low=False):
     sts = [tuple(s) for s in C['body']]
     lines = []
     if not low:
+        sts = smooth(sts)
         for z in C.get('doors', []):
             lines.append((z + 0.009, z - 0.009))
-            sts += [at(C['body'], z + 0.009), at(C['body'], z - 0.009)]
+            sts += [at(sts, z + 0.009), at(sts, z - 0.009)]
+            sts.sort(key=lambda s: -s[0])
         sts.sort(key=lambda s: -s[0])
     bm = bmesh.new()
-    rs = [[bm.verts.new(B(*q)) for q in ring(s, C.get('tuck', 0.07), C.get('shoulder', 0.07), C.get('crown', 0.03))] for s in sts]
+    global SUB
+    SUB = (1, 1, 1, 1) if low else (3, 2, 3, 2)
+    rg = [ring(s, C.get('tuck', 0.07), C.get('shoulder', 0.07), C.get('crown', 0.03)) for s in sts]
+    seg = rg[0][1]
+    rs = [[bm.verts.new(B(*q)) for q in r[0]] for r in rg]
     n = len(rs[0])
     low_m, belt = C.get('low', 'paint'), C.get('side', 'paint')
     for i in range(len(rs) - 1):
         a, b = rs[i], rs[i + 1]
         door = any(abs(sts[i][0] - u) < 1e-5 and abs(sts[i + 1][0] - v) < 1e-5 for u, v in lines)
-        for k in range(n):
-            f = bm.faces.new((a[k], b[k], b[(k + 1) % n], a[(k + 1) % n]))
+        for q in range(n):
+            k = seg[q]
+            f = bm.faces.new((a[q], b[q], b[(q + 1) % n], a[(q + 1) % n]))
             m = 'paint'
             if k in (0, 8):
                 m = low_m
@@ -163,7 +201,7 @@ def cabin(p, K, low=False):
         bmesh.ops.reverse_faces(bm, faces=bm.faces[:])
     if not low:
         ed = {e for f in rf for e in f.edges if len([g for g in e.link_faces if g in rf]) == 1}
-        bmesh.ops.bevel(bm, geom=list(ed), offset=K.get('bev', 0.06), segments=1, affect='EDGES', material=MI[roof])
+        bmesh.ops.bevel(bm, geom=list(ed), offset=K.get('bev', 0.06) * 1.5, segments=3, profile=0.6, affect='EDGES', material=MI[roof])
         gl = [f for f in bm.faces if f.material_index == G]
         r = bmesh.ops.inset_individual(bm, faces=gl, thickness=K.get('pillar', 0.045), depth=-0.012, use_even_offset=True)
         for f in r['faces']:
@@ -191,7 +229,7 @@ def boolean_cut(p, cutter):
 
 
 # накладка над колесом
-def arch(p, x, y, z, r0, r1, x0, x1, mat, a0=-0.12, seg=10):
+def arch(p, x, y, z, r0, r1, x0, x1, mat, a0=-0.12, seg=16):
     for sg in (1, -1):
         bm = bmesh.new()
         rows = []
@@ -213,7 +251,7 @@ def arch(p, x, y, z, r0, r1, x0, x1, mat, a0=-0.12, seg=10):
 # ---------- колесо ----------
 def wheel(R, W, style):
     p, bm = Part(), bmesh.new()
-    seg = 18
+    seg = 24
     x = W / 2
     rr = R * style.get('rim', 0.68)
     prof = [(-x, R * 0.55, 'black'), (-x, R * 0.93, 'tire'), (-x + 0.03, R, 'tire'), (x - 0.03, R, 'tire'), (x, R * 0.93, 'tire'),
@@ -227,6 +265,8 @@ def wheel(R, W, style):
     bm.faces.new(rows[0]).material_index = MI['black']
     outward(bm)
     p.add(bm)
+    p.cyl((x - 0.07, 0, 0), rr * 0.66, 0.02, 'steel', 20, 'x')  # тормозной диск
+    p.cyl((x - 0.055, 0, 0), rr * 0.3, 0.02, 'black', 12, 'x')
     n, col, wd = style.get('n', 5), style.get('col', 'rim'), style.get('w', 0.3)
     if style.get('disc'):  # гладкий колпак
         p.cyl((x - 0.045, 0, 0), rr * 0.93, 0.05, col, 14, 'x', r2=rr * 0.7)
@@ -271,7 +311,7 @@ def d_sport(p):
     p.box((0.66, 0.33, 2.235), (0.3, 0.15, 0.06), 'black', mirror=True)
     p.box((0.63, 0.485, 2.2), (0.46, 0.055, 0.1), 'lamp', 0.015, mirror=True)     # узкие фары
     p.box((0.63, 0.445, 2.215), (0.48, 0.03, 0.09), 'line', mirror=True)
-    p.box((0.45, 0.785, 1.55), (0.3, 0.03, 0.26), 'line', rx=0.29, mirror=True)   # жабры на капоте
+    p.box((0.45, 0.812, 1.55), (0.3, 0.03, 0.26), 'line', rx=0.29, mirror=True)   # жабры на капоте
     p.box((0.985, 0.55, -0.62), (0.07, 0.27, 0.4), 'black', 0.02, tz=0.6, mirror=True)  # воздухозаборники
     p.box((0.995, 0.24, -0.02), (0.08, 0.1, 1.5), 'dark', 0.02, mirror=True)
     for z in (-1.2, -1.42, -1.64):
@@ -496,6 +536,11 @@ def build(name, C):
         w = at(C['body'], z)[3]
         arch(body, 0, R, z, R + gap - 0.008, R + gap + C.get('lip', 0.055), w - 0.12, w + 0.035, C.get('arch', 'paint'))
     C['details'](body)
+    if name != 'bus':  # дворники лежат на нижней кромке лобового стекла
+        K = C['cabin']
+        y0 = K['yb'][0] if isinstance(K['yb'], (list, tuple)) else K['yb']
+        for x in (0.42, -0.12):
+            body.box((x, y0 + 0.045, K['bot'][0] - 0.03), (0.44, 0.012, 0.02), 'black', rx=-0.5)
     w = wheel(R, W, C['rim'])
     far = Part()
     hull(far, C, True)
@@ -522,7 +567,13 @@ def pack(part, kind, H):
     bmesh.ops.triangulate(bm, faces=bm.faces[:])
     bmesh.ops.dissolve_degenerate(bm, dist=1e-4, edges=bm.edges[:])
     bmesh.ops.triangulate(bm, faces=bm.faces[:])
-    ids, pos, col, pnt, idx = {}, [], [], [], []
+    ids, pos, col, pnt, idx, nrm = {}, [], [], [], [], []
+    # сглаженные нормали: грани с углом меньше 40° светятся как одна плавная поверхность, рёбра остаются чёткими
+    bm.normal_update()
+    around = {}
+    for f in bm.faces:
+        for v in f.verts:
+            around.setdefault(tuple(round(c, 3) for c in v.co), []).append((f.normal.copy(), f.calc_area()))
     for f in bm.faces:
         if f.calc_area() < 1e-7:
             continue
@@ -530,7 +581,13 @@ def pack(part, kind, H):
         rgb, paint = MATS[m]
         for v in f.verts:
             x, y, z = v.co.x, v.co.z, -v.co.y
-            k = (round(x, 4), round(y, 4), round(z, 4), m)
+            nv = Vector()
+            for g, ar in around[tuple(round(c, 3) for c in v.co)]:
+                if g.dot(f.normal) > 0.76:
+                    nv += g * ar
+            nv = nv.normalized() if nv.length > 1e-9 else f.normal
+            nn = tuple(max(-127, min(127, round(c * 127))) for c in (nv.x, nv.z, -nv.y))
+            k = (round(x, 4), round(y, 4), round(z, 4), m, nn)
             if k not in ids:
                 ids[k] = len(ids)
                 s = 1.0
@@ -540,31 +597,33 @@ def pack(part, kind, H):
                     elif m not in ('lamp', 'tail', 'amber', 'black', 'line'):
                         s = lerp(0.72, 1, min(1, max(0, (y - 0.18) / 0.5)))
                 pos.extend(k[:3])
-                col.extend([min(65535, round(lin(c) * s * 65535)) for c in rgb] + [65535])
+                col.extend([min(65535, round(lin(c) * s * 65535)) for c in rgb] + [round(GLOSS.get(m, 0) * 65535)])
+                nrm.extend(nn + (0,))
                 pnt.append(paint * s)
             idx.append(ids[k])
-    return dict(name=kind, pos=pos, col=col, pnt=pnt, idx=idx)
+    return dict(name=kind, pos=pos, col=col, pnt=pnt, idx=idx, nrm=nrm)
 
 def write_glb(file, nodes, extras):
     blob, views, accs, meshes, gn = b'', [], [], [], []
-    def push(fmt, arr, typ, comp, target, **kw):
+    def push(fmt, arr, typ, comp, target, stride=0, **kw):
         nonlocal blob
         d = struct.pack('<%d%s' % (len(arr), fmt), *arr)
-        views.append(dict(buffer=0, byteOffset=len(blob), byteLength=len(d), target=target))
-        accs.append(dict(bufferView=len(views) - 1, componentType=comp, count=len(arr) // dict(SCALAR=1, VEC3=3, VEC4=4)[typ], type=typ, **kw))
+        views.append(dict(buffer=0, byteOffset=len(blob), byteLength=len(d), target=target, **(dict(byteStride=stride) if stride else {})))
+        accs.append(dict(bufferView=len(views) - 1, componentType=comp, count=len(arr) // (stride or dict(SCALAR=1, VEC3=3, VEC4=4)[typ]), type=typ, **kw))
         blob += d + b'\0' * (-len(d) % 4)
         return len(accs) - 1
     f32 = lambda v: struct.unpack('<f', struct.pack('<f', v))[0]
     for n in nodes:
         P = n['pos']
         at_ = dict(POSITION=push('f', P, 'VEC3', 5126, 34962, min=[f32(min(P[i::3])) for i in range(3)], max=[f32(max(P[i::3])) for i in range(3)]),
+                   NORMAL=push('b', n['nrm'], 'VEC3', 5120, 34962, normalized=True, stride=4),
                    COLOR_0=push('H', n['col'], 'VEC4', 5123, 34962, normalized=True), _PAINT=push('f', n['pnt'], 'SCALAR', 5126, 34962))
         meshes.append(dict(name=n['name'], primitives=[dict(attributes=at_, indices=push('H', n['idx'], 'SCALAR', 5123, 34963))]))
         g = dict(name=n['name'], mesh=len(meshes) - 1)
         if n['name'] == 'body':
             g['extras'] = extras
         gn.append(g)
-    js = json.dumps(dict(asset=dict(version='2.0', generator='NITRO RUSH make-cars.py (Blender)', copyright='NITRO RUSH'), scene=0, scenes=[dict(nodes=[0, 1, 2])],
+    js = json.dumps(dict(asset=dict(version='2.0', generator='NITRO RUSH make-cars.py (Blender)', copyright='NITRO RUSH'), extensionsUsed=['KHR_mesh_quantization'], extensionsRequired=['KHR_mesh_quantization'], scene=0, scenes=[dict(nodes=[0, 1, 2])],
                          nodes=gn, meshes=meshes, accessors=accs, bufferViews=views, buffers=[dict(byteLength=len(blob))]), separators=(',', ':')).encode()
     js += b' ' * (-len(js) % 4)
     with open(file, 'wb') as h:
@@ -574,6 +633,8 @@ def write_glb(file, nodes, extras):
 def show(part, name, loc, color=(227, 38, 46)):
     me = bpy.data.meshes.new(name)
     part.bm.to_mesh(me)
+    me.shade_smooth()
+    me.set_sharp_from_angle(angle=0.7)
     for n in NAMES:
         key = n + ('' if color == (227, 38, 46) or not MATS[n][1] else str(color))
         m = bpy.data.materials.get('v_' + key)

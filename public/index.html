@@ -74,48 +74,48 @@
   </div>
 
   <div id="lobbyPanel" class="panel hidden">
-    <h3 id="lobbyTitle">Комната</h3>
-    <p class="link" id="lobbyLink" title="Нажми, чтобы скопировать"></p>
+    <header><h3 id="lobbyTitle">Комната</h3><span id="lobbyCount"></span></header>
+    <div id="roomCard">
+      <div><small>ID комнаты</small><b id="roomId"></b></div>
+      <div><small>Пароль</small><b id="roomPass"></b></div>
+      <button id="inviteBtn" type="button"><svg><use href="#i-copy"/></svg><span>Скопировать</span></button>
+    </div>
     <ul id="lobbyList"></ul>
+    <div id="roomSet">
+      <div class="seg" id="roleSeg"><button type="button" data-v="race">Гонка</button><button type="button" data-v="runner">Я убегаю</button><button type="button" data-v="cop">Я полиция</button></div>
+      <button id="botsBtn" type="button" aria-pressed="false"></button>
+    </div>
     <p id="lobbyHint" class="hint"></p>
-    <div class="row"><button id="readyBtn" type="button" class="main">Готов</button>
-    <button id="inviteBtn" type="button" aria-label="Пригласить друга"><svg><use href="#i-copy"/></svg>Позвать</button></div>
+    <div class="row"><button id="leaveBtn" type="button">Выйти</button><button id="readyBtn" type="button" class="main">Готов</button></div>
   </div>
 
   <div id="menu" class="overlay">
     <section class="screen" data-screen="home">
       <h1>Nitro<span>Rush</span></h1>
       <label class="nick"><span>Твой ник</span><input id="nameInput" maxlength="16" placeholder="Например, Рустам" autocomplete="off" enterkeyhint="go"></label>
-      <button id="playBtn" type="button" class="main big" disabled><svg><use href="#i-play"/></svg><span id="playTxt">Играть</span></button>
+      <button id="playBtn" type="button" class="main big" disabled><svg><use href="#i-play"/></svg><span><b>Гонка</b><small>Онлайн, с людьми и ботами</small></span></button>
       <div class="two">
-        <button id="garageBtn" type="button"><svg><use href="#i-car"/></svg>Гараж</button>
+        <button id="friendsBtn" type="button" class="tile"><svg><use href="#i-users"/></svg><span><b>Комнаты</b><small>Игра с друзьями</small></span></button>
+        <button id="garageBtn" type="button" class="tile"><svg><use href="#i-car"/></svg><span><b>Гараж</b><small id="garageCar"></small></span></button>
+        <button id="offlineBtn" type="button"><svg><use href="#i-bolt"/></svg>Офлайн</button>
         <button id="homeSet" type="button"><svg><use href="#i-gear"/></svg>Настройки</button>
       </div>
     </section>
 
-    <section class="screen card" data-screen="play" hidden>
-      <header><button type="button" class="icon back" aria-label="Назад"><svg><use href="#i-left"/></svg></button><h2>Как играть?</h2></header>
-      <div class="body choose">
-        <button id="onlineBtn" type="button" class="main"><svg><use href="#i-play"/></svg><span><b>Онлайн</b><small>Гонка с людьми и ботами</small></span></button>
-        <button id="friendsBtn" type="button"><svg><use href="#i-users"/></svg><span><b>С друзьями</b><small>Своя комната по ссылке</small></span></button>
-        <button id="offlineBtn" type="button"><svg><use href="#i-car"/></svg><span><b>Офлайн</b><small>Без интернета, с ботами</small></span></button>
-      </div>
-    </section>
-
     <section class="screen card" data-screen="friends" hidden>
-      <header><button type="button" class="icon back" aria-label="Назад"><svg><use href="#i-left"/></svg></button><h2>Игра с друзьями</h2></header>
-      <div class="body">
-        <label class="field">Код комнаты
-          <input id="codeInput" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false">
+      <header><button type="button" class="icon back" aria-label="Назад"><svg><use href="#i-left"/></svg></button><h2>Комнаты</h2></header>
+      <div class="seg" id="roomSeg"><button type="button" data-v="list">Список</button><button type="button" data-v="join">По ID</button><button type="button" data-v="new">Создать</button></div>
+      <div class="body" id="roomsBox"><ul id="roomsList"></ul><p id="roomsHint" class="hint"></p></div>
+      <div class="body idpass" id="roomForm">
+        <label class="field" id="idRow">ID комнаты
+          <input id="codeInput" class="code" maxlength="7" inputmode="numeric" placeholder="6 цифр" autocomplete="off" enterkeyhint="go">
         </label>
-        <p class="hint">Отправь другу ссылку или впиши сюда его код.</p>
-        <p class="link" id="friendLink"></p>
-        <div class="field">Режим
-          <div class="seg" id="modeSeg"><button type="button" data-v="race">Гонка</button><button type="button" data-v="runner">Я убегаю</button><button type="button" data-v="cop">Я полиция</button></div>
-        </div>
-        <p id="modeHint" class="hint"></p>
+        <label class="field">Пароль
+          <input id="passInput" maxlength="12" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go">
+        </label>
+        <p id="roomErr" class="err" role="alert"></p>
       </div>
-      <footer class="row"><button id="copyBtn" type="button"><svg><use href="#i-copy"/></svg><span>Ссылка</span></button><button id="friendsGo" type="button" class="main"><svg><use href="#i-play"/></svg>Войти</button></footer>
+      <footer><button id="friendsGo" type="button" class="main"></button></footer>
     </section>
 
     <section class="screen card" data-screen="garage" hidden>
@@ -125,6 +125,7 @@
           <div><b id="carName"></b><span id="carSpec"></span></div>
           <button id="carNext" type="button" class="icon" aria-label="Следующая машина"><svg><use href="#i-right"/></svg></button></div>
         <div id="cars" class="cars"></div>
+        <dl id="stats"></dl>
         <div class="field">Цвет <span id="paintName" class="val"></span><div id="paints" class="swatches"></div></div>
         <div class="field">Номер
           <canvas id="platePreview" width="512" height="112"></canvas>

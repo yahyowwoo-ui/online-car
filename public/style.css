@@ -178,6 +178,75 @@ kbd { min-width: 32px; padding: 4px 8px; font: inherit; text-align: center; colo
 #lobbyList .st { color: var(--soft); }
 #lobbyList .st.ok { color: var(--acc); }
 
+/* комната друзей: большое окно с ID, паролем и карточками игроков */
+.panel header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+#lobbyCount { color: var(--soft); }
+.panel:not(.room) :is(#roomCard, #roomSet, #leaveBtn) { display: none; }
+.panel.room { left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(720px, calc(100% - 32px - var(--sl) - var(--sr))); padding: 24px; gap: 16px; z-index: 12; box-shadow: 0 0 0 100vmax rgba(16, 27, 52, .55); }
+.panel.room h3 { font-size: 24px; }
+#roomCard { display: flex; align-items: center; gap: 24px; padding: 12px 16px; background: var(--navy2); border-radius: var(--r); }
+#roomCard div { min-width: 0; }
+#roomCard small { display: block; font-size: 14px; color: var(--soft); }
+#roomCard b { font-size: 28px; line-height: 1.1; color: var(--acc); user-select: text; -webkit-user-select: text; white-space: nowrap; }
+#roomPass { color: var(--white) !important; }
+#roomCard button { width: auto; margin-left: auto; padding: 4px 16px; }
+.panel.room #lobbyList { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; min-height: 120px; align-content: start; }
+.panel.room #lobbyList li { display: grid; gap: 0; padding: 8px; background: var(--navy2); border-radius: var(--r); }
+.panel.room #lobbyList li.me { outline: 3px solid var(--acc); outline-offset: -3px; }
+.panel.room #lobbyList img { width: 100%; height: 64px; object-fit: contain; border-radius: 8px; margin-bottom: 6px; }
+.panel.room #lobbyList .st { font-size: 14px; }
+#roomSet { display: flex; gap: 8px; align-items: center; }
+#roomSet .seg { flex: 1; margin: 0; }
+#roomSet #botsBtn { width: auto; flex: none; padding: 4px 16px; }
+#botsBtn[aria-pressed=true] { background: var(--acc); box-shadow: 0 4px 0 var(--acc2); }
+body.roomOpen :is(#hud, #touch) { visibility: hidden; }
+.code { letter-spacing: 6px; text-align: center; }
+.err { color: var(--acc); }
+.err:empty { display: none; }
+@media (max-height: 520px) {
+  .panel.room { padding: 12px 16px; gap: 8px; max-height: calc(100% - 16px); }
+  body.touch .panel.room { max-height: calc(100% - 16px); }
+  body.touch .panel.room .hint { display: block; font-size: 14px; }
+  #roomCard { padding: 6px 12px; }
+  #roomCard b { font-size: 22px; }
+  .panel.room #lobbyList { min-height: 76px; }
+  .panel.room #lobbyList li { grid-template-columns: 64px 1fr; column-gap: 8px; padding: 6px; }
+  .panel.room #lobbyList img { grid-row: 1 / 3; height: 40px; margin: 0; }
+  .panel.room .seg button { min-height: 36px; }
+}
+@media (orientation: portrait) {
+  #roomCard { flex-wrap: wrap; gap: 8px 24px; }
+  #roomCard button { width: 100%; margin: 0; }
+  #roomSet { flex-direction: column; align-items: stretch; }
+  #roomSet #botsBtn { width: 100%; }
+}
+
+/* главный экран: режимы плитками; гараж: характеристики; список комнат */
+#playBtn span, .tile span { display: flex; flex-direction: column; text-align: left; min-width: 0; line-height: 1.15; }
+#playBtn b { font-size: 32px; }
+#playBtn small, .tile small { font-size: 15px; font-style: normal; opacity: .75; }
+#playBtn { justify-content: flex-start; }
+.two .tile { justify-content: flex-start; min-height: 80px; padding: 8px 16px; gap: 12px; }
+.tile b { font-size: 20px; font-style: italic; }
+#stats { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 6px 12px; font-size: 15px; color: var(--soft); }
+#stats dd { height: 10px; background: var(--navy2); border-radius: 5px; overflow: hidden; }
+#stats i { display: block; height: 100%; background: var(--acc); border-radius: 5px; transition: width .25s; }
+#roomsList { list-style: none; display: grid; gap: 8px; }
+#roomsList button { display: grid; grid-template-columns: 1fr auto; gap: 0 12px; min-height: 60px; padding: 8px 16px; text-align: left; justify-items: start; color: var(--white); background: var(--navy2); box-shadow: none; }
+#roomsList b { font-size: 20px; color: var(--acc); }
+#roomsList i { font-style: normal; grid-row: 1 / 3; grid-column: 2; align-self: center; }
+#roomsList span { font-size: 15px; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+[data-screen=friends] .body { min-height: 176px; }
+@media (max-height: 520px) {
+  .two .tile { min-height: 60px; padding: 6px 12px; }
+  .two button { min-height: 48px; }
+  #playBtn b { font-size: 26px; }
+  .screen { gap: 10px; }
+  #stats { grid-template-columns: auto 1fr auto 1fr; font-size: 13px; }
+  [data-screen=friends] .body { min-height: 0; flex: 1; }
+  [data-screen=friends] .seg button { min-height: 40px; }
+}
+
 /* итоги */
 #results .card { width: 640px; }
 #resWinner { font-size: 20px; color: var(--acc); }
@@ -255,8 +324,10 @@ body.swapped.wheelmode #touch .rs { right: calc(208px + var(--sr)); }
   /* машину выбирают картинками: стрелки и описание не нужны, зато цвет виден сразу */
   .pick .icon, .pick span { display: none; }
   [data-screen=garage] footer button { min-height: 48px; }
-  [data-screen=friends] .body .hint:first-of-type { display: none; }
-  #codeInput { height: 56px; }
+  #codeInput { height: 56px; font-size: 24px; letter-spacing: 3px; padding: 0 8px; }
+  .idpass { display: grid; grid-template-columns: 1fr 1fr; align-content: start; }
+  .idpass .err, .idpass #idRow[hidden] + .field { grid-column: 1 / -1; }
+  .idpass input { padding: 0 8px; }
   #posNum { font-size: 64px; }
   #posOf { font-size: 24px; }
   #lap { font-size: 18px; margin-top: 4px; }

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { Track, WALL } from './track.js';
+import { Track, WALL, ROAD_HALF, CURB_W, smoothstep } from './track.js';
 import { World } from './world.js';
-import { GEARS } from './drive.js';
+import { GEARS, carContact, CAR_STATS, PLAIN } from './drive.js';
 import {
   createCar, modelsLoaded, animateCar, setCarDetail, makeLabel, disposeCar, CarPhysics, MAX_SPEED, CAR_MODELS, loadCarModels,
   PAINTS, POLICE_MODELS, CAR_SPECS, DEFAULT_MODEL, DEFAULT_PAINT, paintHex,
@@ -162,15 +162,14 @@ chase.getOpp = () => {
 };
 let game = 'race', myRole = 'race', onlineRoles = {};
 const caughtIds = new Set();
-// один в комнате в режиме погони — играем с ботом; пришёл друг — бот уходит, ждём «Готов»
+// один в комнате в режиме погони — «Старт» запускает погоню с ботом; пришёл друг — бот уходит
 function syncSolo() {
   if (!joined || chaseMode === 'race' || racing || phase !== 'lobby') return;
   const alone = lobbyPlayers.length <= 1;
-  if (alone && !chase.active) startChase();
-  else if (!alone && chase.active && !chase.online) {
+  if (!alone && chase.active && !chase.online) {
     chase.stop();
     hud.center('');
-    hud.message('Друг в комнате! Нажмите оба «Готов» — начнётся погоня друг с другом', 6000);
+    hud.message('Друг в комнате!', 3000);
   }
 }
 function startChase() {
@@ -187,31 +186,11 @@ function startChase() {
   chase.start(chaseMode, phys, chaseMode === 'runner' ? 'police' : fug[Math.floor(Math.random() * fug.length)]);
 }
 
-// комната: друзья с одинаковой ссылкой ?room=КОД попадают вместе
-const cleanRoom = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
-let room = cleanRoom(new URLSearchParams(location.search).get('room'));
-if (room.length < 3) room = 'MAIN';
-// пришли по ссылке друга — главная кнопка сразу ведёт в его комнату
-const viaLink = room !== 'MAIN';
-// код комнаты без похожих знаков (I и 1, O и 0, L): его легко продиктовать и вписать в браузер
-const newRoom = () => Array.from({ length: 5 }, () => 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 31)]).join('');
-
-// ссылка-приглашение: на этом компьютере подставляем адрес в локальной сети
-// постоянный адрес игры в интернете (Render)
-const ONLINE_SITE = 'https://online-car.onrender.com';
-async function inviteLink() {
-  let origin = location.origin;
-  // сервер запущен через туннель (npm run online) — даём интернет-адрес; иначе с localhost — адрес в Wi-Fi сети
-  if (/^(localhost|127\.0\.0\.1|\[::1\]|(\d+\.){3}\d+)$/.test(location.hostname)) {
-    try {
-      const r = await (await fetch('/api/lan')).json();
-      if (r.public) origin = r.public;
-      else if (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) && r.ips && r.ips.length)
-        origin = `${location.protocol}//${r.ips[0]}:${location.port || r.port}`;
-    } catch {}
-  }
-  return `${origin}/?room=${room}`;
-}
+// комната: MAIN — общая, SOLO — офлайн, 6 цифр — комната друзей (ID выдаёт сервер)
+let room = 'MAIN', roomPass = '', hostId = null, roomBots = false;
+const niceId = (id) => id.slice(0, 3) + ' ' + id.slice(3);
+// старые ссылки ?room= больше не нужны
+if (location.search) history.replaceState(null, '', location.pathname);
 applyQuality();
 
 // ================= Состояние =================
@@ -413,7 +392,7 @@ function applyControls() {
   $('touch').classList.toggle('hidden', !onScreen);
   wheelEl.classList.toggle('hidden', settings.ctl !== 'wheel');
   for (const b of $('ctlSeg').children) b.classList.toggle('on', b.dataset.v === settings.ctl);
-  $('sensRow').classList.toggle('hidden', settings.ctl !== 'wheel');
+  phys.sens = settings.ctl === 'wheel' ? 1 : settings.sens; // экранный руль умножает угол сам
   $('sens').value = settings.sens;
   $('sensVal').textContent = '×' + settings.sens.toFixed(1);
   for (const b of $('blurSeg').children) b.classList.toggle('on', (b.dataset.v === 'on') === blurOn);
@@ -477,6 +456,7 @@ $('gasSeg').onclick = (e) => {
 $('sens').oninput = (e) => {
   settings.sens = Number(e.target.value);
   localStorage.setItem('nr_sens', String(settings.sens));
+  phys.sens = settings.ctl === 'wheel' ? 1 : settings.sens;
   applyControls();
 };
 function setQuality(v) {
@@ -556,23 +536,19 @@ function showScreen(n) {
   menuScreen = n;
   for (const s of document.querySelectorAll('#menu .screen')) s.hidden = s.dataset.screen !== n;
   if (n === 'friends') {
-    if (room === 'MAIN') room = newRoom();
-    $('codeInput').value = room;
-    showLink($('friendLink'));
+    roomTab('list');
   }
   if (previewCar) showPreview();
 }
 for (const b of document.querySelectorAll('#menu .back')) b.onclick = () => showScreen('home');
 $('friendsBtn').onclick = () => showScreen('friends');
-$('onlineBtn').onclick = () => enter('MAIN', 'race', true);
 $('offlineBtn').onclick = () => {
   net.use('offline');
   enter('SOLO', 'race', true);
 };
 // отдельный файл без сервера: сразу офлайн
-if (!net.canOnline) for (const id of ['onlineBtn', 'friendsBtn']) $(id).classList.add('hidden');
+if (!net.canOnline) for (const id of ['offlineBtn', 'friendsBtn']) $(id).classList.add('hidden');
 $('garageBtn').onclick = () => showScreen('garage');
-if (viaLink) $('playTxt').textContent = `В комнату ${room}`; // пришли по ссылке друга: одна кнопка — и ты у него
 // ник необязателен: если не введён, придумываем сами
 nameInput.addEventListener('input', () => localStorage.setItem('nr_name', cleanName(nameInput.value)));
 // ник обязателен, как раньше: Enter в поле — сразу играть
@@ -586,11 +562,81 @@ function needName() {
   nameInput.focus();
   return true;
 }
-$('codeInput').addEventListener('input', () => {
-  $('codeInput').value = room = cleanRoom($('codeInput').value);
-  $('friendsGo').disabled = room.length < 3;
-  showLink($('friendLink'));
+// --- комната друзей: создать свою или войти по ID ---
+let joinTab = false, tab = 'list';
+function roomTab(v) {
+  tab = v;
+  const join = (joinTab = v === 'join');
+  for (const b of $('roomSeg').children) b.classList.toggle('on', b.dataset.v === v);
+  $('roomsBox').hidden = v !== 'list';
+  $('roomForm').hidden = $('friendsGo').hidden = v === 'list';
+  if (v === 'list') askRooms();
+  $('idRow').hidden = !join;
+  $('passInput').placeholder = join ? 'Если есть' : 'Можно без пароля';
+  $('friendsGo').textContent = join ? 'Войти' : 'Создать комнату';
+  $('roomErr').textContent = '';
+}
+$('roomSeg').onclick = (e) => e.target.dataset.v && roomTab(e.target.dataset.v);
+// список открытых комнат: обновляется сам, пока экран открыт
+let roomsBusy = false;
+async function askRooms() {
+  if (joined || roomsBusy || menuScreen !== 'friends' || tab !== 'list') return;
+  net.use('online');
+  if (!net.open) {
+    roomsBusy = true;
+    if (!$('roomsList').children.length) $('roomsHint').textContent = 'Подключение…';
+    try {
+      await net.connect();
+    } catch {
+      $('roomsHint').textContent = 'Нет связи с сервером. Пробуем ещё раз…';
+      return;
+    } finally {
+      roomsBusy = false;
+    }
+  }
+  net.send({ type: 'rooms' });
+}
+setInterval(askRooms, 3000);
+net.on('rooms', (m) => {
+  $('roomsHint').textContent = m.list.length ? '' : 'Открытых комнат пока нет. Создай свою и скажи друзьям ID.';
+  $('roomsList').replaceChildren(
+    ...m.list.map((r) => {
+      const li = document.createElement('li'), b = document.createElement('button'), id = document.createElement('b'), who = document.createElement('span'), n = document.createElement('i');
+      b.type = 'button';
+      id.textContent = niceId(r.id);
+      who.textContent = r.host + (r.race ? ' · едут' : '') + (r.lock ? ' · пароль' : '');
+      n.textContent = `${r.n}/${m.max}`;
+      b.append(id, n, who);
+      b.disabled = r.n >= m.max;
+      b.onclick = () => {
+        if (r.lock) {
+          roomTab('join');
+          $('codeInput').value = niceId(r.id);
+          $('passInput').focus();
+        } else {
+          roomPass = '';
+          enter(r.id, 'race', false);
+        }
+      };
+      li.append(b);
+      return li;
+    })
+  );
 });
+$('codeInput').addEventListener('input', () => {
+  const d = $('codeInput').value.replace(/\D/g, '').slice(0, 6);
+  $('codeInput').value = d.length > 3 ? niceId(d) : d;
+  $('roomErr').textContent = '';
+});
+for (const id of ['codeInput', 'passInput']) $(id).addEventListener('keydown', (e) => e.key === 'Enter' && ($(id).blur(), $('friendsGo').click()));
+function roomFail(text, field) {
+  menuBusy(false);
+  $('menuErr').textContent = '';
+  if (menuScreen !== 'friends') return void ($('menuErr').textContent = text);
+  if (tab === 'list') roomTab('join');
+  $('roomErr').textContent = text;
+  if (field) $(field).focus();
+}
 
 // --- цвет кузова: меняется мгновенно, без пересборки машины ---
 const paintsEl = $('paints');
@@ -613,7 +659,7 @@ for (const [id, p] of Object.entries(PAINTS)) {
   paintsEl.append(b);
 }
 function updatePaintName() {
-  const police = POLICE_MODELS.includes(previewModel());
+  const police = POLICE_MODELS.includes(myModel);
   for (const b of paintsEl.children) b.disabled = police;
   $('paintName').textContent = police ? '— полицейская раскраска' : PAINTS[myLook.paint].name;
 }
@@ -676,18 +722,6 @@ fillFlag();
 // --- модель и режим ---
 const MODEL_IDS = Object.keys(CAR_MODELS);
 let myModel = CAR_MODELS[localStorage.getItem('nr_model')] ? localStorage.getItem('nr_model') : DEFAULT_MODEL;
-let friendMode = ['race', 'runner', 'cop'].includes(localStorage.getItem('nr_mode')) ? localStorage.getItem('nr_mode') : 'race';
-// в роли полиции — выбранная полицейская машина, иначе перехватчик
-const previewModel = () => (menuScreen === 'friends' && friendMode === 'cop' ? 'police' : myModel);
-function updateModeHint() {
-  for (const b of $('modeSeg').children) b.classList.toggle('on', b.dataset.v === friendMode);
-  $('modeHint').textContent = {
-    race: '3 круга. Старт, когда все нажмут «Готов».',
-    runner: 'Продержись 2,5 минуты. Если друга нет — за тобой едет бот.',
-    cop: 'Держись рядом с беглецом. Если друга нет — убегает бот.',
-  }[friendMode];
-}
-
 let previewCar = null;
 function showPreview() {
   if (!modelsLoaded()) return; // гараж открыли раньше, чем загрузились машины: покажем их после загрузки
@@ -695,15 +729,24 @@ function showPreview() {
     scene.remove(previewCar.group);
     disposeCar(previewCar.group, previewCar);
   }
-  previewCar = createCar(myColor, previewModel(), myLook);
+  previewCar = createCar(myColor, myModel, myLook);
   const g = track.gridPose(0);
   previewCar.group.position.copy(g.pos);
   previewCar.group.rotation.y = g.yaw;
   scene.add(previewCar.group);
   $('carName').textContent = CAR_MODELS[myModel];
   $('carSpec').textContent = CAR_SPECS[myModel] || '';
+  $('garageCar').textContent = CAR_MODELS[myModel];
+  $('stats').replaceChildren(
+    ...[['v', 'Скорость'], ['a', 'Разгон'], ['g', 'Руль'], ['n', 'Нитро']].flatMap(([k, name]) => {
+      const dt = document.createElement('dt'), dd = document.createElement('dd'), bar = document.createElement('i');
+      dt.textContent = name;
+      bar.style.width = `${Math.round(((CAR_STATS[myModel][k] - 0.9) / 0.17) * 100)}%`;
+      dd.append(bar);
+      return [dt, dd];
+    })
+  );
   updatePaintName();
-  updateModeHint();
   markCar();
 }
 const stepCar = (d) => pickCar(MODEL_IDS[(MODEL_IDS.indexOf(myModel) + d + MODEL_IDS.length) % MODEL_IDS.length]);
@@ -734,24 +777,6 @@ function markCar() {
 }
 $('carPrev').onclick = () => stepCar(-1);
 $('carNext').onclick = () => stepCar(1);
-$('modeSeg').onclick = (e) => {
-  const v = e.target.dataset.v;
-  if (!v) return;
-  friendMode = v;
-  localStorage.setItem('nr_mode', v);
-  showPreview();
-};
-$('copyBtn').onclick = async () => {
-  const link = await inviteLink();
-  const t = $('copyBtn').querySelector('span');
-  try {
-    await navigator.clipboard.writeText(link);
-    t.textContent = 'Скопирована';
-  } catch {
-    prompt('Скопируй ссылку:', link);
-  }
-  setTimeout(() => (t.textContent = 'Ссылка'), 2500);
-};
 const menuBusy = (on) => { for (const id of ['playBtn', 'friendsGo']) $(id).disabled = on; };
 menuBusy(false); // скрипт загрузился — можно жать «Играть»
 $('menuErr').textContent = '';
@@ -815,10 +840,9 @@ async function enter(code, mode, quick) {
       clearInterval(tick);
     }
   }
-  room = code;
+  room = code || 'MAIN';
   chaseMode = mode;
   autoReady = quick;
-  if (mode === 'cop') myModel = 'police';
   myName = cleanName(nameInput.value);
   localStorage.setItem('nr_name', myName);
   if (code !== 'SOLO') net.use('online');
@@ -833,7 +857,7 @@ async function enter(code, mode, quick) {
     $('menuErr').textContent = s < 4 ? 'Подключение…' : `Сервер просыпается: ${s} с (бывает до минуты)`;
   }, 250);
   try {
-    await net.connect();
+    if (!net.open) await net.connect();
   } catch {
     $('menuErr').textContent = 'Нет связи с сервером. Проверь интернет и нажми ещё раз.';
     menuBusy(false);
@@ -841,11 +865,16 @@ async function enter(code, mode, quick) {
   } finally {
     clearInterval(tick);
   }
-  if (room !== 'SOLO') history.replaceState(null, '', room === 'MAIN' ? location.pathname : `?room=${room}`);
-  net.send({ type: 'join', name: myName, color: myColor, model: myModel, look: myLook, room, role: chaseMode });
+  net.send({ type: 'join', name: myName, color: myColor, model: myModel, look: myLook, room: code || undefined, create: !code, pass: roomPass, role: chaseMode });
 }
-$('playBtn').onclick = () => (needName() ? 0 : viaLink ? enter(room, friendMode, false) : net.canOnline ? showScreen('play') : $('offlineBtn').click());
-$('friendsGo').onclick = () => enter(room, friendMode, false);
+$('playBtn').onclick = () => (needName() ? 0 : net.canOnline ? enter('MAIN', 'race', true) : $('offlineBtn').onclick());
+$('friendsGo').onclick = () => {
+  const id = $('codeInput').value.replace(/\D/g, '');
+  if (joinTab && id.length !== 6) return roomFail('ID — это 6 цифр. Спроси у друга.', 'codeInput');
+  roomPass = $('passInput').value.trim();
+  enter(joinTab ? id : null, 'race', false);
+};
+$('leaveBtn').onclick = exitToMenu;
 $('lostBtn').onclick = $('menuBtn').onclick = exitToMenu;
 $('againBtn').onclick = () => {
   autoReady = true;
@@ -859,7 +888,12 @@ function tryAutoReady() {
 }
 
 $('readyBtn').onclick = (e) => {
-  net.send({ type: 'ready', value: !ready });
+  const host = hostId === myId;
+  if (host && lobbyPlayers.length < 2 && chaseMode !== 'race') {
+    startChase(); // один: погоня с ботом
+    renderLobby();
+  } else if (host) net.send({ type: 'start' });
+  else net.send({ type: 'ready', value: !ready });
   e.currentTarget.blur();
 };
 
@@ -879,10 +913,7 @@ net.on('welcome', (m) => {
     timeOffset = m.serverTime - Date.now();
     return;
   }
-  if (myCar) {
-    scene.remove(myCar.group);
-    disposeCar(myCar.group, myCar);
-  }
+  roomPass = m.pass || '';
   if (m.room) room = m.room; // общая комната занята гонкой — сервер открыл соседнюю
   autoGo = false;
   timeOffset = m.serverTime - Date.now();
@@ -894,8 +925,7 @@ net.on('welcome', (m) => {
     disposeCar(previewCar.group, previewCar);
     previewCar = null;
   }
-  myCar = createCar(myColor, myModel, myLook);
-  scene.add(myCar.group);
+  buildMyCar();
   const g = track.gridPose(Math.floor(Math.random() * 8));
   phys.reset(g.pos, g.yaw);
   lastIdx = g.i;
@@ -942,6 +972,8 @@ net.on('lobby', (m) => {
     }
   }
   goAt = m.goAt || 0;
+  hostId = m.host ?? null;
+  roomBots = !!m.bots;
   syncSolo();
   renderLobby();
   tryAutoReady();
@@ -1001,9 +1033,6 @@ net.on('snap', (m) => {
     r.m = s.m || 0;
     const prev = r.buf[r.buf.length - 1];
     if (prev && s.t <= prev.t) continue; // повтор того же места
-    // насколько обновления запаздывают: под это подстраивается задержка показа (быстро растёт, медленно спадает)
-    const lag = Math.max(0, Math.min(800, serverNow() - s.t));
-    r.late = r.late === undefined || lag > r.late ? lag : r.late + (lag - r.late) * 0.02;
     r.buf.push(s);
     if (r.buf.length > 40) r.buf.shift();
     r.prog = s.prog;
@@ -1127,25 +1156,44 @@ net.on('results', (m) => {
 
 net.on('left', (m) => removeRemote(m.id));
 net.on('full', () => {
-  $('menuErr').textContent = 'В комнате уже 14 игроков. Создай свою: «Играть с друзьями».';
-  menuBusy(false);
+  roomFail('В комнате уже 14 игроков. Создай свою.');
 });
+net.on('noRoom', () => roomFail('Нет комнаты с таким ID. Проверь цифры или создай свою.', 'codeInput'));
+net.on('needPass', () => roomFail('Комната с паролем. Впиши пароль.', 'passInput'));
+net.on('badPass', () => roomFail('Пароль не подходит.', 'passInput'));
 
+// ID и пароль одной строкой — друг впишет их в «С друзьями» → «Войти»
 $('inviteBtn').onclick = async (e) => {
-  e.currentTarget.blur();
-  const link = await inviteLink();
-  let copied = false;
+  const btn = e.currentTarget, t = btn.querySelector('span');
+  btn.blur();
+  const text = `NITRO RUSH: ID ${room}` + (roomPass ? `, пароль ${roomPass}` : '');
   try {
-    await navigator.clipboard.writeText(link);
-    copied = true;
-  } catch {}
-  const local = /^(\d+\.){3}\d+$/.test(new URL(link).hostname);
-  hud.message(
-    (copied ? 'Ссылка скопирована: ' : 'Ссылка: ') + link + (local ? ' — работает только в той же Wi-Fi сети. Для игры через интернет открой ' + ONLINE_SITE : ''),
-    9000
-  );
+    await navigator.clipboard.writeText(text);
+    t.textContent = 'Готово!';
+  } catch {
+    prompt('Отправь другу:', text);
+  }
+  setTimeout(() => (t.textContent = 'Скопировать'), 2000);
 };
-if (net.offline) $('inviteBtn').classList.add('hidden');
+// режим и машина: полиция едет на полицейской
+function buildMyCar() {
+  if (myCar) {
+    scene.remove(myCar.group);
+    disposeCar(myCar.group, myCar);
+  }
+  const model = chaseMode === 'cop' ? 'police' : myModel;
+  phys.spec = CAR_STATS[model] || PLAIN;
+  myCar = createCar(myColor, model, myLook);
+  scene.add(myCar.group);
+}
+$('roleSeg').onclick = (e) => {
+  const v = e.target.dataset.v;
+  if (!v || v === chaseMode) return;
+  chaseMode = v;
+  buildMyCar();
+  net.send({ type: 'role', value: v, model: v === 'cop' ? 'police' : myModel });
+};
+$('botsBtn').onclick = () => net.send({ type: 'bots', value: !roomBots });
 
 // ================= Возврат после обрыва связи =================
 // 15 секунд пробуем вернуться сами; всё это время на сервере машину ведёт бот
@@ -1158,7 +1206,8 @@ function endRejoin() {
   $('rejoin').classList.add('hidden');
 }
 net.on('close', async () => {
-  if (!joined || !token) return leaveGame();
+  if (!joined) return menuBusy(false); // в меню связь нужна только для списка комнат
+  if (!token) return leaveGame();
   if (!lostAt) {
     lostAt = Date.now();
     const show = () => {
@@ -1205,7 +1254,7 @@ net.on('resumed', (m) => {
 // Обновили страницу во время заезда: ключ возврата живёт в этой вкладке 15 секунд
 setInterval(() => {
   if (leaving || !joined) return;
-  if (racing && !finished && token) sessionStorage.setItem('nr_back', JSON.stringify({ token, room, name: myName, model: myModel, color: myColor, mode: chaseMode, t: Date.now() }));
+  if (racing && !finished && token) sessionStorage.setItem('nr_back', JSON.stringify({ token, room, pass: roomPass, name: myName, model: myModel, color: myColor, mode: chaseMode, t: Date.now() }));
   else sessionStorage.removeItem('nr_back');
 }, 1000);
 async function returnAfterReload() {
@@ -1216,6 +1265,7 @@ async function returnAfterReload() {
   if (!b || !b.token || Date.now() - b.t > REJOIN_MS) return;
   menuBusy(true);
   $('menuErr').textContent = 'Возвращаем в гонку…';
+  roomPass = b.pass || '';
   ({ token, room, name: myName, color: myColor, mode: chaseMode } = b);
   if (CAR_MODELS[b.model]) myModel = b.model;
   try {
@@ -1264,7 +1314,7 @@ net.on('resumeFail', () => {
   hud.setStartLights(-1);
   hud.center('');
   phase = 'lobby';
-  net.send({ type: 'join', name: myName, color: myColor, model: myModel, look: myLook, room, role: chaseMode });
+  net.send({ type: 'join', name: myName, color: myColor, model: myModel, look: myLook, room, create: /^\d{6}$/.test(room), pass: roomPass, role: chaseMode });
 });
 net.on('away', (m) => {
   if (m.id !== myId) hud.message(m.on ? `${nameOf(m.id)}: пропала связь, едет бот` : `${nameOf(m.id)} снова в игре`, 2500);
@@ -1301,13 +1351,14 @@ function syncRemotes(list) {
     if (p.id === myId) continue;
     ids.add(p.id);
     let r = remotes.get(p.id);
+    if (r && r.model !== p.model) (removeRemote(p.id), (r = null)); // сел в другую машину
     if (!r) {
       const car = createCar(p.color, p.model, p.look || {});
       car.tag = makeLabel(p.name, p.color);
       car.group.add(car.tag);
       car.group.visible = false;
       scene.add(car.group);
-      r = { car, buf: [], hint: -1, name: p.name, color: p.color, prog: -1e9, x: 0, z: 0, yaw: 0, shown: false };
+      r = { car, buf: [], hint: -1, name: p.name, color: p.color, model: p.model, prog: -1e9, x: 0, z: 0, yaw: 0, shown: false };
       remotes.set(p.id, r);
     }
     r.racing = p.racing;
@@ -1325,30 +1376,24 @@ function removeRemote(id) {
   remotes.delete(id);
 }
 
-// ссылка в комнату коротким текстом (без https://): её можно продиктовать и вписать в браузер
-let lobbyLinkFor = '';
-async function showLink(el) {
-  const want = room, l = await inviteLink();
-  if (want === room) el.textContent = l.replace(/^https?:\/\//, '');
-}
-for (const id of ['lobbyLink', 'friendLink'])
-  $(id).onclick = async () => {
-    const l = await inviteLink();
-    try {
-      await navigator.clipboard.writeText(l);
-      hud.message('Ссылка скопирована', 1500);
-    } catch {}
-  };
-
 function renderLobby() {
-  const list = $('lobbyList');
-  list.replaceChildren(
+  const friends = /^\d{6}$/.test(room) && !net.offline, inRoom = friends && phase === 'lobby', host = hostId === myId;
+  const carImg = (id) => (window.__ASSETS || {})[id + '.webp'] || `/cars/${id}.webp`;
+  $('lobbyList').replaceChildren(
     ...lobbyPlayers.map((p) => {
       const li = document.createElement('li');
       if (p.id === myId) li.className = 'me';
-      const dot = document.createElement('span');
-      dot.className = 'dot';
-      dot.style.background = p.color;
+      let pic;
+      if (inRoom) {
+        pic = new Image(208, 112);
+        pic.alt = '';
+        pic.src = carImg(CAR_MODELS[p.model] ? p.model : DEFAULT_MODEL);
+      } else {
+        pic = document.createElement('span');
+        pic.className = 'dot';
+      }
+      if (inRoom) pic.style.borderBottom = `4px solid ${p.color}`;
+      else pic.style.background = p.color;
       const name = document.createElement('span');
       name.className = 'lname';
       name.textContent = p.name + (p.id === myId ? ' (ты)' : '');
@@ -1356,33 +1401,36 @@ function renderLobby() {
       st.className = 'st';
       const roleTxt = { cop: 'полиция', runner: 'убегает' };
       if (phase === 'lobby') {
-        st.textContent = (p.ready ? 'готов' : 'ждёт') + (game === 'chase' ? ` · ${roleTxt[p.role] || 'любая роль'}` : '');
-        if (p.ready) st.classList.add('ok');
+        const isHost = p.id === hostId;
+        st.textContent = (isHost ? 'хозяин' : p.ready ? 'готов' : 'ждёт') + (game === 'chase' || (inRoom && roleTxt[p.role]) ? ` · ${roleTxt[p.role] || 'любая роль'}` : '');
+        if (p.ready || isHost) st.classList.add('ok');
       } else if (!p.racing) st.textContent = 'зритель';
       else st.textContent = game === 'chase' ? roleTxt[onlineRoles[p.id]] || 'в погоне' : 'в гонке';
-      li.append(dot, name, st);
+      li.append(pic, name, st);
       return li;
     })
   );
   const me = lobbyPlayers.find((p) => p.id === myId);
   ready = !!(me && me.ready);
   const btn = $('readyBtn');
-  // кого ждём — видно прямо на кнопке
-  const wait = lobbyPlayers.filter((p) => !p.ready && p.id !== myId).length;
-  btn.textContent = ready ? (wait ? `Ждём ещё ${wait}` : 'Отменить') : 'Готов';
-  $('lobbyTitle').textContent = room === 'SOLO' ? 'Офлайн' : isQuick(room) ? 'Общая комната' : `Комната ${room}`;
-  if (lobbyLinkFor !== room) {
-    lobbyLinkFor = room;
-    $('lobbyLink').textContent = '';
-    if (!isQuick(room) && room !== 'SOLO' && !net.offline) showLink($('lobbyLink'));
-  }
+  btn.textContent = friends && host ? 'Старт' : ready ? 'Отменить' : 'Готов';
   btn.classList.toggle('on', ready);
   btn.disabled = phase !== 'lobby';
+  $('lobbyTitle').textContent = room === 'SOLO' ? 'Офлайн' : friends ? 'Комната друзей' : 'Общая комната';
+  $('lobbyCount').textContent = friends ? `${lobbyPlayers.filter((p) => !p.bot).length} из 14` : '';
+  $('roomId').textContent = friends ? niceId(room) : '';
+  $('roomPass').textContent = roomPass || 'нет';
+  for (const b of $('roleSeg').children) b.classList.toggle('on', b.dataset.v === chaseMode);
+  $('botsBtn').textContent = `Боты: ${roomBots ? 'да' : 'нет'}`;
+  $('botsBtn').setAttribute('aria-pressed', roomBots);
+  $('botsBtn').classList.toggle('hidden', !host || lobbyPlayers.length < 2 || game === 'chase');
   lobbyHint();
   const soloBot = chase.active && !chase.online;
   const lobbyOpen = joined && !racing && phase !== 'results' && !soloBot;
   $('lobbyPanel').classList.toggle('hidden', !lobbyOpen);
+  $('lobbyPanel').classList.toggle('room', inRoom);
   document.body.classList.toggle('lobbyOpen', lobbyOpen);
+  document.body.classList.toggle('roomOpen', lobbyOpen && inRoom);
 }
 
 function lobbyHint() {
@@ -1390,7 +1438,10 @@ function lobbyHint() {
   $('lobbyHint').textContent =
     phase !== 'lobby' ? 'Идёт заезд. Следующий — сразу после него, пока можно кататься.'
       : goAt && s > 0 ? `Старт через ${s} с`
-        : 'Старт, когда все нажмут «Готов». Пока можно кататься.';
+        : hostId === null ? 'Старт, когда все нажмут «Готов». Пока можно кататься.'
+          : hostId !== myId ? 'Нажми «Готов». Заезд начнёт хозяин или сам, когда готовы все.'
+            : lobbyPlayers.length > 1 ? `Готовы: ${lobbyPlayers.filter((p) => p.ready && p.id !== myId).length} из ${lobbyPlayers.length - 1}. Можно начать сразу.`
+              : chaseMode === 'race' ? 'Скажи другу ID. Начнёшь один — поедешь с ботами.' : 'Скажи другу ID. Начнёшь один — погоня будет с ботом.';
 }
 setInterval(() => goAt && phase === 'lobby' && lobbyHint(), 250);
 
@@ -1401,7 +1452,7 @@ let physAcc = 0;
 const tmpV = new THREE.Vector3();
 
 function updateLocal(dt, now) {
-  const locked = (racing && now < startAt) || chase.lockPlayer;
+  const locked = (racing && now < startAt) || chase.lockPlayer || document.body.classList.contains('roomOpen');
   const inp = locked ? NO_INPUT : { ...readInput(), draft: computeDraft() };
   // фиксированный шаг физики: скорость машины не зависит от FPS
   physAcc += dt;
@@ -1417,7 +1468,7 @@ function updateLocal(dt, now) {
   phys.wallHit = hitMax; // удары между шагами не теряются
   phys.scrape = scrape;
   if (!phys.proj) phys.proj = track.project(phys.pos.x, phys.pos.z);
-  collideRemotes();
+  collideRemotes(dt, now, !!inp.up);
 
   // визуал машины
   const g = myCar.group;
@@ -1656,109 +1707,108 @@ function computeStandings() {
   return list;
 }
 
-// столкновения с другими машинами (каждая машина — два круга)
-function collideRemotes() {
-  // Машину друга мы видим чуть в прошлом (~0,1 с). Удар считаем там, где она сейчас: продлеваем её движение вперёд.
-  // На каждую машину — одно, самое глубокое касание, и мягкий ответ: без «телепорта» и дрожи.
-  const R = 1.05, minD = R * 2;
-  const hx = Math.sin(phys.yaw), hz = Math.cos(phys.yaw);
+// Столкновения с другими машинами. Чужая машина нарисована там же, где считается удар, — «зацепиться за воздух» нельзя.
+// Борт о борт — скользим рядом, скорость вперёд не теряется; сзади — толкаем.
+function collideRemotes(dt, now, gas) {
   for (const r of remotes.values()) {
     if (!r.shown) continue;
-    const ox = Math.sin(r.yaw), oz = Math.cos(r.yaw), lead = Math.min(0.3, (r.delay || 120) / 1000) * (r.spd || 0);
-    const cx = r.x + ox * lead, cz = r.z + oz * lead;
-    if ((cx - phys.pos.x) ** 2 + (cz - phys.pos.z) ** 2 > 36) continue;
-    let best = 0, nx = 0, nz = 0;
-    for (const a of [1.25, 0, -1.25]) {
-      for (const b of [1.25, 0, -1.25]) {
-        const dx = phys.pos.x + hx * a - (cx + ox * b), dz = phys.pos.z + hz * a - (cz + oz * b);
-        const d2 = dx * dx + dz * dz;
-        if (d2 >= minD * minD || d2 < 1e-6) continue;
-        const d = Math.sqrt(d2), push = minD - d;
-        if (push > best) (best = push), (nx = dx / d), (nz = dz / d);
-      }
+    const c = now < (r.ghostTill || 0) ? null : carContact({ x: phys.pos.x, z: phys.pos.z, yaw: phys.yaw }, r);
+    if (!c) {
+      r.touchT = Math.max(0, (r.touchT || 0) - dt * 2);
+      continue;
     }
-    if (!best) continue;
-    // расталкиваемся плавно: половину за кадр
-    const p = Math.min(best, 0.9) * 0.5;
+    const { nx, nz, depth } = c;
+    // расталкиваемся плавно, одинаково при любом FPS
+    const p = Math.min(depth, 0.9) * (1 - Math.exp(-dt * 22));
     phys.pos.x += nx * p;
     phys.pos.z += nz * p;
-    // скорость их машины вдоль удара: толкаем только то, что летит навстречу
-    const ovn = (ox * nx + oz * nz) * (r.spd || 0), vn = phys.vx * nx + phys.vz * nz - ovn;
-    const kick = Math.min(0.45, p * 0.5 + Math.max(0, -vn) * 0.015);
-    r.bx = THREE.MathUtils.clamp((r.bx || 0) - nx * kick, -0.6, 0.6);
-    r.bz = THREE.MathUtils.clamp((r.bz || 0) - nz * kick, -0.6, 0.6);
-    if (vn < 0) {
-      phys.vx -= nx * vn * 0.6;
-      phys.vz -= nz * vn * 0.6;
-      // искры там, где машины соприкоснулись
-      if (-vn > 4) sparks.emit(phys.pos.x - nx * 1.05, phys.pos.y + 0.5, phys.pos.z - nz * 1.05, phys.vx * 0.5, phys.vz * 0.5, Math.min(14, Math.round(-vn)));
-      if (-vn > 9) {
-        shake = Math.max(shake, Math.min(0.45, -vn / 40));
-        if (crashCd <= 0) {
-          engine.burst(-vn / 35);
-          crashCd = 0.35;
-        }
+    const hx = Math.sin(phys.yaw), hz = Math.cos(phys.yaw);
+    const face = hx * nx + hz * nz; // −1 — она прямо перед носом, 0 — сбоку, 1 — сзади
+    const side = Math.abs(face) < 0.7;
+    const vn = (phys.vx - r.vx) * nx + (phys.vz - r.vz) * nz;
+    const kick = Math.min(0.3, p * 0.5 + Math.max(0, -vn) * 0.012);
+    r.bx = THREE.MathUtils.clamp((r.bx || 0) - nx * kick, -0.45, 0.45);
+    r.bz = THREE.MathUtils.clamp((r.bz || 0) - nz * kick, -0.45, 0.45);
+    if (vn < 1) {
+      // гасим сближение и чуть расходимся
+      const j = vn < 0 ? -vn * (side ? 0.9 : 0.6) : 0;
+      const away = side ? (1 - Math.max(0, vn)) * Math.min(1, dt * 12) : 0;
+      phys.vx += nx * (j + away);
+      phys.vz += nz * (j + away);
+    }
+    const turn = Math.sign(hz * nx - hx * nz) || 1; // куда крутить руль, чтобы отвернуть от неё
+    if (side && face < 0) phys.yaw += turn * Math.min(1, -face * 4) * 1.3 * dt;
+    else if (face <= -0.7 && gas) {
+      // упёрлись в корму: соскальзываем в ту сторону, где до края ближе
+      phys.vx += hz * turn * 9 * dt;
+      phys.vz -= hx * turn * 9 * dt;
+    }
+    // стоим, упёршись друг в друга, — на полторы секунды машины проходят насквозь
+    r.touchT = (r.touchT || 0) + dt;
+    if (r.touchT > 0.8 && gas && Math.hypot(phys.vx, phys.vz) < 10) {
+      r.ghostTill = now + 1500;
+      r.touchT = 0;
+    }
+    // искры там, где машины соприкоснулись
+    if (-vn > 4) sparks.emit(phys.pos.x - nx * 1.05, phys.pos.y + 0.5, phys.pos.z - nz * 1.05, phys.vx * 0.5, phys.vz * 0.5, Math.min(14, Math.round(-vn)));
+    if (-vn > 9) {
+      shake = Math.max(shake, Math.min(0.45, -vn / 40));
+      if (crashCd <= 0) {
+        engine.burst(-vn / 35);
+        crashCd = 0.35;
       }
     }
   }
 }
 
-function sampleRemote(r, t) {
-  const b = r.buf;
-  if (!b.length) return null;
-  while (b.length > 2 && b[1].t <= t) b.shift();
-  const a = b[0], c = b[1];
-  const pack = (s) => ({ x: s.p[0], y: s.p[1], z: s.p[2], r: s.r, s: s.s, n: s.n, b: s.b });
-  if (!c || t <= a.t) return pack(a);
-  if (t >= c.t) {
-    // данные задержались: продолжаем движение по последней скорости (до 0,35 с), а не замираем
-    const e = pack(c), span = (c.t - a.t) / 1000, ahead = Math.min(0.35, (t - c.t) / 1000);
-    if (span > 0.005) {
-      e.x += ((c.p[0] - a.p[0]) / span) * ahead;
-      e.z += ((c.p[2] - a.p[2]) / span) * ahead;
-    }
-    return e;
-  }
-  const k = (t - a.t) / (c.t - a.t);
-  let dr = c.r - a.r;
-  dr = Math.atan2(Math.sin(dr), Math.cos(dr));
-  return {
-    x: a.p[0] + (c.p[0] - a.p[0]) * k,
-    y: a.p[1] + (c.p[1] - a.p[1]) * k,
-    z: a.p[2] + (c.p[2] - a.p[2]) * k,
-    r: a.r + dr * k,
-    s: a.s + (c.s - a.s) * k,
-    n: c.n,
-    b: c.b,
-  };
+// Где машина друга сейчас: последнее известное место плюс путь, который она проехала, пока шло сообщение
+const MAX_AHEAD = 0.5;
+function predictRemote(r, now) {
+  const b = r.buf, c = b[b.length - 1];
+  let a = c;
+  for (let i = b.length - 2; i >= 0 && c.t - a.t < 90; i--) a = b[i];
+  const span = (c.t - a.t) / 1000, ahead = Math.min(MAX_AHEAD, Math.max(0, (now - c.t) / 1000));
+  const out = { x: c.p[0], y: c.p[1], z: c.p[2], r: c.r, s: c.s, n: c.n, b: c.b, vx: 0, vz: 0 };
+  if (span < 0.02 || span > 1) return out;
+  let vx = (c.p[0] - a.p[0]) / span, vz = (c.p[2] - a.p[2]) / span;
+  if (Math.hypot(vx, vz) > 130) return out; // вернулся на трассу (R) — это не скорость
+  const w = THREE.MathUtils.clamp(Math.atan2(Math.sin(c.r - a.r), Math.cos(c.r - a.r)) / span, -2, 2);
+  // в повороте путь — дуга: поворачиваем скорость на середину пройденного угла
+  const turn = w * (span + ahead) * 0.5, cs = Math.cos(turn), sn = Math.sin(turn);
+  [vx, vz] = [vx * cs + vz * sn, vz * cs - vx * sn];
+  out.x += vx * ahead;
+  out.z += vz * ahead;
+  out.r += w * ahead;
+  if (now - c.t < 900) (out.vx = vx), (out.vz = vz);
+  return out;
 }
 
 function updateRemotes(dt, now) {
   for (const r of remotes.values()) {
     const last = r.buf[r.buf.length - 1];
-    // задержка показа подстраивается под качество связи игрока (от 0,12 до 0,6 с)
-    r.delay = Math.max(100, Math.min(800, (r.late || 0) + 70));
-    const renderT = now - r.delay;
-    const s = last && now - (r.seen || last.t) < 3000 ? sampleRemote(r, renderT) : null;
+    const s = last && now - (r.seen || last.t) < 3000 ? predictRemote(r, now) : null;
     const wasShown = r.shown;
     r.shown = !!s;
     r.car.group.visible = r.shown;
     if (!s) continue;
-    // плавно догоняем новое место; телепорт только при большом разрыве (возврат на трассу R)
+    r.vx = s.vx;
+    r.vz = s.vz;
+    // едем со скоростью друга, а ошибку предсказания убираем плавно; телепорт — только при большом разрыве (возврат R)
     const gap = Math.hypot(s.x - (r.x ?? s.x), s.z - (r.z ?? s.z));
     if (!wasShown || r.x === undefined || gap > 30) {
       r.x = s.x;
       r.z = s.z;
       r.yaw = s.r;
     } else {
-      const k = 1 - Math.exp(-dt * 14);
+      const k = 1 - Math.exp(-dt * 9), go = now - last.t < MAX_AHEAD * 1000 ? dt : 0;
+      r.x += r.vx * go;
+      r.z += r.vz * go;
       r.x += (s.x - r.x) * k;
       r.z += (s.z - r.z) * k;
       let dy = s.r - r.yaw;
       dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-      r.yaw += dy * k;
+      r.yaw += dy * (1 - Math.exp(-dt * 14));
     }
-    r.spd = s.s; // скорость друга — для удара там, где он сейчас
     s.x = r.x;
     s.z = r.z;
     s.r = r.yaw;
@@ -1767,6 +1817,8 @@ function updateRemotes(dt, now) {
     const pitch = -Math.atan(pr.slope * (Math.sin(s.r) * pr.t.x + Math.cos(s.r) * pr.t.z));
     r.bx = (r.bx || 0) * Math.exp(-dt * 4);
     r.bz = (r.bz || 0) * Math.exp(-dt * 4);
+    // высота — с дороги прямо под машиной: колёса не уходят в землю и не висят
+    s.y = pr.y - 0.3 * smoothstep(ROAD_HALF + CURB_W, ROAD_HALF + CURB_W + 1.5, Math.abs(pr.off));
     r.car.group.position.set(s.x + r.bx, s.y, s.z + r.bz);
     r.car.group.rotation.set(pitch, s.r, 0, 'YXZ');
     const camD = Math.hypot(s.x - camera.position.x, s.z - camera.position.z);

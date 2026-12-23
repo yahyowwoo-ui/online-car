@@ -9,7 +9,14 @@ class OnlineNet {
     this.heard = 0; // когда пришло последнее сообщение
   }
 
+  // уже подключаемся (список комнат и «Войти» могут нажать почти сразу) — ждём то же соединение
   connect(wait = 15000) {
+    if (this.pending) return this.pending;
+    const p = this.dial(wait).finally(() => (this.pending = null));
+    return (this.pending = p);
+  }
+
+  dial(wait) {
     return new Promise((resolve, reject) => {
       const proto = location.protocol === 'https:' ? 'wss' : 'ws';
       const ws = (this.ws = new WebSocket(`${proto}://${location.host}`));

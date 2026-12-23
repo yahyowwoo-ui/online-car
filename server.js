@@ -21,7 +21,7 @@ const RESULTS_MS = 10000;
 const FINISH_GRACE_MS = 45000;
 const MIN_RACE_MS = 60000;     // 3 круга по ~1,8 км быстрее минуты физически невозможны
 const TRACK_LEN = 1786;        // длина трассы в метрах (как на клиенте)
-const MAX_SPEED_MS = 95;       // максимум скорости с нитро и слипстримом + запас
+const MAX_SPEED_MS = 115;      // максимум скорости с нитро и слипстримом + запас
 const MAX_JUMP_M = 25;         // разрешённый «прыжок» — возврат на трассу клавишей R
 const MSG_PER_SEC = 60;        // лимит сообщений от одного игрока
 const SNAPSHOT_HZ = 20;
@@ -172,10 +172,16 @@ const cleanName = (v) =>
     .trim()
     .slice(0, 16) || 'Гонщик';
 const cleanColor = (v, fallback) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : fallback);
-const cleanRoom = (v) => {
-  const c = String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
-  return c.length >= 3 ? c : 'MAIN';
-};
+// комната друзей: ID из 6 цифр и пароль по желанию
+const isRoomId = (v) => typeof v === 'string' && /^\d{6}$/.test(v);
+const cleanPass = (v) => (typeof v === 'string' ? v.trim().slice(0, 12) : '');
+const MAX_BAD_PASS = 6; // столько неверных попыток входа на одно соединение
+function freeRoomId() {
+  let id;
+  do id = String(crypto.randomInt(100000, 1000000));
+  while (rooms.has(id));
+  return id;
+}
 
 // внешний вид машины: цвет кузова, номер и флаг — те же правила, что в public/js/plates.js
 const REGIONS = ['01', '02', '03', '04', '05', '06', '07', '08', '09'];
@@ -202,7 +208,7 @@ function cleanLook(v) {
 function getRoom(code) {
   let r = rooms.get(code);
   if (!r) {
-    r = { code, players: new Set(), phase: 'lobby', game: 'race', startAt: 0, raceSeq: 0, finishOrder: [], graceTimer: null, chaseTimer: null, quickTimer: null, goAt: 0, bots: [], field: null, botT: 0 };
+    r = { code, players: new Set(), phase: 'lobby', game: 'race', startAt: 0, raceSeq: 0, finishOrder: [], graceTimer: null, chaseTimer: null, quickTimer: null, goAt: 0, bots: [], field: null, botT: 0, pass: '', withBots: false };
     rooms.set(code, r);
   }
   return r;
@@ -273,7 +279,7 @@ function resume(ws, token) {
   p.rejects = 0;
   if (room.field) room.field.remove(p.id);
   send(p, {
-    type: 'resumed', id: p.id, room: room.code, laps: LAPS, startAt: room.startAt, game: room.game, chaseMs: CHASE_MS,
+    type: 'resumed', id: p.id, room: room.code, pass: room.pass, laps: LAPS, startAt: room.startAt, game: room.game, chaseMs: CHASE_MS,
     roles: Object.fromEntries(joinedPlayers(room).filter((x) => x.racing).map((x) => [x.id, x.gameRole])), serverTime: Date.now(), phase: room.phase, racing: p.racing, finished: p.finished, place: p.place, time: p.time,
     state: p.state, caught: joinedPlayers(room).filter((x) => x.caught).map((x) => x.id),
   });
@@ -326,6 +332,9 @@ function broadcast(room, msg) {
   for (const p of room.players) if (p.joined && p.ws.readyState === 1) p.ws.send(data);
 }
 
+// хозяин комнаты — кто пришёл первым; ушёл — следующий
+const hostOf = (room) => (isQuick(room.code) ? null : joinedPlayers(room)[0]);
+
 function lobbyInfo(room) {
   return {
     type: 'lobby',
@@ -333,6 +342,8 @@ function lobbyInfo(room) {
     phase: room.phase,
     startAt: room.startAt,
     goAt: room.goAt,
+    host: hostOf(room)?.id,
+    bots: room.withBots,
     laps: LAPS,
     game: room.phase === 'lobby' ? planRoles(joinedPlayers(room)).game : room.game,
     chaseMs: CHASE_MS,
@@ -412,7 +423,7 @@ function startCountdown(room, list = joinedPlayers(room)) {
   const slots = {};
   // свободные места в общей комнате (или если в комнате один игрок) занимают боты; они стартуют впереди
   clearBots(room);
-  const free = Bots && plan.game === 'race' && (isQuick(room.code) || list.length === 1) ? Math.max(0, Bots.GRID - list.length) : 0;
+  const free = Bots && plan.game === 'race' && (isQuick(room.code) || room.withBots || list.length === 1) ? Math.max(0, Bots.GRID - list.length) : 0;
   if (free) {
     room.bots = Bots.makeBots(free, () => nextId++);
     room.bots.forEach((b, i) => (b.slot = slots[b.id] = i));
@@ -520,8 +531,21 @@ function handle(p, m) {
   switch (m.type) {
     case 'join': {
       if (p.joined) return;
-      const code = cleanRoom(m.room);
-      const r = code === 'MAIN' ? quickRoom() : getRoom(code);
+      let r;
+      if (m.create) {
+        // новая комната; с ID — та же комната заново (сервер перезапустился, пока друзья играли)
+        const id = isRoomId(m.room) ? m.room : freeRoomId(), isNew = !rooms.has(id);
+        r = getRoom(id);
+        if (isNew) r.pass = cleanPass(m.pass);
+      } else if (m.room === undefined || m.room === 'MAIN') r = quickRoom();
+      else r = isRoomId(m.room) ? rooms.get(m.room) : null;
+      const wrong = !r ? 'noRoom' : r.pass && r.pass !== cleanPass(m.pass) ? (cleanPass(m.pass) ? 'badPass' : 'needPass') : '';
+      if (wrong) {
+        send(p, { type: wrong });
+        // перебор ID и паролей: после нескольких ошибок соединение закрываем
+        if (wrong !== 'needPass' && (p.bad = (p.bad || 0) + 1) >= MAX_BAD_PASS) p.ws.close(1008, 'Слишком много попыток');
+        return;
+      }
       if (joinedPlayers(r).length >= MAX_PLAYERS) {
         send(p, { type: 'full' });
         return;
@@ -535,7 +559,7 @@ function handle(p, m) {
       p.token = crypto.randomBytes(16).toString('hex'); // по нему игрок вернётся после обрыва связи
       p.room = r;
       r.players.add(p);
-      send(p, { type: 'welcome', id: p.id, serverTime: Date.now(), laps: LAPS, room: r.code, token: p.token });
+      send(p, { type: 'welcome', id: p.id, serverTime: Date.now(), laps: LAPS, room: r.code, pass: r.pass, token: p.token });
       broadcast(r, lobbyInfo(r));
       break;
     }
@@ -593,9 +617,24 @@ function handle(p, m) {
       if (counted && p.run >= LAPS * botTrack.N) finish(p);
       break;
     }
+    case 'rooms': { // список комнат друзей для экрана «Комнаты»
+      const list = [...rooms.values()].filter((r) => isRoomId(r.code) && r.players.size).slice(-40).reverse()
+        .map((r) => ({ id: r.code, host: hostOf(r)?.name || '', n: joinedPlayers(r).length, lock: !!r.pass, race: r.phase !== 'lobby' }));
+      send(p, { type: 'rooms', max: MAX_PLAYERS, list });
+      break;
+    }
+    case 'start': // хозяин начинает заезд, не дожидаясь остальных
+      if (p.joined && room.phase === 'lobby' && hostOf(room) === p) startCountdown(room);
+      break;
+    case 'bots':
+      if (!p.joined || room.phase !== 'lobby' || hostOf(room) !== p) return;
+      room.withBots = !!m.value;
+      broadcast(room, lobbyInfo(room));
+      break;
     case 'role': {
       if (!p.joined || room.phase !== 'lobby' || !ROLES.includes(m.value)) return;
       p.role = m.value;
+      if (typeof m.model === 'string' && /^[a-z0-9-]{1,24}$/.test(m.model)) p.model = m.model; // полиция садится в свою машину
       broadcast(room, lobbyInfo(room));
       break;
     }
@@ -675,7 +714,7 @@ wss.on('connection', (ws) => {
       p = back;
       return;
     }
-    if (m && typeof m.type === 'string' && (p.joined || m.type === 'join' || m.type === 'ping')) handle(p, m);
+    if (m && typeof m.type === 'string' && (p.joined || m.type === 'join' || m.type === 'ping' || m.type === 'rooms')) handle(p, m);
   });
   ws.on('close', () => {
     if (p.ws !== ws) return; // игрок уже вернулся с новым соединением

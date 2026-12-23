@@ -3,7 +3,7 @@
 // Игрок-полицейский: бот-беглец уходит по трассе, нужно держаться рядом, пока не заполнится шкала задержания.
 // Онлайн (startOnline): вместо бота — живой друг в той же комнате; итог погони решает сервер.
 import * as THREE from 'three';
-import { cornerSpeed } from './drive.js';
+import { cornerSpeed, carContact } from './drive.js';
 import { createCar, animateCar, disposeCar, makeLabel, CarPhysics, MAX_SPEED } from './car.js';
 import { randomPlate } from './plates.js';
 
@@ -336,31 +336,22 @@ export class Chase {
   // столкновение двух машин (каждая — два круга)
   collide(P) {
     const B = this.phys;
-    const R = 1.05, minD = R * 2;
-    const ph = [Math.sin(P.yaw), Math.cos(P.yaw)], bh = [Math.sin(B.yaw), Math.cos(B.yaw)];
     let impact = 0;
-    for (const a of [1.3, -1.3]) {
-      for (const b of [1.3, -1.3]) {
-        const ax = P.pos.x + ph[0] * a, az = P.pos.z + ph[1] * a;
-        const bx = B.pos.x + bh[0] * b, bz = B.pos.z + bh[1] * b;
-        const dx = ax - bx, dz = az - bz;
-        const d2 = dx * dx + dz * dz;
-        if (d2 >= minD * minD || d2 < 1e-6) continue;
-        const d = Math.sqrt(d2), nx = dx / d, nz = dz / d;
-        const push = (minD - d) / 2;
-        P.pos.x += nx * push;
-        P.pos.z += nz * push;
-        B.pos.x -= nx * push;
-        B.pos.z -= nz * push;
-        const vrel = (P.vx - B.vx) * nx + (P.vz - B.vz) * nz;
-        if (vrel < 0) {
-          const j = (-(1 + 0.3) * vrel) / 2;
-          P.vx += nx * j;
-          P.vz += nz * j;
-          B.vx -= nx * j;
-          B.vz -= nz * j;
-          impact = Math.max(impact, -vrel);
-        }
+    const c = carContact({ x: P.pos.x, z: P.pos.z, yaw: P.yaw }, { x: B.pos.x, z: B.pos.z, yaw: B.yaw });
+    if (c) {
+      const { nx, nz } = c, push = c.depth / 2;
+      P.pos.x += nx * push;
+      P.pos.z += nz * push;
+      B.pos.x -= nx * push;
+      B.pos.z -= nz * push;
+      const vrel = (P.vx - B.vx) * nx + (P.vz - B.vz) * nz;
+      if (vrel < 0) {
+        const j = (-(1 + 0.3) * vrel) / 2;
+        P.vx += nx * j;
+        P.vz += nz * j;
+        B.vx -= nx * j;
+        B.vz -= nz * j;
+        impact = -vrel;
       }
     }
     if (impact > 3 && this.hitCd <= 0) {

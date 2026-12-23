@@ -3,10 +3,10 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ROAD_HALF, CURB_W, WALL, smoothstep } from './track.js';
+import { ENGINE, GEARS, engineAccel, airDrag, nitroAccel, sideGrip } from './drive.js';
 import { attachLook, mountsFromBox, PLATE_SHARED } from './plates.js';
 
-export const MAX_SPEED = 62;   // м/с ≈ 223 км/ч
-export const NITRO_SPEED = 80; // м/с ≈ 288 км/ч
+export const MAX_SPEED = 68;   // м/с ≈ 245 км/ч (получается из drive.js: мотор против воздуха)
 
 // ---------- список машин и красок ----------
 export const CAR_MODELS = { sport: 'Комета', coupe: 'Стрела', hatch: 'Искра', sedan: 'Барс', jeep: 'Памир', bus: 'Караван', police: 'Патруль' };
@@ -229,10 +229,10 @@ export function animateCar(car, dt, speed, steerAngle, boosting, braking) {
 export const SUSPENSION = {
   stiffness: 95, // жёсткость пружины
   damping: 13, // демпфер: меньше — машина дольше раскачивается
-  pitchPerAcc: 0.0042, // рад на м/с²
-  rollPerAcc: 0.0065,
+  pitchPerAcc: 0.003, // рад на м/с²
+  rollPerAcc: 0.0021,
   maxPitch: 0.055,
-  maxRoll: 0.075,
+  maxRoll: 0.09,
 };
 function suspension(car, dt, speed) {
   const P = SUSPENSION;
@@ -247,7 +247,7 @@ function suspension(car, dt, speed) {
   // сглаживание: шаги физики и сетевые снапшоты дают «шумное» ускорение
   const k = Math.min(1, dt * 8);
   st.acc += (THREE.MathUtils.clamp(accRaw, -60, 60) - st.acc) * k;
-  st.lat += (THREE.MathUtils.clamp(latRaw, -40, 40) - st.lat) * k;
+  st.lat += (THREE.MathUtils.clamp(latRaw, -55, 55) - st.lat) * k;
   const pT = THREE.MathUtils.clamp(-st.acc * P.pitchPerAcc, -P.maxPitch * 0.7, P.maxPitch);
   const rT = THREE.MathUtils.clamp(st.lat * P.rollPerAcc, -P.maxRoll, P.maxRoll);
   // пружина с демпфером, мелкими шагами — устойчиво при любом FPS
@@ -295,7 +295,8 @@ export function makeLabel(text, color) {
 export const DRIFT = {
   boostAfter: 0.55,    // столько секунд заноса нужно для ускорения
   minSpeed: 9, // м/с — медленнее занос не держится
-  powerSpeed: 18, // м/с — с этой скорости занос можно начать «финтом»: тормоз с рулём → газ
+  powerSpeed: 18, // м/с — с этой скорости занос начинается коротким тормозом в повороте
+  tapMax: 0.45, // с — тормоз дольше этого — обычное торможение, без заноса
   grip: 7, // обычное сцепление на асфальте (чем больше, тем быстрее гасится боковое скольжение)
   gripOff: 3.5, // вне дороги
   gripHandbrake: 0.9, // на ручнике
@@ -305,13 +306,24 @@ export const DRIFT = {
   maxSlip: 0.95, // рад (~55°) — больше угол не растёт
   exitSlip: 0.1, // рад — меньше этого угла занос заканчивается
   handbrakeYaw: 1.5,
-  angle: 0.36, // рад (~21°) — угол заноса при нейтральном руле
+  angle: 0.36, // рад (~21°) — угол заноса, пока руль повёрнут внутрь
   angleSteer: 0.24, // руль в сторону заноса добавляет угол, контрруль — убирает
   angleGas: 0.08, // газ добавляет угол, без газа угол уменьшается
   angleHold: 3.2, // как быстро машина возвращается к нужному углу
   keepYaw: 0.75, // доля обычного поворота руля, которая остаётся в заносе
   carry: 0.32, // доля боковой скорости, переходящая в скорость вперёд
   regain: 3.2, // скорость восстановления сцепления, 1/с
+};
+
+// ---------- руль и вес машины ----------
+export const HANDLING = {
+  steerIn: 9,   // как быстро руль доходит до упора на малой скорости, 1/с
+  steerInFast: 5.5, // то же на максимальной — на скорости машина не дёргается
+  steerBack: 10,   // возврат руля в центр
+  yawMax: 2.2,    // рад/с — предел поворота на малой скорости
+  inertia: 13,     // инерция кузова: меньше — машина «тяжелее» входит в поворот
+  scrub: 0.16,    // сколько скорости съедает поворот на пределе шин
+  align: 0.9,     // руль отпущен — машина сама выравнивается вдоль дороги
 };
 
 // ---------- аркадная физика ----------
@@ -339,6 +351,11 @@ export class CarPhysics {
     this.charge = 0; // секунд в заносе: накопил — при отпускании получил ускорение
     this.miniT = 0;  // сколько ещё длится это ускорение
     this.grip = DRIFT.grip;
+    this.yawV = 0; // скорость поворота кузова
+    this.gear = 1;
+    this.shiftT = 0;
+    this.brakeT = 0;
+    this.kick = 0;
   }
 
   reset(pos, yaw) {
@@ -348,6 +365,8 @@ export class CarPhysics {
     this.hint = -1;
     this.driftMode = false;
     this.charge = this.miniT = 0;
+    this.yawV = this.shiftT = this.brakeT = this.kick = this.feint = this.driftT = 0;
+    this.gear = 1;
     this.grip = DRIFT.grip;
   }
 
@@ -367,44 +386,66 @@ export class CarPhysics {
     const useNitro = !!(input.nitro && input.up && !this.nitroLock && fwd > 2);
     this.miniT = input.down ? 0 : Math.max(0, this.miniT - dt);
     this.boosting = useNitro || this.miniT > 0;
-    if (useNitro) this.nitro = Math.max(0, this.nitro - 0.33 * dt);
-    else this.nitro = Math.min(1, this.nitro + (this.drifting ? 0.14 : 0.05) * dt);
+    const draft = input.draft || 0; // слипстрим за другой машиной
+    if (useNitro) this.nitro = Math.max(0, this.nitro - 0.3 * dt);
+    else this.nitro = Math.min(1, this.nitro + ((this.drifting ? 0.14 : 0.05) + draft * 0.08) * dt);
+    // включил нитро — короткий сильный толчок
+    if (useNitro && !this.wasNitro) this.kick = 0.35;
+    this.wasNitro = useNitro;
+    this.kick = Math.max(0, this.kick - dt);
 
     const absOff0 = Math.abs(pr0.off);
     this.onCurb = absOff0 > ROAD_HALF && absOff0 < ROAD_HALF + CURB_W && track.isCurb(pr0.i);
-    const draft = input.draft || 0; // слипстрим за другой машиной
-    const top = ((useNitro ? NITRO_SPEED : this.miniT > 0 ? MAX_SPEED + 9 : MAX_SPEED) + draft * 7) * (this.onRoad ? 1 : 0.6);
-    let a = 0;
-    if (input.up) a += ((this.boosting ? 38 : 24) + draft * 6) * Math.max(0.08, 1 - Math.max(0, fwd) / top);
-    if (this.miniT > 0 && fwd < top) a += 13;
-    if (this.onCurb) fwd -= fwd * 0.12 * dt;
-    if (input.down) a -= fwd > 1 ? 45 : fwd > -14 ? 15 : 0;
+
+    // коробка: на переключении тяга на миг пропадает
+    const v0 = Math.max(0, fwd);
+    if (this.gear < 6 && v0 > GEARS[this.gear]) {
+      this.gear++;
+      if (input.up) this.shiftT = ENGINE.shift;
+    } else if (this.gear > 1 && v0 < GEARS[this.gear - 1] - 2.5) this.gear--;
+    this.shiftT = Math.max(0, this.shiftT - dt);
+
+    let a = -Math.sign(fwd) * airDrag(fwd) * (1 - draft * 0.35);
+    if (input.up) {
+      a += engineAccel(v0) * (this.shiftT > 0 && !useNitro ? 0.2 : 1) + draft * 2;
+      if (fwd < 0) a += 20; // катимся назад — газ сначала останавливает
+    }
+    if (useNitro) a += nitroAccel(v0) * (this.kick > 0 ? 1.7 : 1);
+    if (this.miniT > 0) a += nitroAccel(v0 + 8) * 0.9;
+    if (input.down) a -= fwd > 1 ? ENGINE.brake : fwd > -14 ? 15 : 0;
     this.braking = !!(input.down && fwd > 1);
     fwd += a * dt;
-    const drag = (this.onRoad ? 0.015 : 0.3) + (input.up || input.down ? 0 : 0.3) + (input.handbrake ? 0.8 : 0);
+    const drag = (this.onRoad ? 0 : 0.3) + (this.onCurb ? 0.1 : 0) + (input.up || input.down ? 0 : 0.16) + (input.handbrake ? 0.75 : 0);
     fwd -= fwd * drag * dt;
-    if (fwd > top) fwd -= (fwd - top) * 1.5 * dt;
 
-    // руль
-    // руль: кнопки (−1/0/1) или плавное значение у бота
+    // руль: кнопки (−1/0/1) или плавное значение у бота и на экране телефона
+    const H = HANDLING;
     const target = input.steer !== undefined ? input.steer : (input.left ? 1 : 0) - (input.right ? 1 : 0);
-    this.steer += (target - this.steer) * Math.min(1, dt * 8);
+    const fast = Math.min(1, Math.abs(fwd) / MAX_SPEED);
+    const turning = Math.abs(target) > Math.abs(this.steer) && target * this.steer >= 0;
+    const rate = turning ? H.steerIn + (H.steerInFast - H.steerIn) * fast : H.steerBack;
+    this.steer += (target - this.steer) * Math.min(1, dt * rate * (this.driftMode ? 1.5 : 1));
     const low = Math.min(1, Math.abs(fwd) / 8);
-    const high = 1 - 0.5 * Math.min(1, Math.abs(fwd) / MAX_SPEED);
-    let yawRate = this.steer * 2.3 * low * high * (fwd < 0 ? -1 : 1);
+    // быстрее, чем держат шины, повернуть нельзя: на скорости дуга шире, перед крутым поворотом надо тормозить или дрифтовать
+    const hold = sideGrip(Math.abs(fwd)) * (this.onRoad ? 1 : 0.6);
+    let yawRate = this.steer * Math.min(H.yawMax * low, hold / Math.max(1, Math.abs(fwd))) * (fwd < 0 ? -1 : 1);
     // ---- управляемый дрифт ----
     // вход: ручник на скорости или резкий руль с газом на большой скорости (перегазовка);
     // в заносе задняя ось держит меньше, газ поддерживает угол, контрруль и сброс газа выравнивают машину
     const D = DRIFT;
     const spd = Math.abs(fwd);
     const slip = Math.atan2(Math.abs(lat), Math.max(1, spd)); // угол скольжения, рад
-    // «финт»: короткое торможение с рулём, затем газ — тоже срывает машину в занос
-    if (input.down && Math.abs(this.steer) > 0.6 && spd > D.powerSpeed) this.feint = 0.5;
-    else this.feint = Math.max(0, (this.feint || 0) - dt);
+    // короткое нажатие тормоза в повороте срывает задние колёса в занос; долгое — просто тормозит
+    this.feint = Math.max(0, (this.feint || 0) - dt);
+    if (input.down) this.brakeT += dt;
+    else {
+      if (this.brakeT > 0 && this.brakeT < D.tapMax && Math.abs(this.steer) > 0.45 && spd > D.powerSpeed) this.feint = 0.3;
+      this.brakeT = 0;
+    }
     const sSigned0 = Math.atan2(-lat, Math.max(1, spd));
     if (!this.driftMode && spd > D.minSpeed && (input.handbrake || (this.feint > 0 && input.up && !input.down))) {
       this.driftMode = true;
-      this.driftDir = Math.sign(sSigned0 || this.steer) || 1; // сторона заноса фиксируется при входе
+      this.driftDir = Math.sign(Math.abs(this.steer) > 0.2 ? this.steer : sSigned0) || 1; // сторона заноса фиксируется при входе
     }
     if (this.driftMode && input.handbrake && Math.abs(sSigned0) > 0.05) this.driftDir = Math.sign(sSigned0);
     if (this.driftMode && (spd < D.minSpeed - 2 || (sSigned0 * this.driftDir < D.exitSlip && !input.handbrake && this.driftT > 0.3))) this.driftMode = false;
@@ -413,11 +454,13 @@ export class CarPhysics {
     const counter = this.driftMode && this.steer * slideSign > 0.15; // руль в сторону заноса = контрруль
     if (input.handbrake) yawRate *= D.handbrakeYaw;
     else if (this.driftMode) {
-      // угол заноса держится сам: руль в сторону заноса — угол больше, нейтраль — средний,
-      // контрруль — машина выравнивается. Газ добавляет угол, сброс газа — убирает.
+      // угол заноса держится сам: руль в сторону заноса держит угол,
+      // отпущенный руль и контрруль — машина выравнивается. Газ добавляет угол, сброс газа — убирает.
       const dir = this.driftDir; // +1 — занос влево
       const sSigned = Math.atan2(-lat, Math.max(1, Math.abs(fwd)));
-      const want = dir * Math.max(0, D.angle + D.angleSteer * this.steer * dir + (input.up ? D.angleGas : -D.angleGas));
+      // руль отпущен — угол уходит к нулю, занос заканчивается сам
+      const into = Math.min(1, Math.max(0, this.steer * dir * 2.5));
+      const want = dir * Math.max(0, (D.angle + (input.up ? D.angleGas : -D.angleGas)) * into + D.angleSteer * this.steer * dir);
       yawRate = yawRate * D.keepYaw + (want - sSigned) * D.angleHold;
     }
     let gripT = this.onRoad ? D.grip : D.gripOff;
@@ -428,14 +471,26 @@ export class CarPhysics {
     // сцепление меняется плавно — выход из заноса без рывка
     this.grip += (gripT - this.grip) * Math.min(1, dt * (gripT > this.grip ? D.regain : 12));
     const lat0 = Math.abs(lat);
-    lat *= Math.exp(-this.grip * dt);
+    // шины тянут вбок не сильнее своего предела (в заносе предел выше — он нужен, чтобы дрифт заправлял в поворот)
+    const pull = Math.min(lat0 * (1 - Math.exp(-this.grip * dt)), hold * (this.driftMode ? 1.5 : 1.15) * dt);
+    lat -= Math.sign(lat) * pull;
+    // поворот на пределе шин съедает скорость
+    if (!this.driftMode && spd > 12) fwd -= fwd * H.scrub * Math.min(1, (pull / dt / hold) ** 2) * dt;
     // в заносе часть бокового скольжения переходит в скорость вперёд — машина не «вязнет»
     if (this.driftMode && input.up && fwd > 0 && !input.handbrake) fwd += (lat0 - Math.abs(lat)) * D.carry;
 
     // скорость собираем в старых осях, поворот применяем после — так появляется занос
     this.vx = hx * fwd + rx * lat;
     this.vz = hz * fwd + rz * lat;
-    this.yaw += yawRate * dt;
+    // руль отпущен — помогаем встать вдоль дороги
+    if (!this.driftMode && target === 0 && this.onRoad && fwd > 10) {
+      let da = Math.atan2(pr0.t.x, pr0.t.z) - this.yaw;
+      da = Math.atan2(Math.sin(da), Math.cos(da));
+      if (Math.abs(da) < 0.35) yawRate += da * H.align * Math.min(1, fwd / 30);
+    }
+    // у кузова есть вес: поворот набирается и гаснет не мгновенно
+    this.yawV += (yawRate - this.yawV) * Math.min(1, dt * H.inertia);
+    this.yaw += this.yawV * dt;
     this.pos.x += this.vx * dt;
     this.pos.z += this.vz * dt;
     this.fwd = fwd;
@@ -465,10 +520,12 @@ export class CarPhysics {
       this.pos.z -= nz * push;
       const vn = this.vx * nx + this.vz * nz;
       if (vn > 0) {
-        this.vx -= nx * vn * 1.3;
-        this.vz -= nz * vn * 1.3;
-        this.vx *= 0.93;
-        this.vz *= 0.93;
+        // удар под углом: отскок и потеря скорости тем больше, чем прямее удар; вскользь — почти без потерь
+        this.vx -= nx * vn * 1.25;
+        this.vz -= nz * vn * 1.25;
+        const keep = 1 - Math.min(0.35, Math.max(0, vn - 4) * 0.014);
+        this.vx *= keep;
+        this.vz *= keep;
         this.wallHit = vn;
       }
     }
@@ -495,6 +552,14 @@ export class CarPhysics {
     }
 
     if (this.wallHit > 3) this.charge = this.miniT = 0; // удар в стену срывает дрифт
+    if (this.scrape && this.fwd > 6) {
+      // трёмся о стену: теряем немного скорости, нос отводит вдоль дороги — машина не прилипает
+      this.vx -= this.vx * 0.25 * dt;
+      this.vz -= this.vz * 0.25 * dt;
+      let da = Math.atan2(pr.t.x, pr.t.z) - this.yaw;
+      da = Math.atan2(Math.sin(da), Math.cos(da));
+      if (Math.abs(da) < 1.2) this.yaw += da * Math.min(1, dt * 4);
+    }
 
     // высота и наклон по рельефу дороги
     this.pos.y = pr.y - 0.3 * smoothstep(ROAD_HALF + CURB_W, ROAD_HALF + CURB_W + 1.5, Math.abs(pr.off));

@@ -1,6 +1,7 @@
 // Соперники-боты для обычной гонки. Один и тот же код работает на сервере (онлайн) и в офлайн-версии.
 // Бот едет по линии трассы: тормозит перед поворотами, обгоняет, подстраивается под игроков.
 import { WALL } from './track.js';
+import { engineAccel, airDrag, cornerSpeed } from './drive.js';
 
 export const GRID = 6; // столько машин на старте: свободные места занимают боты
 
@@ -27,7 +28,7 @@ export function makeBots(n, nextId) {
 // допустимая скорость в каждой точке трассы: предел поворота + запас на торможение до него
 function speedLine(track) {
   if (track.botLine) return track.botLine;
-  const N = track.N, v = track.curv.map((c) => Math.min(66, 1.98 / (Math.abs(c) + 0.0186)));
+  const N = track.N, v = track.curv.map((c) => Math.min(68, cornerSpeed(c) * 1.06));
   for (let k = 2 * N; k > 0; k--) {
     const i = k % N, j = (i + 1) % N;
     v[i] = Math.min(v[i], Math.sqrt(v[j] * v[j] + 2 * 20 * track.seg));
@@ -108,7 +109,7 @@ export class BotField {
         } else if (Math.abs(d) < 5.2 && Math.abs(side) < 3.1) want = o.off + (Math.sign(side) || 1) * 3.4; // едем рядом — держим дистанцию
       }
       want = clamp(want, -6.6, 6.6);
-      const a = c.v < vmax ? 24 * Math.max(0.1, 1 - c.v / 72) : -Math.min(30, (c.v - vmax) * 6);
+      const a = c.v < vmax ? Math.max(1, engineAccel(c.v) * 0.95 - airDrag(c.v)) : -Math.min(30, (c.v - vmax) * 6);
       c.brake = a < -6 ? 1 : 0;
       c.v = Math.max(0, c.v + a * dt);
       const vo = clamp((want - c.off) * 1.6, -1, 1) * Math.min(5, c.v * 0.2);

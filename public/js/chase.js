@@ -3,6 +3,7 @@
 // Игрок-полицейский: бот-беглец уходит по трассе, нужно держаться рядом, пока не заполнится шкала задержания.
 // Онлайн (startOnline): вместо бота — живой друг в той же комнате; итог погони решает сервер.
 import * as THREE from 'three';
+import { cornerSpeed } from './drive.js';
 import { createCar, animateCar, disposeCar, makeLabel, CarPhysics, MAX_SPEED } from './car.js';
 import { randomPlate } from './plates.js';
 
@@ -167,7 +168,7 @@ export class Chase {
     let cmax = 0;
     const look = Math.round((18 + v * 1.7) / track.seg);
     for (let j = 0; j < look; j += 3) cmax = Math.max(cmax, Math.abs(track.curv[(pr.i + j) % N]));
-    const vmax = Math.min(85, (2.3 / (cmax + 0.0186)) * 0.86 * speedMul);
+    const vmax = Math.min(85, cornerSpeed(cmax) * 0.93 * speedMul);
     const inp = { steer: clamp(ang * 2.6, -1, 1) };
     if (Math.abs(ang) > 1.6 && v > 8) inp.down = true; // смотрит не туда — сначала тормоз
     else if (v < vmax) inp.up = true;

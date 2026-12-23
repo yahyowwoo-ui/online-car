@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Track, WALL } from './track.js';
 import { World } from './world.js';
+import { GEARS } from './drive.js';
 import {
   createCar, modelsLoaded, animateCar, setCarDetail, makeLabel, disposeCar, CarPhysics, MAX_SPEED, CAR_MODELS, loadCarModels,
   PAINTS, POLICE_MODELS, CAR_SPECS, DEFAULT_MODEL, DEFAULT_PAINT, paintHex,
@@ -1427,7 +1428,8 @@ function updateLocal(dt, now) {
 
   // дым и пыль
   const hx = Math.sin(phys.yaw), hz = Math.cos(phys.yaw), rx = Math.cos(phys.yaw), rz = -Math.sin(phys.yaw);
-  const skidding = phys.drifting || (inp.handbrake && Math.abs(phys.fwd) > 8);
+  const launch = inp.up && !locked && phys.fwd > 0.5 && phys.fwd < 9; // пробуксовка на старте
+  const skidding = phys.drifting || launch || (inp.handbrake && Math.abs(phys.fwd) > 8);
   // частицы по времени и пройденному пути — одинаково при любом FPS
   const spd = Math.hypot(phys.vx, phys.vz);
   const dusty = !phys.onRoad && Math.abs(phys.fwd) > 8;
@@ -1556,12 +1558,10 @@ function updateLocal(dt, now) {
 
   // звук
   const v = Math.abs(phys.fwd);
-  const gears = [0, 12, 22, 32, 43, 54, 82];
-  let gear = 1;
-  while (gear < 6 && v > gears[gear]) gear++;
-  const rpm = 0.25 + 0.75 * THREE.MathUtils.clamp((v - gears[gear - 1]) / (gears[gear] - gears[gear - 1]), 0, 1);
+  const gear = phys.gear;
+  const rpm = 0.25 + 0.75 * THREE.MathUtils.clamp((v - GEARS[gear - 1]) / (GEARS[gear] - GEARS[gear - 1]), 0, 1);
   engine.update({
-    rpm, gear, speed: v, throttle: inp.up && !locked ? 1 : 0, boost: phys.boosting, brake: phys.braking,
+    rpm, gear, speed: v, throttle: inp.up && !locked && phys.shiftT <= 0 ? 1 : 0, boost: phys.boosting, brake: phys.braking,
     skid: skidding && phys.onRoad ? Math.min(1, v / 20) : 0, curb: phys.onCurb && v > 5, offroad: dusty,
   });
 
@@ -1788,7 +1788,7 @@ function updateRemotes(dt, now) {
   }
 }
 
-let boostFx = 0;
+let boostFx = 0, camPull = 0, camRoll = 0, camSpd = 0;
 function updateCamera(dt) {
   if (chase.cine) {
     const c = chase.cine;
@@ -1808,13 +1808,19 @@ function updateCamera(dt) {
     return;
   }
   const p = phys.pos;
-  let dy = phys.yaw - camYaw;
+  // в заносе камера смотрит больше туда, куда машина летит, — видно её борт
+  const slide = Math.abs(phys.fwd) > 8 ? THREE.MathUtils.clamp(Math.atan2(phys.lat, Math.abs(phys.fwd)), -0.7, 0.7) : 0;
+  let dy = phys.yaw + slide * 0.45 - camYaw;
   dy = Math.atan2(Math.sin(dy), Math.cos(dy));
   camYaw += dy * (1 - Math.exp(-dt * 5));
   const sp = Math.min(1.3, Math.abs(phys.fwd) / MAX_SPEED);
   const hx = Math.sin(phys.yaw), hz = Math.cos(phys.yaw);
   if (camMode === 0) {
-    const dist = 5.7 + sp * 1.2, height = 1.95 + sp * 0.3;
+    // разгон и нитро — машина чуть убегает от камеры, торможение — камера наезжает
+    const acc = dt > 0 ? THREE.MathUtils.clamp((phys.fwd - camSpd) / dt, -40, 32) : 0;
+    camSpd = phys.fwd;
+    camPull += (acc * (acc > 0 ? 0.034 : 0.022) - camPull) * (1 - Math.exp(-dt * 3.5));
+    const dist = 5.5 + sp * 0.9 + camPull, height = 1.9 + sp * 0.12;
     tmpV.set(p.x - Math.sin(camYaw) * dist, p.y + height, p.z - Math.cos(camYaw) * dist);
     // камера не уходит за отбойник и не проваливается под дорогу
     const pc = track.project(tmpV.x, tmpV.z, phys.hint);
@@ -1825,8 +1831,12 @@ function updateCamera(dt) {
       tmpV.z -= pc.s.z * k;
     }
     tmpV.y = Math.max(tmpV.y, pc.y + 1.2);
-    camera.position.lerp(tmpV, 1 - Math.exp(-dt * 12));
-    camera.lookAt(p.x + hx * 5, p.y + 1.1, p.z + hz * 5);
+    camera.position.lerp(tmpV, 1 - Math.exp(-dt * 17));
+    const lx = Math.sin(phys.yaw + slide * 0.5), lz = Math.cos(phys.yaw + slide * 0.5);
+    camera.lookAt(p.x + lx * 5, p.y + 1.1, p.z + lz * 5);
+    // лёгкий наклон горизонта в повороте
+    camRoll += (THREE.MathUtils.clamp(-phys.yawV * phys.fwd * 0.0008, -0.035, 0.035) - camRoll) * (1 - Math.exp(-dt * 4));
+    camera.rotateZ(camRoll);
   } else {
     camera.position.set(p.x + hx * 0.4, p.y + 1.45, p.z + hz * 0.4);
     camera.lookAt(p.x + hx * 20, p.y + 1.0, p.z + hz * 20);
@@ -1839,7 +1849,7 @@ function updateCamera(dt) {
     shake *= Math.exp(-dt * 7);
   } else shake = 0;
   const boostK = (boostFx += ((phys.boosting ? 1 : 0) - boostFx) * Math.min(1, dt * 5));
-  const fov = camMode ? Math.min(80, 72 + sp * 6 + boostK * 4) : 65 + sp * 10 + boostK * 7;
+  const fov = camMode ? Math.min(80, 72 + sp * 6 + boostK * 4) : 62 + sp * sp * 13 + boostK * 9;
   camera.fov += (fov - camera.fov) * Math.min(1, dt * 4);
   camera.updateProjectionMatrix();
   snapShadow(p);

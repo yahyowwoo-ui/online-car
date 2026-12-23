@@ -329,3 +329,116 @@ export class Confetti {
     this.mesh.instanceMatrix.needsUpdate = true;
   }
 }
+
+// Обломки: бамперы, зеркала, колёса. Падают, отскакивают от дороги, катятся и через несколько секунд исчезают
+export class Debris {
+  constructor(scene, max = 20) {
+    this.scene = scene;
+    this.max = max;
+    this.list = [];
+    this.m = new THREE.Matrix4();
+    this.q = new THREE.Quaternion();
+    this.one = new THREE.Vector3(1, 1, 1);
+  }
+  // piece — из pieceOf(); base — матрица машины; v — скорость куска; ground(x, z) — высота дороги
+  add(piece, base, v, ground) {
+    if (this.list.length >= this.max) this.drop(0);
+    const mesh = new THREE.Mesh(piece.geo, piece.mat);
+    mesh.matrixAutoUpdate = false;
+    mesh.frustumCulled = false;
+    this.scene.add(mesh);
+    const p = new THREE.Vector3(...piece.at).applyMatrix4(base), rot = new THREE.Quaternion().setFromRotationMatrix(base);
+    const k = piece.r > 0.2 ? 14 : 8;
+    this.list.push({ mesh, p, rot, v, c: piece.c, r: piece.r, w: new THREE.Vector3((Math.random() - 0.5) * k, (Math.random() - 0.5) * k, (Math.random() - 0.5) * k), life: 0, ground });
+  }
+  drop(i) {
+    this.scene.remove(this.list[i].mesh);
+    this.list.splice(i, 1);
+  }
+  clear() {
+    while (this.list.length) this.drop(0);
+  }
+  update(dt) {
+    for (let i = this.list.length - 1; i >= 0; i--) {
+      const d = this.list[i];
+      if ((d.life += dt) > 5) {
+        this.drop(i);
+        continue;
+      }
+      d.v.y -= 20 * dt;
+      d.p.addScaledVector(d.v, dt);
+      const g = d.ground(d.p.x, d.p.z) + d.r;
+      if (d.p.y < g) {
+        d.p.y = g;
+        d.v.y = d.v.y < -1.5 ? -d.v.y * 0.45 : 0;
+        const f = Math.exp(-dt * (d.r > 0.2 ? 0.9 : 5));
+        d.v.x *= f;
+        d.v.z *= f;
+        d.w.multiplyScalar(d.r > 0.2 ? 0.97 : 0.85);
+      }
+      const a = d.w.length() * dt;
+      if (a > 1e-5) d.rot.premultiply(this.q.setFromAxisAngle(this.m0 ? this.m0.copy(d.w).normalize() : (this.m0 = d.w.clone().normalize()), a));
+      const k = d.life > 4.4 ? Math.max(0.01, (5 - d.life) / 0.6) : 1;
+      d.mesh.matrix.compose(d.p, d.rot, this.one.setScalar(k)).multiply(this.m.makeTranslation(-d.c[0], -d.c[1], -d.c[2]));
+      d.mesh.matrixWorldNeedsUpdate = true;
+    }
+  }
+}
+
+// Взрыв: гранёные огненные шары раздуваются, темнеют и гаснут; вспышка света — без настоящей лампы
+export class Fire {
+  constructor(scene, count = 64) {
+    // грани чуть разной яркости — огонь выглядит объёмным без света
+    const geo = new THREE.IcosahedronGeometry(1, 0), col = [];
+    for (let f = 0; f < 20; f++) {
+      const k = 0.72 + ((f * 7) % 10) * 0.036;
+      for (let v = 0; v < 3; v++) col.push(k, k * (0.9 + k * 0.1), k);
+    }
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    this.mesh = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true }), count);
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.frustumCulled = false;
+    this.mesh.visible = false;
+    this.parts = Array.from({ length: count }, (_, i) => ({ p: new THREE.Vector3(), v: new THREE.Vector3(), life: 9, max: 1, size: 1, q: new THREE.Quaternion().setFromEuler(new THREE.Euler(i, i * 2, i * 3)) }));
+    this.c = new THREE.Color();
+    for (let i = 0; i < count; i++) this.mesh.setColorAt(i, this.c), this.mesh.setMatrixAt(i, ZERO);
+    this.next = 0;
+    this.m = new THREE.Matrix4();
+    this.s = new THREE.Vector3();
+    this.ramp = [0xfff6c8, 0xffc53a, 0xff7a1c, 0xb8301a, 0x3a3436].map((h) => new THREE.Color(h));
+    scene.add(this.mesh);
+  }
+  emit(x, y, z, vx, vz, n, power = 1) {
+    for (let k = 0; k < n; k++) {
+      const s = this.parts[this.next++ % this.parts.length], a = Math.random() * 6.283, r = (2 + Math.random() * 9) * power;
+      s.p.set(x, y + 0.5, z);
+      s.v.set(vx + Math.cos(a) * r, (1 + Math.random() * 9) * power, vz + Math.sin(a) * r);
+      s.life = -Math.random() * 0.08;
+      s.max = (0.5 + Math.random() * 0.9) * (0.5 + power * 0.5);
+      s.size = (0.25 + Math.random() * 0.5) * power;
+    }
+    this.mesh.visible = true;
+  }
+  update(dt) {
+    if (!this.mesh.visible) return;
+    let any = false;
+    const slow = Math.exp(-dt * 3);
+    for (let i = 0; i < this.parts.length; i++) {
+      const s = this.parts[i];
+      s.life += dt;
+      if (s.life >= s.max) {
+        this.mesh.setMatrixAt(i, ZERO);
+        continue;
+      }
+      any = true;
+      const t = Math.max(0, s.life / s.max), f = t * 3.99, j = Math.floor(f), k = s.size * Math.sin(Math.min(1, t * 1.15 + 0.15) * Math.PI) * 1.5;
+      s.p.addScaledVector(s.v, dt);
+      s.v.multiplyScalar(slow);
+      this.mesh.setColorAt(i, this.c.copy(this.ramp[j]).lerp(this.ramp[j + 1], f - j));
+      this.mesh.setMatrixAt(i, this.m.compose(s.p, s.q, this.s.setScalar(Math.max(0.01, k))));
+    }
+    this.mesh.visible = any;
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.mesh.instanceColor.needsUpdate = true;
+  }
+}

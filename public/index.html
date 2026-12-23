@@ -48,6 +48,7 @@
     <div id="speedo">
       <div><span id="speed">0</span><span class="unit">км/ч</span></div>
       <div id="nitroBar"><div id="nitroFill"></div></div>
+      <div id="hpBar" class="hidden"><i></i></div>
     </div>
     <div id="chaseHud" class="hidden">
       <div id="chRole">Ты убегаешь</div>
@@ -81,6 +82,7 @@
       <button id="inviteBtn" type="button"><svg><use href="#i-copy"/></svg><span>Скопировать</span></button>
     </div>
     <ul id="lobbyList"></ul>
+    <div class="seg" id="mapSeg"></div>
     <div id="roomSet">
       <div class="seg" id="roleSeg"><button type="button" data-v="race">Гонка</button><button type="button" data-v="runner">Я убегаю</button><button type="button" data-v="cop">Я полиция</button></div>
       <button id="botsBtn" type="button" aria-pressed="false"></button>
@@ -102,6 +104,12 @@
       </div>
     </section>
 
+    <section class="screen card" data-screen="maps" hidden>
+      <header><button type="button" class="icon back" aria-label="Назад"><svg><use href="#i-left"/></svg></button><h2>Выбери карту</h2></header>
+      <div class="body"><div id="mapCards" class="maps"></div></div>
+      <footer><button id="soloGo" type="button" class="main"><svg><use href="#i-play"/></svg>Поехали</button></footer>
+    </section>
+
     <section class="screen card" data-screen="friends" hidden>
       <header><button type="button" class="icon back" aria-label="Назад"><svg><use href="#i-left"/></svg></button><h2>Комнаты</h2></header>
       <div class="seg" id="roomSeg"><button type="button" data-v="list">Список</button><button type="button" data-v="join">По ID</button><button type="button" data-v="new">Создать</button></div>
@@ -119,7 +127,7 @@
     </section>
 
     <section class="screen card" data-screen="garage" hidden>
-      <header><button type="button" class="icon back" aria-label="Назад"><svg><use href="#i-left"/></svg></button><h2>Гараж</h2></header>
+      <header><button type="button" class="icon back" aria-label="Назад"><svg><use href="#i-left"/></svg></button><h2>Гараж</h2><span id="coins" title="Монеты за гонки"></span></header>
       <div class="body">
         <div class="pick"><button id="carPrev" type="button" class="icon" aria-label="Предыдущая машина"><svg><use href="#i-left"/></svg></button>
           <div><b id="carName"></b><span id="carSpec"></span></div>
@@ -152,7 +160,7 @@
       <p id="resWinner"></p>
       <div class="cols">
         <div id="resMe"><div id="resPos">1</div>
-          <dl><dt>Время</dt><dd id="resTime">—</dd><dt>Лучший круг</dt><dd id="resBest">—</dd></dl></div>
+          <dl><dt>Время</dt><dd id="resTime">—</dd><dt>Лучший круг</dt><dd id="resBest">—</dd><dt>Монеты</dt><dd id="resCoins">—</dd></dl></div>
         <table id="resTable"></table>
       </div>
       <div class="row"><button id="againBtn" type="button" class="main big"><svg><use href="#i-reset"/></svg><span>Ещё раз</span></button><button id="menuBtn" type="button">Меню</button></div>

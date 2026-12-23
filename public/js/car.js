@@ -46,11 +46,12 @@ carMat.onBeforeCompile = (s) => {
     #endif
     #include <opaque_fragment>`);
 };
+const charMat = new THREE.MeshLambertMaterial({ vertexColors: true, color: 0x3a3532, flatShading: true });
 const brakeMat = new THREE.MeshBasicMaterial({ color: 0xff2a1c });
 const flameMat = new THREE.MeshBasicMaterial({ color: 0xffb52e });
 const unitBox = new THREE.BoxGeometry(1, 1, 1);
 const flameGeo = new THREE.ConeGeometry(0.15, 0.95, 5).rotateX(-Math.PI / 2).translate(0, 0, -0.45);
-const SHARED = new Set([carMat, brakeMat, flameMat, unitBox, flameGeo, ...PLATE_SHARED]);
+const SHARED = new Set([carMat, charMat, brakeMat, flameMat, unitBox, flameGeo, ...PLATE_SHARED]);
 
 const models = {}; // id → { body, wheel, far, R, wheels, size }
 let loaded = 0;
@@ -98,6 +99,39 @@ function paintGeo(id, part, paint) {
   painted.set(key, g);
   SHARED.add(g);
   return g;
+}
+
+// ---------- отрывные детали ----------
+// Что отлетело, хранит число-маска: детали кузова, колёса (ПЛ, ПП, ЗЛ, ЗП) и взрыв. Оно же идёт друзьям по сети.
+export const PARTS = ['front', 'rear', 'mirrorL', 'mirrorR', 'top'];
+export const WHEEL_BIT = 32, BOOM = 512;
+// кузов без отлетевших деталей: вершины общие, свой только список граней
+function brokenGeo(id, paint, mask) {
+  const P = models[id].parts || {}, off = PARTS.filter((k, i) => mask & (1 << i) && P[k]);
+  if (!off.length) return paintGeo(id, 'body', paint);
+  return subGeo(id, paint, 'no' + off.join(), (i) => !off.some((k) => i >= P[k][0] && i < P[k][0] + P[k][1]));
+}
+function subGeo(id, paint, key, keep) {
+  const full = `${id}body${paint}${key}`;
+  let g = painted.get(full);
+  if (g) return g;
+  const src = paintGeo(id, 'body', paint);
+  g = new THREE.BufferGeometry();
+  g.setIndex(new THREE.BufferAttribute(src.index.array.filter((_, i) => keep(i)), 1));
+  for (const k in src.attributes) g.setAttribute(k, src.attributes[k]);
+  g.boundingBox = src.boundingBox;
+  g.boundingSphere = src.boundingSphere;
+  painted.set(full, g);
+  SHARED.add(g);
+  return g;
+}
+// отлетевший кусок: форма и его середина в координатах машины
+export function pieceOf(car, bit) {
+  const M = models[car.model];
+  const w = bit >= WHEEL_BIT ? Math.log2(bit / WHEEL_BIT) : -1;
+  if (w >= 0) return { geo: M.wheel, mat: carMat, at: M.wheels[w], c: [0, 0, 0], r: M.R };
+  const k = PARTS[Math.log2(bit)], p = M.parts && M.parts[k];
+  return p && { geo: subGeo(car.model, car.paint(), 'only' + k, (i) => i >= p[0] && i < p[0] + p[1]), mat: carMat, at: p.slice(2), c: p.slice(2), r: 0.12 };
 }
 
 // Освобождает память видеокарты от машины, которая ушла из игры
@@ -168,7 +202,15 @@ export function createCar(color, model, look = {}) {
   });
   body.add(brake, ...flames);
 
-  const car = { group, body, shell, far, detail, wheels, brake, flames, wheelR: M.R, hubs: M.wheels, spin: 0, steerA: 0 };
+  const car = { group, body, shell, far, detail, wheels, brake, flames, wheelR: M.R, hubs: M.wheels, spin: 0, steerA: 0, model: id, lost: 0, paint: () => paint };
+  car.setLost = (mask) => {
+    if (mask === car.lost) return;
+    car.lost = mask;
+    shell.geometry = brokenGeo(id, paint, mask);
+    detail.scale.setScalar(mask & 3 ? 1e-4 : 1); // номера улетают вместе с бампером
+    shell.material = mask & BOOM ? charMat : carMat; // после взрыва — обгоревший кузов
+    placeWheels(car);
+  };
   const look2 = attachLook({ body: detail }, look, mounts(M, bb));
   car.flag = look2.flag;
   car.setPlate = look2.setPlate;
@@ -209,6 +251,7 @@ export function setCarDetail(car, dist) {
 const wm = new THREE.Matrix4(), wq = new THREE.Quaternion(), we = new THREE.Euler(0, 0, 0, 'YXZ'), wp = new THREE.Vector3(), ws = new THREE.Vector3(1, 1, 1);
 function placeWheels(car) {
   for (let i = 0; i < 4; i++) {
+    ws.setScalar(car.lost & (WHEEL_BIT << i) ? 0 : 1);
     const h = car.hubs[i], right = i % 2 === 1; // FL, FR, BL, BR; правые колёса — то же колесо, развёрнутое наружу
     we.set(right ? -car.spin : car.spin, (i < 2 ? car.steerA : 0) + (right ? Math.PI : 0), 0);
     car.wheels.setMatrixAt(i, wm.compose(wp.set(h[0], h[1], h[2]), wq.setFromEuler(we), ws));
@@ -229,7 +272,7 @@ export function animateCar(car, dt, speed, steerAngle, boosting, braking) {
       f.visible = boosting;
       if (boosting) f.scale.set(1, 1, 0.7 + Math.random() * 0.7);
     }
-    car.brake.visible = !!braking;
+    car.brake.visible = !!braking && !(car.lost & BOOM);
   }
   suspension(car, dt, speed);
   if (car.siren) {
@@ -345,6 +388,33 @@ export const HANDLING = {
 };
 
 // ---------- аркадная физика ----------
+const FALL = 24; // м/с² — сила тяжести в прыжке (аркадная: летим красиво, но недолго)
+// Высота машины над дорогой: едет по трамплину, взлетает с его края, падает и приземляется.
+// o — объект с полями y, vy, air (свой у игрока и у каждой машины на экране). Возвращает силу удара о землю.
+export function rideHeight(o, ground, ramp, dt) {
+  if (o.y === undefined || Math.abs(o.y - ground) > 14) {
+    Object.assign(o, { y: ground, vy: 0, air: 0, ramp: 0 });
+    return 0;
+  }
+  let land = 0;
+  if (o.air > 0 || (o.ramp > 0.25 && ground < o.y - 0.12)) {
+    o.air += dt;
+    o.vy -= FALL * dt;
+    o.y += o.vy * dt;
+    if (o.y <= ground) {
+      land = Math.max(0, -o.vy);
+      Object.assign(o, { y: ground, vy: 0, air: 0 });
+    }
+  } else {
+    // скорость подъёма запоминаем: с ней машина и взлетит
+    const v = (ground - o.y) / Math.max(dt, 1e-3);
+    o.vy = ramp > 0 ? o.vy + (Math.min(14, Math.max(0, v)) - o.vy) * Math.min(1, dt * 40) : 0;
+    o.y = ground;
+  }
+  o.ramp = ramp;
+  return land;
+}
+
 export class CarPhysics {
   constructor() {
     this.pos = new THREE.Vector3();
@@ -370,6 +440,9 @@ export class CarPhysics {
     this.miniT = 0;  // сколько ещё длится это ускорение
     this.grip = DRIFT.grip;
     this.yawV = 0; // скорость поворота кузова
+    this.ride = {}; // прыжок: высота, скорость падения, сколько в воздухе
+    this.land = 0;
+    this.pull = 0; // без колеса машину тянет в сторону
     this.sens = 1; // чувствительность руля из настроек: 0,5…2
     this.spec = PLAIN; // характер машины (drive.js → CAR_STATS)
     this.gear = 1;
@@ -383,6 +456,7 @@ export class CarPhysics {
     this.yaw = yaw;
     this.vx = this.vz = this.fwd = this.lat = this.steer = 0;
     this.hint = -1;
+    this.ride = {};
     this.driftMode = false;
     this.charge = this.miniT = 0;
     this.yawV = this.shiftT = this.brakeT = this.kick = this.feint = this.driftT = 0;
@@ -391,6 +465,8 @@ export class CarPhysics {
   }
 
   update(dt, input, track) {
+    const flying = this.ride.air > 0;
+    if (flying) input = { steer: 0.25 * (input.steer ?? (input.left ? 1 : 0) - (input.right ? 1 : 0)), nitro: input.nitro }; // в воздухе колёса не держат
     const hx = Math.sin(this.yaw), hz = Math.cos(this.yaw);
     const rx = Math.cos(this.yaw), rz = -Math.sin(this.yaw);
     let fwd = this.vx * hx + this.vz * hz;
@@ -436,7 +512,7 @@ export class CarPhysics {
     if (input.down) a -= fwd > 1 ? ENGINE.brake : fwd > -14 ? 15 : 0;
     this.braking = !!(input.down && fwd > 1);
     fwd += a * dt;
-    const drag = (this.onRoad ? 0 : 0.13) + (this.onCurb ? 0.1 : 0) + (input.up || input.down || useNitro ? 0 : 0.16) + (input.handbrake ? 0.75 : 0);
+    const drag = (this.onRoad ? 0 : 0.13) + (this.onCurb ? 0.1 : 0) + (input.up || input.down || useNitro || flying ? 0 : 0.16) + (input.handbrake ? 0.75 : 0);
     fwd -= fwd * drag * dt;
 
     // руль: кнопки (−1/0/1) или плавное значение у бота и на экране телефона
@@ -505,18 +581,19 @@ export class CarPhysics {
     this.vx = hx * fwd + rx * lat;
     this.vz = hz * fwd + rz * lat;
     // руль отпущен — помогаем встать вдоль дороги
-    if (!this.driftMode && target === 0 && this.onRoad && fwd > 10) {
+    if (!this.driftMode && target === 0 && !flying && this.onRoad && fwd > 10) {
       let da = Math.atan2(pr0.t.x, pr0.t.z) - this.yaw;
       da = Math.atan2(Math.sin(da), Math.cos(da));
       if (Math.abs(da) < 0.35) yawRate += da * H.align * Math.min(1, fwd / 30);
     }
     // съехал с дороги — машина сама подруливает обратно; руль игрока важнее
-    if (!this.onRoad && !this.driftMode && fwd > 1) {
+    if (!this.onRoad && !this.driftMode && !flying && fwd > 1) {
       let da = Math.atan2(pr0.t.x, pr0.t.z) - Math.sign(pr0.off) * H.returnAngle - this.yaw;
       da = Math.atan2(Math.sin(da), Math.cos(da));
       if (Math.abs(da) < 1.7) yawRate += Math.max(-0.6, Math.min(0.6, da)) * H.returnPull * (target * da < 0 ? 0.35 : 1);
     }
     // у кузова есть вес: поворот набирается и гаснет не мгновенно
+    if (this.pull && !flying) yawRate += this.pull * Math.min(1, fwd / 20);
     this.yawV += (yawRate - this.yawV) * Math.min(1, dt * H.inertia);
     this.yaw += this.yawV * dt;
     this.pos.x += this.vx * dt;
@@ -590,9 +667,15 @@ export class CarPhysics {
     }
 
     // высота и наклон по рельефу дороги
-    this.pos.y = pr.y - 0.3 * smoothstep(ROAD_HALF + CURB_W, ROAD_HALF + CURB_W + 1.5, Math.abs(pr.off));
+    const ramp = track.rampAt(pr.i, pr.along, pr.off);
+    this.ground = pr.y - 0.3 * smoothstep(ROAD_HALF + CURB_W, ROAD_HALF + CURB_W + 1.5, Math.abs(pr.off));
+    this.land = rideHeight(this.ride, this.ground + ramp, ramp, dt);
+    this.pos.y = this.ride.y;
     const hdot = Math.sin(this.yaw) * pr.t.x + Math.cos(this.yaw) * pr.t.z;
-    this.pitch = -Math.atan(pr.slope * hdot);
+    const slope = -Math.atan(pr.slope * hdot);
+    // на трамплине и в полёте нос поднимается и опускается вслед за движением
+    const tilt = ramp > 0 || flying ? -Math.atan2(this.ride.vy, Math.max(10, Math.abs(this.fwd))) : slope;
+    this.pitch += (tilt - this.pitch) * Math.min(1, dt * (ramp > 0 ? 18 : flying ? 5 : 14));
     this.proj = pr;
   }
 }

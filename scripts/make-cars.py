@@ -520,6 +520,53 @@ CARS = {
 }
 
 
+# Какие детали отлетают при ударе: каждый цельный кусок сам понимает, где он стоит
+def split(D, C, body):
+    zf, zr, bm = C['body'][0][0], C['body'][-1][0], D.bm
+    out, seen = {}, set()
+    bm.verts.index_update()
+    bm.faces.ensure_lookup_table()
+    for f0 in bm.faces:
+        if f0 in seen:
+            continue
+        isl, todo = [], [f0]
+        seen.add(f0)
+        while todo:
+            f = todo.pop()
+            isl.append(f)
+            for v in f.verts:
+                for g in v.link_faces:
+                    if g not in seen:
+                        seen.add(g)
+                        todo.append(g)
+        vs = {v for f in isl for v in f.verts}
+        c = sum((v.co for v in vs), Vector()) / len(vs)
+        x, y, z = c.x, c.z, -c.y
+        roof = at(C['body'], min(zf, max(zr, z)))[2]
+        low = 0.62 if C['R'] > 0.4 else 0.5
+        if z > zf - 0.35 and y < low:
+            k = 'front'
+        elif z < zr + 0.35 and y < low:
+            k = 'rear'
+        elif abs(x) > 0.75 and z > 0.35 and y > roof - 0.02 and y < roof + 0.4 and len(isl) < 40:
+            k = 'mirrorL' if x > 0 else 'mirrorR'
+        elif (z < -1.3 and y > roof + 0.01) or y > 1.8:
+            k = 'top'
+        else:
+            k = None
+        out.setdefault(k, []).append([([(v.index, v.co.copy()) for v in f.verts], f.material_index) for f in isl])
+    parts = {}
+    for k, isls in out.items():
+        p = body if k is None else parts.setdefault(k, Part())
+        for isl in isls:
+            b2, m = bmesh.new(), {}
+            for cos, mi in isl:
+                f = b2.faces.new([m.get(q) or m.setdefault(q, b2.verts.new(c)) for q, c in cos])
+                f.material_index = mi
+            b2.normal_update()
+            p.add(b2)
+    return parts
+
 def build(name, C):
     R, W, hub, (zf, zr) = C['R'], C['W'], C['hub'], C['axle']
     body = Part()
@@ -535,7 +582,9 @@ def build(name, C):
     for z in (zf, zr):
         w = at(C['body'], z)[3]
         arch(body, 0, R, z, R + gap - 0.008, R + gap + C.get('lip', 0.055), w - 0.12, w + 0.035, C.get('arch', 'paint'))
-    C['details'](body)
+    D = Part()
+    C['details'](D)
+    parts = split(D, C, body)
     if name != 'bus':  # дворники лежат на нижней кромке лобового стекла
         K = C['cabin']
         y0 = K['yb'][0] if isinstance(K['yb'], (list, tuple)) else K['yb']
@@ -554,7 +603,7 @@ def build(name, C):
     if name == 'police':
         far.box((0, 1.56, -0.12), (1.0, 0.13, 0.32), 'blue')
     hubs = [[x, R, z] for z in (zf, zr) for x in (hub, -hub)]
-    return body, w, far, hubs
+    return body, w, far, hubs, parts
 
 
 def lin(v):
@@ -657,17 +706,31 @@ cars = []
 for i, (name, C) in enumerate(CARS.items()):
     if only and name not in only.split(','):
         continue
-    body, w, far, hubs = build(name, C)
-    H = max(v.co.z for v in body.bm.verts)
+    body, w, far, hubs, parts = build(name, C)
+    H = max(v.co.z for p in [body, *parts.values()] for v in p.bm.verts)
     nodes = [pack(body, 'body', H), pack(w, 'wheel', H), pack(far, 'far', H)]
+    # отрывные детали дописываем в тот же кузов: рисуются одним вызовом, а отлетевшую игра просто пропускает
+    N0, info = nodes[0], {}
+    for k in sorted(parts):
+        q = pack(parts[k], 'body', H)
+        base = len(N0['pos']) // 3
+        info[k] = [len(N0['idx']), len(q['idx'])] + [round((min(q['pos'][a::3]) + max(q['pos'][a::3])) / 2, 3) for a in range(3)]
+        for key in ('pos', 'col', 'pnt', 'nrm'):
+            N0[key] += q[key]
+        N0['idx'] += [i + base for i in q['idx']]
     P = nodes[0]['pos']
     size = [round(max(P[a::3]) - min(P[a::3]), 3) for a in range(3)]
-    ex = dict(R=C['R'], wheels=hubs, size=size, **{k: C[k] for k in ('brake', 'exhaust', 'plateF', 'plateR', 'flag')})
+    print('PARTS', name, {k: v[1] // 3 for k, v in info.items()})
+    ex = dict(parts=info, R=C['R'], wheels=hubs, size=size, **{k: C[k] for k in ('brake', 'exhaust', 'plateF', 'plateR', 'flag')})
     f = os.path.join(ROOT, 'public', 'models', name + '.glb')
     write_glb(f, nodes, ex)
     print('CAR', name, 'tris', '/'.join(str(len(n['idx']) // 3) for n in nodes), 'size', size, 'KB', os.path.getsize(f) // 1024)
     X = len(cars) * 3.2
     col = (244, 244, 240) if name == 'police' else COL[i]
+    for q in parts.values():
+        me = bpy.data.meshes.new('p')
+        q.bm.to_mesh(me)
+        body.bm.from_mesh(me)
     obs = [show(body, name, (X, 0, 0), col)]
     for k, h in enumerate(hubs):
         o = show(w, name + '_wheel%d' % k, Vector((X, 0, 0)) + B(*h), col)

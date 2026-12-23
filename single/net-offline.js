@@ -58,6 +58,7 @@ export class Net {
       phase: this.phase,
       startAt: this.startAt,
       laps: LAPS,
+      map: this.map,
       players: [...(this.bots || []), { id: p.id, name: p.name, color: p.color, model: p.model, look: p.look, ready: p.ready, racing: p.racing, finished: p.finished, place: p.place, time: p.time }],
     });
   }
@@ -65,8 +66,9 @@ export class Net {
     const p = this.me;
     switch (m.type) {
       case 'join':
+        this.map = m.map || 'day';
         this.me = { id: 'me', name: m.name, color: m.color, model: m.model, look: m.look, ready: false, racing: false, finished: false, place: 0, time: null };
-        this.out({ type: 'welcome', id: 'me', serverTime: Date.now(), laps: LAPS });
+        this.out({ type: 'welcome', id: 'me', map: this.map, serverTime: Date.now(), laps: LAPS });
         this.lobby();
         break;
       case 'state':
@@ -85,7 +87,7 @@ export class Net {
         Object.assign(p, { racing: true, finished: false, place: 0, time: null });
         this.bots = makeBots(GRID - 1, () => 'b' + ++this.botId);
         this.bots.forEach((b, i) => (b.slot = i));
-        this.field = new BotField((this.track ??= new Track()), this.bots);
+        this.field = new BotField(new Track(this.map), this.bots);
         this.order = 0;
         this.out({ type: 'countdown', startAt: this.startAt, slots: { me: GRID - 1 } });
         clearInterval(this.botTimer);

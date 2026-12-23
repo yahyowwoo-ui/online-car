@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { ROAD_HALF, CURB_W, WALL, smoothstep } from './track.js';
 
 // Единая палитра мира. Меняйте цвета здесь.
-export const PAL = {
+const BASE = {
   skyTop: 0x0a6fe0, skyMid: 0x2f9cf4, skyLow: 0xa9dcf8, cloud: 0xffffff,
   road: 0x5c5f66, roadDark: 0x53565d, shoulder: 0x7b7c7e, apron: 0x84878c, pave: 0xd3d2cb, paveDark: 0xc2c2bd, line: 0xffffff, center: 0xffc61a, ink: 0x1c2230,
   red: 0xe0262e, white: 0xf7f4ec, rail: 0xc9d0d6, railDark: 0x8d97a0,
@@ -14,6 +14,20 @@ export const PAL = {
   wallA: 0xf3d58a, wallB: 0xf0b48c, wallC: 0xf6ead0, wallD: 0xe58f6c, roof: 0xb5523a, window: 0x2a7f97, frame: 0x44608c, door: 0x8a5230,
   dome: 0x16a7b5, tile: 0x1d6fb8, green: 0x2f8f4e,
 };
+// Настроение карт: своя палитра, туман и солнце. Чего нет в списке — берётся из BASE.
+export const THEMES = {
+  day: { fog: 0xa9dcf8, fogNear: 260, fogFar: 1500, sky: 0xdcecff, bounce: 0xb0ab94, hemi: 1.8, sun: 0xfff0d2, sunPower: 2.8 },
+  canyon: {
+    fog: 0xffc58f, fogNear: 200, fogFar: 1300, sky: 0xffe3c8, bounce: 0xb8794e, hemi: 1.75, sun: 0xffd9a0, sunPower: 2.9,
+    pal: {
+      skyTop: 0x3f6fc4, skyMid: 0xf59a5b, skyLow: 0xffd9a0, cloud: 0xffe6cf,
+      road: 0x62595a, roadDark: 0x594f51, shoulder: 0x8a7a70, apron: 0xa08a78, pave: 0xdcc3a2, paveDark: 0xccb08c,
+      grass: 0xdc9a56, grassDark: 0xc67f42, grassDry: 0xe8b26a, verge: 0xd99a5a, sand: 0xf0c98a, rock: 0xc4603a, rockDark: 0x9d472c, snow: 0xe28a56,
+      poplar: 0x4f8a45, poplarLight: 0x6a9d4c, pine: 0x47804a, bush: 0x8d9a4a,
+    },
+  },
+};
+export const PAL = { ...BASE };
 
 // повторяемая случайность: мир одинаковый у всех игроков
 function seeded(s) {
@@ -101,29 +115,41 @@ export class World {
   constructor(track, scene, sunDir) {
     this.track = track;
     this.sunDir = sunDir;
+    this.canyon = track.id === 'canyon';
+    this.group = new THREE.Group(); // весь мир одним узлом: при смене карты убираем целиком
+    Object.assign(PAL, BASE, THEMES[track.id].pal);
     this.rnd = seeded(20261218);
     this.mat = new THREE.MeshLambertMaterial({ vertexColors: true });
     this.chunks = Array.from({ length: CHUNKS }, () => new Builder());
     this.shade = new Builder();
     this.groundY = Math.min(...track.pts.map((p) => p.y)) - 0.6;
-    this.lake = { x: -72, z: 2, r: 92, y: this.groundY - 1.2 };
+    this.lake = this.canyon ? { x: 1e5, z: 1e5, r: 1, y: this.groundY - 1.2 } : { x: -72, z: 2, r: 92, y: this.groundY - 1.2 };
     this.taken = []; // занятые места: [x, z, радиус]
 
     this.road();
     this.rails();
     this.signs();
+    this.ramps();
+    this.tunnel();
     this.start();
     this.lamps();
     this.skidArt();
-    this.bazaar();
-    this.village();
-    this.madrasa();
-    this.rocks();
-    this.trees();
+    if (this.canyon) {
+      this.cliffs();
+      this.arches();
+      this.desert();
+    } else {
+      this.bazaar();
+      this.village();
+      this.madrasa();
+      this.rocks();
+      this.trees();
+    }
 
     const near = [...this.chunks.map((b) => b.mesh(this.mat)), this.ground()];
     for (const m of near) m.receiveShadow = true;
-    scene.add(...near, this.water(), this.mountains(), this.sky(), this.clouds());
+    this.group.add(...near, this.mountains(), this.sky(), this.clouds());
+    if (!this.canyon) this.group.add(this.water());
     // «запечённые» тени деревьев и домов: лежат на дороге, в реальном времени не считаются
     const sh = this.shade.mesh(
       new THREE.MeshBasicMaterial({
@@ -134,8 +160,114 @@ export class World {
       })
     );
     sh.renderOrder = 1;
-    scene.add(sh);
+    this.group.add(sh);
+    scene.add(this.group);
     this.chunks = this.shade = null;
+  }
+  // смена карты: убираем мир и освобождаем память видеокарты
+  dispose() {
+    this.group.removeFromParent();
+    this.group.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) o.material.dispose();
+    });
+  }
+
+  // ---------- каньон: слоистые скалы стеной вдоль дороги ----------
+  cliffs() {
+    const { N, pts } = this.track, bands = [0xb9532f, 0xd97a48, 0xc4603a, 0xe89a62, 0xa8492b, 0xd06c40], S = 4;
+    for (const sd of [-1, 1]) {
+      // высота стены в каждой точке: шум, проходы между скалами, и не лезем на соседний участок дороги
+      const H = [];
+      for (let i = 0; i < N; i += S) {
+        const p = this.v(i, sd * 58);
+        let near = 1e9;
+        for (let j = 0; j < N; j += 4) if (Math.min(Math.abs(i - j), N - Math.abs(i - j)) > 45) near = Math.min(near, (pts[j].x - p[0]) ** 2 + (pts[j].z - p[2]) ** 2);
+        const open = smoothstep(0.34, 0.5, noise(i * 0.021 + sd * 9, 3.3)), room = smoothstep(26, 44, Math.sqrt(near)), town = i < 40 || i > N - 40 ? 0 : 1;
+        const inner = smoothstep(1 / 40, 1 / 70, Math.max(0, this.track.curv[i] * sd)); // внутри крутого поворота места нет
+        const tun = this.track.under(i + 14) || this.track.under(i - 14) ? 0 : 1;
+        H.push((14 + noise(i * 0.05, sd * 5) * 26) * open * room * town * inner * tun);
+      }
+      const n = H.length;
+      const smooth = H.map((_, k) => (H[(k - 1 + n) % n] + H[k] * 2 + H[(k + 1) % n]) / 4);
+      // профиль уступами: [доля высоты, отступ от дороги]
+      const prof = [[0, 0], [0.3, 1.6], [0.34, 4.2], [0.66, 5.6], [0.7, 8.6], [1, 10], [1.02, 20], [0.4, 34], [-0.1, 40]];
+      for (let k = 0; k < n; k++) {
+        const i = k * S, j = i + S > N ? N : i + S, h0 = smooth[k], h1 = smooth[(k + 1) % n], b = this.chunk(i);
+        if (h0 < 2.5 && h1 < 2.5) continue;
+        const P = (q, a, h) => this.v(q, sd * (WALL + 4.5 + prof[a][1] + (hash2(q % N, a * 3 + sd) - 0.5) * 2.2), -1.5 + prof[a][0] * h);
+        for (let a = 0; a < prof.length - 1; a++) {
+          const A = P(i, a, h0), B = P(j, a, h1), C = P(j, a + 1, h1), D = P(i, a + 1, h0), flat = a === 1 || a === 3 || a > 4;
+          const hex = flat ? PAL.grass : bands[(a + Math.floor(h0 / 7)) % bands.length], m = 0.92 + hash2(k, a) * 0.16;
+          if (sd > 0) b.quad(A, B, C, D, hex, m);
+          else b.quad(A, D, C, B, hex, m);
+        }
+        const c = P(i, 2, h0);
+        this.taken.push([c[0], c[2], 13]);
+      }
+    }
+  }
+  // каменные арки над дорогой
+  arches() {
+    for (const i of [120, 640, 1090]) {
+      const f = this.frame(i, 0.0001), b = this.chunk(i), n = 12, R = WALL + 5;
+      const ring = (k, r, x) => {
+        const a = (k / n) * Math.PI, w = 0.9 + hash2(k, i) * 0.25;
+        return f(x * w, Math.sin(a) * (r - 4) * 0.92 - 1, Math.cos(a) * r);
+      };
+      for (let k = 0; k < n; k++) {
+        const hex = k % 2 ? PAL.rock : 0xd97a48, r1 = R + 5 + hash2(k, i) * 1.5, r2 = R + 5 + hash2(k + 1, i) * 1.5, w = 3.4;
+        b.quad(ring(k, R, -w), ring(k + 1, R, -w), ring(k + 1, r2, -w), ring(k, r1, -w), hex);
+        b.quad(ring(k, r1, w), ring(k + 1, r2, w), ring(k + 1, R, w), ring(k, R, w), hex);
+        b.quad(ring(k, r1, -w), ring(k + 1, r2, -w), ring(k + 1, r2, w), ring(k, r1, w), PAL.grass);
+        b.quad(ring(k, R, w), ring(k + 1, R, w), ring(k + 1, R, -w), ring(k, R, -w), PAL.rockDark);
+      }
+      for (const s of [-1, 1]) {
+        const c = f(0, 0, s * (R + 2));
+        this.taken.push([c[0], c[2], 7]);
+      }
+    }
+  }
+  // кактусы, сухие кусты, камни и столовые горы вдали
+  desert() {
+    const r = this.rnd, { N, cx, cz } = this.track;
+    for (let i = 0; i < N; i += 4)
+      for (const s of [-1, 1]) {
+        if (r() > 0.6) continue;
+        const off = s * (WALL + 3 + r() * r() * 60), [x, , z] = this.v(i, off), kind = r();
+        if (!this.free(x, z, 1, WALL + 1)) continue;
+        this.taken.push([x, z, 1.2]);
+        const y = this.height(x, z), b = this.chunk(i), q = r() * 6.28, cq = Math.cos(q), sq = Math.sin(q);
+        const f = (a, h, e) => [x + a * cq - e * sq, y + h, z + a * sq + e * cq];
+        if (kind < 0.45) {
+          // кактус: ствол и две руки
+          const h = 2.6 + r() * 3, g = 0x3f8a4c, d = 0x347641, col = (j, k) => (k % 2 ? g : d);
+          b.lathe(f, 6, [[0.42, -0.5], [0.46, h * 0.8], [0.3, h * 0.96], [0, h]], col);
+          for (const e of [-1, 1]) {
+            if (r() > 0.75) continue;
+            const hh = h * (0.35 + r() * 0.2), up = h * (0.25 + r() * 0.15);
+            b.box((u, v, w) => f(u, v, w), Math.min(0, e * 1.15), Math.max(0, e * 1.15), hh - 0.22, hh + 0.22, -0.22, 0.22, g);
+            b.lathe((u, v, w) => f(u + e * 1.05, v, w), 6, [[0.27, hh - 0.2], [0.29, hh + up], [0, hh + up + 0.3]], col);
+          }
+          this.shadowTree(x, z, 0.5, h);
+        } else if (kind < 0.75) {
+          const s2 = 0.5 + r() * 0.8;
+          b.lathe(f, 6, [[s2 * 0.7, -0.3], [s2 * 1.1, s2 * 0.5], [0, s2]], (j, k) => (k % 2 ? PAL.bush : 0xa88a48), 0.5);
+        } else {
+          const R = 0.8 + r() * 2.4;
+          b.lathe(f, 6, [[R, -0.6], [R * 0.9, R * 0.5], [R * 0.4, R * 1.05], [0, R * 1.1]], (j, k) => ((j + k) % 2 ? PAL.rock : PAL.rockDark), 0.5);
+        }
+      }
+    // столовые горы
+    const b = this.chunk(0), bands = [PAL.rockDark, 0xd06c40, PAL.rock, 0xe89a62, 0xb9532f];
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * 6.283 + r() * 0.3, d = 420 + r() * 260, x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d, R = 34 + r() * 46, H = 60 + r() * 80, y = this.groundY + 8;
+      const g = (u, h, e) => {
+        const m = 0.85 + noise(u * 0.06 + k, e * 0.06) * 0.35;
+        return [x + u * m, y + h, z + e * m];
+      };
+      b.lathe(g, 9, [[R * 1.7, -30], [R * 1.25, H * 0.3], [R, H * 0.36], [R * 0.96, H * 0.6], [R * 0.9, H * 0.64], [R * 0.86, H], [0, H * 1.01]], (j, q) => (j > 4 ? PAL.grass : bands[(j + (q % 2)) % 5]));
+    }
   }
 
   chunk(i) {
@@ -155,13 +287,16 @@ export class World {
     return (x, y, z) => [o[0] + zz * x + zx * z, o[1] + y, o[2] - zx * x + zz * z];
   }
   free(x, z, r, road = WALL + 3) {
-    if (Math.sqrt(this.track.nearestGlobal(x, z).bd) < road + r) return false;
+    const near = this.track.nearestGlobal(x, z);
+    if (Math.sqrt(near.bd) < road + r) return false;
+    const T = this.track.tunnel;
+    if (T.depth && near.best > T.in - 10 && near.best < T.out + 10 && near.bd < 62 * 62) return false; // над тоннелем — холм
     return this.taken.every(([a, b, q]) => (a - x) ** 2 + (b - z) ** 2 > (q + r) ** 2);
   }
   // город и крутые повороты: вместо травы у дороги — широкий асфальт и светлый тротуар
   paved(i) {
     const t = this.track, N = t.N, k = ((i % N) + N) % N;
-    if (k < 196 || k > N - 34) return true;
+    if (k > N - 34 || k < (this.canyon ? 40 : 196)) return true;
     for (let d = -24; d <= 24; d += 8) if (t.corner[(k + d + N) % N] > 0.3) return true;
     return false;
   }
@@ -182,6 +317,7 @@ export class World {
     };
     const paint = (o, seg, i) => {
       const a = Math.abs(o);
+      if (a > K && this.track.under(i)) return [a < 12.2 ? PAL.apron : seg % 2 ? PAL.pave : PAL.paveDark, 1];
       if (a > WALL) return [a > 19.5 ? PAL.grassDark : PAL.grass, 0.94 + hash2(seg, Math.sign(o) * 3) * 0.12];
       if (a > K && this.paved(i)) return a < 12.2 ? [PAL.apron, 1] : [seg % 2 ? PAL.pave : PAL.paveDark, 1];
       if (a > K) return [PAL.verge, 0.95 + hash2(seg, Math.sign(o)) * 0.1];
@@ -193,9 +329,11 @@ export class World {
     };
     const M = Math.floor(N / STEP);
     for (let s = 0; s < M; s++) {
-      const i0 = s * STEP, i1 = s === M - 1 ? N : i0 + STEP, b = this.chunk(i0);
+      const i0 = s * STEP, i1 = s === M - 1 ? N : i0 + STEP, b = this.chunk(i0), under = this.track.under(i0);
       for (let c = 0; c < cols.length - 1; c++) {
-        const o0 = cols[c], o1 = cols[c + 1], [hex, k] = paint((o0 + o1) / 2, s, i0);
+        const o0 = cols[c], o1 = cols[c + 1], [hex, k0] = paint((o0 + o1) / 2, s, i0);
+        if (under && Math.abs(o0 + o1) / 2 > WALL + 0.6) continue;
+        const k = under ? k0 * 0.5 : k0; // под землёй темнее
         b.quad(this.v(i0, o0, dy(o0, i0)), this.v(i1, o0, dy(o0, i1)), this.v(i1, o1, dy(o1, i1)), this.v(i0, o1, dy(o1, i0)), hex, k);
       }
     }
@@ -218,6 +356,94 @@ export class World {
         for (let k = 0; k < prof.length - 1; k++) face(...prof[k], ...prof[k + 1], true, hex, k % 2 ? 0.8 : 1);
         face(0.15, 0.4, 0.15, 1.03, false, PAL.railDark, 1);
         b.box(this.frame(i, o + sd * 0.25), -0.08, 0.08, -0.6, 0.95, -0.08, 0.08, PAL.railDark);
+      }
+    }
+  }
+
+  // ---------- трамплины: полосатый въезд, борта и стрелки ----------
+  ramps() {
+    for (const r of this.track.map.ramps) {
+      const t = this.track, b = this.chunk(r.i), n = 8;
+      const P = (s, x, h) => {
+        const q = r.i + s / t.seg, i = Math.floor(q), u = q - i, A = this.v(i, r.off + x, h), B = this.v(i + 1, r.off + x, h);
+        return A.map((a, k) => a + (B[k] - a) * u);
+      };
+      const H = (s) => 0.03 + r.h * (s / r.len) ** 1.25, w = r.w / 2;
+      for (let k = 0; k < n; k++) {
+        const s0 = (k / n) * r.len, s1 = ((k + 1) / n) * r.len, hex = k % 2 ? PAL.center : PAL.ink;
+        b.quad(P(s0, -w, H(s0)), P(s1, -w, H(s1)), P(s1, w, H(s1)), P(s0, w, H(s0)), k === n - 1 ? PAL.red : hex);
+        b.quad(P(s0, w, -0.1), P(s0, w, H(s0)), P(s1, w, H(s1)), P(s1, w, -0.1), PAL.red, 0.9);
+        b.quad(P(s0, -w, H(s0)), P(s0, -w, -0.1), P(s1, -w, -0.1), P(s1, -w, H(s1)), PAL.red, 0.9);
+      }
+      const e = r.len;
+      b.quad(P(e, w, -0.1), P(e, w, H(e)), P(e, -w, H(e)), P(e, -w, -0.1), PAL.railDark);
+      // белые стрелки перед въездом
+      for (const s of [-20, -13, -6])
+        for (const d of [-1, 1]) {
+          const a = P(s, 0, 0.04), c = P(s + 1.6, 0, 0.04), q = P(s - 1.8, d * w * 0.6, 0.04), z = P(s - 0.2, d * w * 0.6, 0.04);
+          if (d > 0) b.quad(a, c, z, q, PAL.white);
+          else b.quad(q, z, c, a, PAL.white);
+        }
+    }
+  }
+
+  // ---------- подземный тоннель: портал, бетонный свод, светящиеся полосы и холм сверху ----------
+  tunnel() {
+    const { in: A, out: B } = this.track.tunnel, W = WALL + 0.75, S = 3;
+    // свод изнутри: [смещение, высота]
+    const arch = [[W, -0.6], [W, 4.2], [W * 0.86, 6.4], [W * 0.55, 7.8], [0, 8.4], [-W * 0.55, 7.8], [-W * 0.86, 6.4], [-W, 4.2], [-W, -0.6]];
+    // холм снаружи: от земли у дороги до вершины над сводом
+    const hill = [[58, -9], [40, 0.5], [27, 6.5], [15, 10.6], [0, 11.8], [-15, 10.6], [-27, 6.5], [-40, 0.5], [-58, -9]];
+    const strip = (b, i, j, prof, k, hex, m, inside) => {
+      const [o0, h0] = prof[k], [o1, h1] = prof[k + 1];
+      const a = this.v(i, o0, h0), c = this.v(j, o0, h0), d = this.v(j, o1, h1), e = this.v(i, o1, h1);
+      if (inside) b.quad(a, c, d, e, hex, m);
+      else b.quad(a, e, d, c, hex, m);
+    };
+    for (let i = A; i < B; i += S) {
+      const j = Math.min(B, i + S), b = this.chunk(i), seg = (i - A) / S;
+      for (let k = 0; k < arch.length - 1; k++) strip(b, i, j, arch, k, seg % 4 === 0 ? 0x8d949f : 0x5d6675, k > 1 && k < 6 ? 0.75 : 0.9, true);
+      for (const s of [-1, 1]) {
+        // неоновые полосы на стенах и лампы на потолке
+        const glow = s > 0 ? 0xffc61a : 0x27d3ff;
+        const p = [[s * (W - 0.08), 1.5], [s * (W - 0.08), 1.8]];
+        if (s < 0) p.reverse();
+        strip(b, i, j, p, 0, glow, 2.2, true);
+        if (seg % 2 === 0) {
+          const q = [[s * 4.2 + 0.5, 7.85], [s * 4.2 - 0.5, 7.85]];
+          strip(b, i, j, q, 0, PAL.white, 2.4, true);
+        }
+      }
+      for (let k = 0; k < hill.length - 1; k++) strip(b, i, j, hill, k, hash2(seg, k) > 0.5 ? PAL.grass : PAL.grassDark, 1, false);
+    }
+    // торцы: стена портала вокруг свода и склон холма до земли
+    for (const [i, face] of [[A, false], [B, true]]) {
+      const b = this.chunk(i === A ? A : B - 1);
+      const lift = (o) => {
+        // верх стены — линия холма над этим местом
+        for (let k = 0; k < hill.length - 1; k++) if (o <= hill[k][0] && o >= hill[k + 1][0]) return hill[k + 1][1] + ((hill[k][1] - hill[k + 1][1]) * (o - hill[k + 1][0])) / (hill[k][0] - hill[k + 1][0]);
+        return -9;
+      };
+      const wall = (o0, l0, o1, l1, hex) => {
+        const q = [this.v(i, o0, l0), this.v(i, o0, lift(o0) + 0.5), this.v(i, o1, lift(o1) + 0.5), this.v(i, o1, l1)];
+        if (!face) q.reverse();
+        b.quad(...q, hex);
+      };
+      for (let k = 0; k < arch.length - 1; k++) if (arch[k][0] !== arch[k + 1][0]) wall(arch[k][0], arch[k][1], arch[k + 1][0], arch[k + 1][1], 0xb9aa95);
+      for (const s of [-1, 1]) {
+        const e = [W, 21, 27, 40, 58].map((x) => x * s);
+        for (let k = 0; k < e.length - 1; k++) {
+          const [x, y] = s > 0 ? [e[k + 1], e[k]] : [e[k], e[k + 1]];
+          wall(x, -14, y, -14, k ? PAL.rock : 0xb9aa95);
+        }
+        // красно-белая рамка у въезда
+        for (let k = 0; k < 6; k++) {
+          const y0 = -0.4 + k * 0.8, q = [this.v(i, s * (W - 0.02), y0), this.v(i, s * (W - 0.02), y0 + 0.8), this.v(i, s * (W + 0.7), y0 + 0.8), this.v(i, s * (W + 0.7), y0)];
+          const t = this.track.tan[i], d = face ? 0.06 : -0.06;
+          for (const p of q) (p[0] += t.x * d), (p[2] += t.z * d);
+          if ((s > 0) === face) q.reverse();
+          b.quad(...q, k % 2 ? PAL.white : PAL.red);
+        }
       }
     }
   }
@@ -275,6 +501,7 @@ export class World {
   lamps() {
     const H = 8.4;
     for (let i = 8, k = 0; i < this.track.N - 6; i += 22, k++) {
+      if (this.track.under(i)) continue;
       const sd = k % 2 ? 1 : -1, b = this.chunk(i), f = this.frame(i, sd * (WALL + 0.9), -0.3), c = f(0, 0, 0);
       this.taken.push([c[0], c[2], 0.5]);
       b.lathe(f, 5, [[0.16, -0.6], [0.09, H]], PAL.railDark);
@@ -662,7 +889,7 @@ export class World {
     };
     const face = (a, c, d) => {
       const y = (a[1] + c[1] + d[1]) / 3 + (hash2(a[0], c[2]) - 0.5) * 44;
-      b.tri(a, c, d, y > 205 ? PAL.snow : y > 150 ? 0x8f97ad : y > 92 ? PAL.rock : y > 62 ? 0x7d9a4a : PAL.grassDark);
+      b.tri(a, c, d, y > 205 ? PAL.snow : y > 150 ? (this.canyon ? PAL.rockDark : 0x8f97ad) : y > 92 ? PAL.rock : y > 62 ? (this.canyon ? 0xd97a48 : 0x7d9a4a) : PAL.grassDark);
     };
     for (let j = 0; j < R.length - 1; j++)
       for (let i = 0; i < n; i++) {

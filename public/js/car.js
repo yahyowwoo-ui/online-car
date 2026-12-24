@@ -62,8 +62,8 @@ const loader = new GLTFLoader();
 const phone = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 export const loadLog = []; // что пошло не так при загрузке — для подсказки игроку
 // Файл с настоящим ходом загрузки. Сеть «замерла» на STALL мс — обрываем и пробуем снова, вечного ожидания нет.
-const STALL = 12000, TRIES = 4;
-async function download(url, onPart) {
+const STALL = 25000, TRIES = 3; // на слабой сети ответ идёт до 10 секунд — раньше времени не обрываем
+export async function download(url, onPart) {
   let last;
   for (let k = 0; k < TRIES; k++) {
     const stop = new AbortController();

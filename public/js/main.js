@@ -10,7 +10,7 @@ import { Free } from './free.js';
 import { setupTone, Eye, GAIN, GOAL } from './tone.js';
 import { MOOD, setCarSky } from './nature.js';
 import { GEARS, carContact, CAR_STATS, PLAIN, figures } from './drive.js';
-import {
+import { download,
   createCar, modelsLoaded, animateCar, setCarDetail, makeLabel, disposeCar, CarPhysics, rideHeight, seat, flightPitch, pieceOf, PARTS, WHEEL_BIT, BOOM, MAX_SPEED, CAR_MODELS, loadModel, loadRest, onModel, hasModel,
   PAINTS, POLICE_MODELS, CAR_SPECS, DEFAULT_MODEL, DEFAULT_PAINT, paintHex,
 } from './car.js';
@@ -228,6 +228,9 @@ function setMap(id) {
 }
 translatePage();
 for (const b of $('langSeg').children) (b.classList.toggle('on', b.dataset.v === lang)), (b.onclick = () => setLang(b.dataset.v));
+// картинки меню ждут, пока скачается машина: на медленном интернете они отбирали у неё скорость
+let calmQ = [];
+const calm = (f) => (calmQ ? calmQ.push(f) : f());
 const hud = new Hud();
 hud.initMap(track);
 const smoke = new Smoke(scene);
@@ -1036,7 +1039,7 @@ const mapButton = (id, small) => {
   if (!small) {
     const img = new Image(320, 160), s = document.createElement('small');
     img.alt = '';
-    img.src = (window.__ASSETS || {})[id + '.webp'] || `/maps/${id}.webp`;
+    calm(() => (img.src = (window.__ASSETS || {})[id + '.webp'] || `/maps/${id}.webp`));
     s.textContent = MAPS[id].about;
     b.append(img, t, s);
   } else b.append(t);
@@ -1432,7 +1435,7 @@ for (const id of MODEL_IDS) {
   b.setAttribute('aria-label', CAR_MODELS[id]);
   img.alt = '';
   img.loading = 'lazy';
-  img.src = (window.__ASSETS || {})[id + '.webp'] || `/cars/${id}.webp`;
+  calm(() => (img.src = (window.__ASSETS || {})[id + '.webp'] || `/cars/${id}.webp`));
   b.append(img);
   b.onclick = () => pickCar(id);
   $('cars').append(b);
@@ -1474,7 +1477,13 @@ function startLoading() {
       if (/^(Загрузка|Боркун)/.test($('menuErr').textContent)) $('menuErr').textContent = '';
       showPreview();
       returnAfterReload();
-      loadRest(want);
+      // дальше по важности: карта Душанбе, картинки меню, остальные машины
+      loadDushanbe(null, download).catch(() => {}).finally(() => {
+        const q = calmQ || [];
+        calmQ = null;
+        for (const f of q) f();
+        loadRest(want);
+      });
     });
   modelsReady.catch((e) => {
     loadFail = true;
@@ -1585,7 +1594,7 @@ async function enter(code, mode, quick) {
   if ((code === 'DUSH' || (!code && roomKind === 'dushanbe') || /^\d{6}$/.test(code || '')) && !dushanbe()) {
     $('menuErr').textContent = tr('Загрузка карты Душанбе…');
     try {
-      await Promise.race([loadDushanbe(), new Promise((_, no) => setTimeout(() => no(new Error(tr('сеть не отвечает'))), 60000))]);
+      await loadDushanbe(null, download);
     } catch (e) {
       menuBusy(false);
       $('menuErr').textContent = tr`Карта Душанбе не загрузилась (${e.message}). Нажми ещё раз.`;
@@ -1662,7 +1671,7 @@ let token = '', lostAt = 0, lapDirty = false;
 let keepSolo = false;
 const soloChase = () => chase.active && !chase.online;
 net.on('welcome', (m) => {
-  if (m.map === 'dushanbe' && !dushanbe()) return loadDushanbe().then(() => net.emit('welcome', m), () => (net.quiet(), menuBusy(false), ($('menuErr').textContent = tr('Нет связи с сервером. Проверь интернет и нажми ещё раз.'))));
+  if (m.map === 'dushanbe' && !dushanbe()) return loadDushanbe(null, download).then(() => net.emit('welcome', m), () => (net.quiet(), menuBusy(false), ($('menuErr').textContent = tr('Нет связи с сервером. Проверь интернет и нажми ещё раз.'))));
   setMap(m.map);
   myId = m.id;
   token = m.token || '';
@@ -3062,3 +3071,4 @@ function frame(at = 0) {
 }
 frame();
 window.__nrReady = true; // игра запустилась — экран ошибки больше не нужен
+$('bootErr').classList.add('hidden'); // и если он успел появиться из-за медленной сети — убираем

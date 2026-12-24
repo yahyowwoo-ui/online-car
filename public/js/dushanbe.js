@@ -8,16 +8,14 @@ const lerp = (a, b, k) => a + (b - a) * k;
 const CELL = 10, HALF = 2150, W = (HALF * 2) / CELL + 1; // карта покрытия: клетки по 10 м
 export const COVER = { town: 0, park: 1, river: 2, water: 3 };
 
-let def = null;
+let def = null, wait = null;
 // файл города качаем один раз и только тем, кто туда едет
-export async function loadDushanbe(json) {
+// get — загрузчик с повторами (тот же, что у машин); второй вызов ждёт ту же загрузку
+export async function loadDushanbe(json, get) {
   if (def) return def;
-  if (!json) {
-    const r = await fetch('/maps/dushanbe.json');
-    if (!r.ok) throw new Error(`${r.status}`);
-    json = await r.json();
-  }
-  return (def = build(json));
+  if (json) return build(json);
+  wait ??= get('/maps/dushanbe.json').then((buf) => build(JSON.parse(new TextDecoder().decode(buf)))).finally(() => (wait = null));
+  return wait;
 }
 export const dushanbe = () => def;
 

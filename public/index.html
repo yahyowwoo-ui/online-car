@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="tg">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -9,8 +9,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="NITRO RUSH">
-  <title>NITRO RUSH — онлайн 3D-гонки</title>
+  <meta name="apple-mobile-web-app-title" content="TOJIKISTON RP">
+  <title>TOJIKISTON RP</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/style.css">
 </head>
@@ -38,32 +38,33 @@
   <div id="hud" class="hidden">
     <div id="raceInfo" class="hidden">
       <div id="pos"><span id="posNum">1</span><span id="posOf">/1</span></div>
-      <div id="lap">Круг <b id="lapNum">1</b>/<span id="lapTotal">3</span></div>
+      <div id="lap">Давр <b id="lapNum">1</b>/<span id="lapTotal">3</span></div>
       <div id="timer">0:00.000</div>
     </div>
     <canvas id="minimap" width="220" height="220"></canvas>
     <span id="ping" hidden></span>
-    <button id="setBtn" type="button" aria-label="Пауза и настройки"><svg><use href="#i-pause"/></svg></button>
+    <button id="setBtn" type="button" aria-label="Танаффус ва танзимот"><svg><use href="#i-pause"/></svg></button>
     <div id="lights" class="hidden"><i></i><i></i><i></i><i></i><i></i></div>
     <div id="drift" class="hidden"><small>Дрифт</small><span id="driftPts">0</span></div>
     <div id="speedo">
       <div id="tach" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
-      <div><b id="gear" aria-label="Передача">1</b><span id="speed">0</span><span class="unit">км/ч</span></div>
-      <div id="turbo" class="hidden" title="Давление турбины"><i></i></div>
+      <div><b id="gear" aria-label="Дандаи суръат">1</b><span id="speed">0</span><span class="unit">км/соат</span></div>
+      <div id="turbo" class="hidden" title="Фишори турбина"><i></i></div>
       <div id="nitroBar"><div id="nitroFill"></div></div>
       <div id="hpBar" class="hidden"><i></i></div>
     </div>
-    <div id="freeHud" class="hidden"><span id="fhClock">12:00</span><span id="fhWeather">Ясно</span><span class="c"><b id="fhCoins">0</b> монет</span></div>
+    <div id="freeHud" class="hidden"><span id="fhClock">12:00</span><span id="fhWeather">Соф</span><span class="c"><b id="fhCoins">0</b> танга</span></div>
     <button id="freeBtn" type="button" class="main hidden"><kbd>E</kbd><span></span></button>
+    <button id="footBtn" type="button" class="hidden"><kbd>G</kbd><span></span></button>
     <div id="evBox" class="hidden"><b id="evName"></b><span id="evInfo"></span></div>
     <div id="chaseHud" class="hidden">
-      <div id="chRole">Ты убегаешь</div>
+      <div id="chRole">Ту мегурезӣ</div>
       <div id="chTime">2:30</div>
-      <div id="chDist">Полиция: 0 м</div>
+      <div id="chDist">Полис: 0 м</div>
       <div id="chMeterBox" class="hidden"><div class="bar"><i id="chMeter"></i></div></div>
     </div>
     <div id="center" class="hidden"></div>
-    <div id="rejoin" class="hidden" role="alert"><b>Связь пропала</b><span id="rejoinTxt"></span></div>
+    <div id="rejoin" class="hidden" role="alert"><b>Алоқа канда шуд</b><span id="rejoinTxt"></span></div>
     <div id="msg" role="status" aria-live="polite"></div>
     <div id="touch" class="hidden">
       <div class="tl"><b data-k="KeyA"><svg><use href="#i-left"/></svg></b><b data-k="KeyD"><svg><use href="#i-right"/></svg></b></div>
@@ -74,155 +75,157 @@
         <b data-k="KeyW" class="gas"><svg><use href="#i-up"/></svg><em>Газ</em></b>
       </div>
       <div id="wheel" class="hidden" aria-label="Руль"><svg viewBox="-50 -50 100 100"><circle r="42" fill="none" stroke="currentColor" stroke-width="11"/><circle r="11" fill="currentColor"/><path d="M-40 4 L-9 2 M40 4 L9 2 M0 9 L0 40" stroke="currentColor" stroke-width="10" stroke-linecap="round"/><rect x="-5" y="-48" width="10" height="12" fill="#ffc61a"/></svg></div>
-      <b data-k="KeyR" class="rs" aria-label="Вернуть на трассу"><svg><use href="#i-reset"/></svg></b>
+      <b data-k="KeyR" class="rs" aria-label="Ба роҳ баргаштан"><svg><use href="#i-reset"/></svg></b>
       <b data-k="KeyC" class="rs cm" aria-label="Камера"><svg><use href="#i-cam"/></svg></b>
     </div>
-    <div id="help"><span><kbd>W</kbd>газ</span><span><kbd>S</kbd>тормоз</span><span><kbd>A</kbd><kbd>D</kbd>руль</span><span><kbd>Пробел</kbd>дрифт</span><span><kbd>T</kbd>нитро</span><span><kbd>R</kbd>на трассу</span></div>
+    <div id="footPad"><div id="stick" aria-label="Роҳравӣ"><i></i></div><b id="jumpBtn" aria-label="Ҷаҳидан"><svg><use href="#i-up"/></svg></b></div>
+    <div id="help"><span><kbd>W</kbd>газ</span><span><kbd>S</kbd>тормоз</span><span><kbd>A</kbd><kbd>D</kbd>руль</span><span><kbd>Фосила</kbd>дрифт</span><span><kbd>T</kbd>нитро</span><span><kbd>R</kbd>ба роҳ</span></div>
   </div>
 
   <div id="lobbyPanel" class="panel hidden">
-    <header><h3 id="lobbyTitle">Комната</h3><span id="lobbyCount"></span></header>
+    <header><h3 id="lobbyTitle">Утоқ</h3><span id="lobbyCount"></span></header>
     <div id="roomCard">
-      <div><small>ID комнаты</small><b id="roomId"></b></div>
-      <div><small>Пароль</small><b id="roomPass"></b></div>
-      <button id="inviteBtn" type="button"><svg><use href="#i-copy"/></svg><span>Скопировать</span></button>
+      <div><small>ID-и утоқ</small><b id="roomId"></b></div>
+      <div><small>Рамз</small><b id="roomPass"></b></div>
+      <button id="inviteBtn" type="button"><svg><use href="#i-copy"/></svg><span>Нусха гирифтан</span></button>
     </div>
     <ul id="lobbyList"></ul>
     <div id="roomSet">
-      <div class="seg" id="roleSeg"><button type="button" data-v="race">Гонка</button><button type="button" data-v="runner">Я убегаю</button><button type="button" data-v="cop">Я полиция</button></div>
+      <div class="seg" id="roleSeg"><button type="button" data-v="race">Пойга</button><button type="button" data-v="runner">Ман мегурезам</button><button type="button" data-v="cop">Ман полис</button></div>
       <button id="botsBtn" type="button" aria-pressed="false"></button>
     </div>
     <p id="lobbyHint" class="hint"></p>
-    <div class="row"><button id="leaveBtn" type="button">Выйти</button><button id="readyBtn" type="button" class="main">Готов</button></div>
+    <div class="row"><button id="leaveBtn" type="button">Баромадан</button><button id="readyBtn" type="button" class="main">Тайёр</button></div>
   </div>
 
   <div id="menu" class="overlay">
     <section class="screen" data-screen="home">
-      <h1>Nitro<span>Rush</span></h1>
-      <label class="nick"><span>Твой ник</span><input id="nameInput" maxlength="16" placeholder="Например, Рустам" autocomplete="off" enterkeyhint="go"></label>
-      <button id="playBtn" type="button" class="main big" disabled><svg><use href="#i-play"/></svg><span><b>Гонка</b><small>Онлайн, с людьми и ботами</small></span></button>
-      <button id="worldBtn" type="button" class="world"><svg><use href="#i-reset"/></svg><span><b>Открытый мир</b><small>Свободная езда, испытания, гаражи</small></span></button>
+      <h1>Tojikiston<span>RP</span></h1>
+      <label class="nick"><span>Номи ту</span><input id="nameInput" maxlength="16" placeholder="Масалан, Рустам" autocomplete="off" enterkeyhint="go"></label>
+      <button id="playBtn" type="button" class="main big" disabled><svg><use href="#i-play"/></svg><span><b>Пойга</b><small>Онлайн, бо одамон ва ботҳо</small></span></button>
+      <button id="worldBtn" type="button" class="world"><svg><use href="#i-reset"/></svg><span><b>Ҷаҳони озод</b><small>Гашти озод, озмоишҳо, гаражҳо</small></span></button>
       <div class="two">
-        <button id="friendsBtn" type="button" class="tile"><svg><use href="#i-users"/></svg><span><b>Комнаты</b><small>Игра с друзьями</small></span></button>
+        <button id="friendsBtn" type="button" class="tile"><svg><use href="#i-users"/></svg><span><b>Бозӣ бо дӯстон</b><small>Утоқ бо ID ва рамз</small></span></button>
         <button id="garageBtn" type="button" class="tile"><svg><use href="#i-car"/></svg><span><b>Гараж</b><small id="garageCar"></small></span></button>
-        <button id="offlineBtn" type="button"><svg><use href="#i-bolt"/></svg>Офлайн</button>
-        <button id="homeSet" type="button"><svg><use href="#i-gear"/></svg>Настройки</button>
+        <button id="offlineBtn" type="button"><svg><use href="#i-bolt"/></svg>Бе интернет</button>
+        <button id="homeSet" type="button"><svg><use href="#i-gear"/></svg>Танзимот</button>
       </div>
     </section>
 
     <section class="screen card" data-screen="maps" hidden>
-      <header><button type="button" class="icon back" aria-label="Назад"><svg><use href="#i-left"/></svg></button><h2>Выбери карту</h2></header>
+      <header><button type="button" class="icon back" aria-label="Ба қафо"><svg><use href="#i-left"/></svg></button><h2>Харитаро интихоб кун</h2></header>
       <div class="body"><div id="mapCards" class="maps"></div></div>
-      <footer><button id="soloGo" type="button" class="main"><svg><use href="#i-play"/></svg>Поехали</button></footer>
+      <footer><button id="soloGo" type="button" class="main"><svg><use href="#i-play"/></svg>Рафтем</button></footer>
     </section>
 
     <section class="screen card" data-screen="friends" hidden>
-      <header><button type="button" class="icon back" aria-label="Назад"><svg><use href="#i-left"/></svg></button><h2>Комнаты</h2></header>
-      <div class="seg" id="roomSeg"><button type="button" data-v="list">Список</button><button type="button" data-v="join">По ID</button><button type="button" data-v="new">Создать</button></div>
+      <header><button type="button" class="icon back" aria-label="Ба қафо"><svg><use href="#i-left"/></svg></button><h2>Бозӣ бо дӯстон</h2></header>
+      <div class="seg" id="roomSeg"><button type="button" data-v="list">Рӯйхат</button><button type="button" data-v="join">Бо ID</button><button type="button" data-v="new">Сохтан</button></div>
       <div class="body" id="roomsBox"><ul id="roomsList"></ul><p id="roomsHint" class="hint"></p></div>
       <div class="body idpass" id="roomForm">
-        <label class="field" id="idRow">ID комнаты
-          <input id="codeInput" class="code" maxlength="7" inputmode="numeric" placeholder="6 цифр" autocomplete="off" enterkeyhint="go">
+        <label class="field" id="idRow">ID-и утоқ
+          <input id="codeInput" class="code" maxlength="7" inputmode="numeric" placeholder="6 рақам" autocomplete="off" enterkeyhint="go">
         </label>
-        <label class="field">Пароль
+        <label class="field">Рамз
           <input id="passInput" maxlength="12" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go">
         </label>
-        <div class="field" id="kindRow">Режим<div class="seg" id="kindSeg"><button type="button" data-v="race" class="on">Гонки</button><button type="button" data-v="free">Открытый мир</button></div></div>
+        <div class="field" id="kindRow">Режим<div class="seg" id="kindSeg"><button type="button" data-v="race" class="on">Пойгаҳо</button><button type="button" data-v="free">Ҷаҳони озод</button></div></div>
         <p id="roomErr" class="err" role="alert"></p>
       </div>
       <footer><button id="friendsGo" type="button" class="main"></button></footer>
     </section>
 
     <section class="screen card" data-screen="garage" hidden>
-      <header><button type="button" class="icon back" aria-label="Назад"><svg><use href="#i-left"/></svg></button><h2>Гараж</h2><span id="coins" title="Монеты за гонки"></span></header>
-      <div class="seg" id="garTab"><button type="button" data-v="car" class="on">Машина</button><button type="button" data-v="tune">Тюнинг</button></div>
-      <div class="body" id="garTune" hidden><div id="tuneRows"></div><button id="tuneReset" type="button">Вернуть заводской вид</button></div>
+      <header><button type="button" class="icon back" aria-label="Ба қафо"><svg><use href="#i-left"/></svg></button><h2>Гараж</h2><span id="coins" title="Тангаҳо барои пойга"></span></header>
+      <div class="seg" id="garTab"><button type="button" data-v="car" class="on">Мошин</button><button type="button" data-v="tune">Тюнинг</button></div>
+      <div class="body" id="garTune" hidden><div id="tuneRows"></div><button id="tuneReset" type="button">Намуди заводӣ</button></div>
       <div class="body" id="garCar">
-        <div class="pick"><button id="carPrev" type="button" class="icon" aria-label="Предыдущая машина"><svg><use href="#i-left"/></svg></button>
+        <div class="pick"><button id="carPrev" type="button" class="icon" aria-label="Мошини пешина"><svg><use href="#i-left"/></svg></button>
           <div><b id="carName"></b><span id="carSpec"></span></div>
-          <button id="carNext" type="button" class="icon" aria-label="Следующая машина"><svg><use href="#i-right"/></svg></button></div>
+          <button id="carNext" type="button" class="icon" aria-label="Мошини баъдӣ"><svg><use href="#i-right"/></svg></button></div>
         <div id="cars" class="cars"></div>
         <dl id="stats"></dl>
-        <div class="field">Цвет <span id="paintName" class="val"></span><div id="paints" class="swatches"></div></div>
-        <div class="field">Номер
+        <div class="field">Ранг <span id="paintName" class="val"></span><div id="paints" class="swatches"></div></div>
+        <div class="field">Рақам
           <canvas id="platePreview" width="512" height="112"></canvas>
-          <div class="seg" id="plateStyle"><button type="button" data-v="tj">Таджикский</button><button type="button" data-v="custom">Свой текст</button></div>
+          <div class="seg" id="plateStyle"><button type="button" data-v="tj">Тоҷикӣ</button><button type="button" data-v="custom">Матни худӣ</button></div>
           <div id="plateTj" class="row">
-            <input id="plNum" inputmode="numeric" maxlength="4" placeholder="1234" aria-label="Цифры номера" autocomplete="off">
-            <input id="plSer" maxlength="2" placeholder="AB" aria-label="Серия (латиница)" autocomplete="off">
-            <select id="plReg" aria-label="Код региона"></select>
+            <input id="plNum" inputmode="numeric" maxlength="4" placeholder="1234" aria-label="Рақамҳои номер" autocomplete="off">
+            <input id="plSer" maxlength="2" placeholder="AB" aria-label="Силсила (лотинӣ)" autocomplete="off">
+            <select id="plReg" aria-label="Рамзи минтақа"></select>
           </div>
-          <div id="plateCustom" class="row" hidden><input id="plText" maxlength="9" placeholder="NITRO" aria-label="Текст номера" autocomplete="off"></div>
+          <div id="plateCustom" class="row" hidden><input id="plText" maxlength="9" placeholder="NITRO" aria-label="Матни рақам" autocomplete="off"></div>
         </div>
-        <div class="field">Флаг
-          <div class="seg" id="flagSel"><button type="button" data-v="wave">Флагшток</button><button type="button" data-v="emblem">Эмблема</button><button type="button" data-v="none">Нет</button></div>
+        <div class="field">Парчам
+          <div class="seg" id="flagSel"><button type="button" data-v="wave">Парчамдор</button><button type="button" data-v="emblem">Нишон</button><button type="button" data-v="none">Не</button></div>
         </div>
       </div>
-      <footer><button type="button" class="main back">Готово</button></footer>
+      <footer><button type="button" class="main back">Тайёр</button></footer>
     </section>
-    <p id="menuErr" role="alert">Загрузка…</p>
+    <p id="menuErr" role="alert">Боркунӣ…</p>
   </div>
 
   <div id="worldMap" class="hidden">
     <canvas id="wmCanvas"></canvas>
-    <div class="legend"><span style="--c:#ffc61a">Гараж</span><span style="--c:#35d07f">Заезд</span><span style="--c:#b86bff">Дрифт</span><span style="--c:#ff4d5e">Радар</span><span style="--c:#ff9a2e">Драг</span></div>
-    <p id="wmNote" role="status">Нажми на место — построю маршрут</p>
-    <div class="zoom"><button id="wmIn" type="button" aria-label="Ближе">+</button><button id="wmOut" type="button" aria-label="Дальше">−</button></div>
-    <button id="mapClose" type="button" class="main">Закрыть</button>
+    <div class="legend"><span style="--c:#ffc61a">Гараж</span><span style="--c:#35d07f">Пойга</span><span style="--c:#b86bff">Дрифт</span><span style="--c:#ff4d5e">Радар</span><span style="--c:#ff9a2e">Драг</span></div>
+    <p id="wmNote" role="status">Ба ҷой пахш кун, масир месозам</p>
+    <div class="zoom"><button id="wmIn" type="button" aria-label="Наздиктар">+</button><button id="wmOut" type="button" aria-label="Дуртар">−</button></div>
+    <button id="mapClose" type="button" class="main">Пӯшидан</button>
   </div>
 
   <div id="vote" class="overlay dim hidden">
     <div class="card">
-      <header><h2 id="voteTitle">Голосуем за карту</h2><span id="voteTime"></span></header>
+      <header><h2 id="voteTitle">Харитаро интихоб мекунем</h2><span id="voteTime"></span></header>
       <div class="body"><div id="voteCards" class="maps"></div></div>
     </div>
   </div>
 
   <div id="results" class="overlay dim hidden">
     <div class="card">
-      <h2 id="resTitle">Финиш</h2>
+      <h2 id="resTitle">Марра</h2>
       <p id="resWinner"></p>
       <div class="cols">
         <div id="resMe"><div id="resPos">1</div>
-          <dl><dt>Время</dt><dd id="resTime">—</dd><dt>Лучший круг</dt><dd id="resBest">—</dd><dt>Монеты</dt><dd id="resCoins">—</dd></dl></div>
+          <dl><dt>Вақт</dt><dd id="resTime">—</dd><dt>Даври беҳтарин</dt><dd id="resBest">—</dd><dt>Тангаҳо</dt><dd id="resCoins">—</dd></dl></div>
         <table id="resTable"></table>
       </div>
-      <div class="row"><button id="againBtn" type="button" class="main big"><svg><use href="#i-reset"/></svg><span>Ещё раз</span></button><button id="menuBtn" type="button">Меню</button></div>
+      <div class="row"><button id="againBtn" type="button" class="main big"><svg><use href="#i-reset"/></svg><span>Боз як бор</span></button><button id="menuBtn" type="button">Меню</button></div>
     </div>
   </div>
 
   <div id="settings" class="overlay dim hidden">
     <div class="card">
-      <header><h2>Настройки</h2></header>
+      <header><h2>Танзимот</h2></header>
       <div class="body">
-        <div class="field">Помощь в управлении
-          <div class="seg" id="helpSeg"><button type="button" data-v="on">Вкл</button><button type="button" data-v="off">Выкл</button></div></div>
-        <div class="field" id="ctlRow">Управление
-          <div class="seg" id="ctlSeg"><button type="button" data-v="buttons">Кнопки</button><button type="button" data-v="wheel">Руль</button></div></div>
+        <div class="field">Ёрӣ дар рондан
+          <div class="seg" id="helpSeg"><button type="button" data-v="on">Фаъол</button><button type="button" data-v="off">Хомӯш</button></div></div>
+        <div class="field" id="ctlRow">Идоракунӣ
+          <div class="seg" id="ctlSeg"><button type="button" data-v="buttons">Тугмаҳо</button><button type="button" data-v="wheel">Руль</button></div></div>
         <div class="field" id="gasRow">Газ
-          <div class="seg" id="gasSeg"><button type="button" data-v="auto">Авто</button><button type="button" data-v="manual">Кнопка</button></div></div>
-        <div class="field" id="sideRow">Поворот
-          <div class="seg" id="sideSeg"><button type="button" data-v="left">Слева</button><button type="button" data-v="right">Справа</button></div></div>
-        <div class="field" id="sensRow">Чувствительность руля <b id="sensVal" class="val"></b><input id="sens" type="range" min="0.5" max="2" step="0.1"></div>
-        <div class="field">Графика<div class="seg" id="gfxSeg"><button type="button" data-v="auto">Авто</button><button type="button" data-v="min">Минимум</button><button type="button" data-v="low">Низкая</button><button type="button" data-v="perf">Скорость</button><button type="button" data-v="mid">Средняя</button><button type="button" data-v="high">Высокая</button><button type="button" data-v="ultra">Ультра</button><button type="button" data-v="extreme">Экстрим</button></div></div>
-        <div class="field">Кадры в секунду<div class="seg" id="fpsSeg"><button type="button" data-v="0">Сколько может</button><button type="button" data-v="60">60</button><button type="button" data-v="30">30</button></div></div>
-        <div class="field">Размытие<div class="seg" id="blurSeg"><button type="button" data-v="on">Вкл</button><button type="button" data-v="off">Выкл</button></div></div>
-        <div class="field">Звук<div class="seg" id="sndSeg"><button type="button" data-v="on">Вкл</button><button type="button" data-v="off">Выкл</button></div></div>
-        <button id="fsBtn2" type="button">Полный экран</button>
+          <div class="seg" id="gasSeg"><button type="button" data-v="auto">Худкор</button><button type="button" data-v="manual">Тугма</button></div></div>
+        <div class="field" id="sideRow">Гардиш
+          <div class="seg" id="sideSeg"><button type="button" data-v="left">Чап</button><button type="button" data-v="right">Рост</button></div></div>
+        <div class="field" id="sensRow">Ҳассосияти руль <b id="sensVal" class="val"></b><input id="sens" type="range" min="0.5" max="2" step="0.1"></div>
+        <div class="field">Забон / Язык<div class="seg" id="langSeg"><button type="button" data-v="tg">Тоҷикӣ</button><button type="button" data-v="ru">Русский</button></div></div>
+        <div class="field">Графика<div class="seg" id="gfxSeg"><button type="button" data-v="auto">Худкор</button><button type="button" data-v="min">Камтарин</button><button type="button" data-v="low">Паст</button><button type="button" data-v="perf">Суръат</button><button type="button" data-v="mid">Миёна</button><button type="button" data-v="high">Баланд</button><button type="button" data-v="ultra">Ултра</button><button type="button" data-v="extreme">Экстрим</button></div></div>
+        <div class="field">Кадр дар сония<div class="seg" id="fpsSeg"><button type="button" data-v="0">Ҳадди аксар</button><button type="button" data-v="60">60</button><button type="button" data-v="30">30</button></div></div>
+        <div class="field">Хирагӣ<div class="seg" id="blurSeg"><button type="button" data-v="on">Фаъол</button><button type="button" data-v="off">Хомӯш</button></div></div>
+        <div class="field">Садо<div class="seg" id="sndSeg"><button type="button" data-v="on">Фаъол</button><button type="button" data-v="off">Хомӯш</button></div></div>
+        <button id="fsBtn2" type="button">Тамоми экран</button>
         <p class="hint" id="fsHint"></p>
       </div>
-      <footer class="row"><button id="exitBtn" type="button">Выйти в меню</button><button id="setClose" type="button" class="main">Готово</button></footer>
+      <footer class="row"><button id="exitBtn" type="button">Баромадан ба меню</button><button id="setClose" type="button" class="main">Тайёр</button></footer>
     </div>
   </div>
 
-  <div id="lost" class="overlay dim hidden"><div class="card"><h2>Связь потеряна</h2>
-    <p>Пропал интернет или сервер перезапустился.</p><button id="lostBtn" type="button" class="main"><svg><use href="#i-reset"/></svg>Переподключиться</button></div></div>
+  <div id="lost" class="overlay dim hidden"><div class="card"><h2>Алоқа гум шуд</h2>
+    <p>Интернет канда шуд ё сервер аз нав оғоз шуд.</p><button id="lostBtn" type="button" class="main"><svg><use href="#i-reset"/></svg>Аз нав пайваст шудан</button></div></div>
 
-  <div id="rotate"><svg viewBox="0 0 64 64"><rect x="20" y="6" width="24" height="42" rx="5" fill="none" stroke="currentColor" stroke-width="5"/><path d="M8 40c2 10 10 17 21 18l-4-6m4 6-7 3" fill="none" stroke="#ffc61a" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>Поверни телефон</div>
+  <div id="rotate"><svg viewBox="0 0 64 64"><rect x="20" y="6" width="24" height="42" rx="5" fill="none" stroke="currentColor" stroke-width="5"/><path d="M8 40c2 10 10 17 21 18l-4-6m4 6-7 3" fill="none" stroke="#ffc61a" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>Телефонро гардон</div>
 
-  <div id="bootErr" class="overlay dim hidden"><div class="card"><h2>Игра не запустилась</h2><p id="bootMsg"></p>
-    <p class="hint">Если ссылка открыта в WhatsApp, Telegram или Instagram: открой меню и выбери «Открыть в браузере» — Safari или Chrome.</p>
-    <div class="row"><button id="bootReload" type="button" class="main">Обновить</button><button id="bootCopy" type="button">Скопировать ссылку</button></div></div></div>
+  <div id="bootErr" class="overlay dim hidden"><div class="card"><h2>Бозӣ оғоз нашуд</h2><p id="bootMsg"></p>
+    <p class="hint">Агар дар WhatsApp, Telegram ё Instagram кушода бошӣ: менюро кушо ва «Открыть в браузере»-ро интихоб кун, Safari ё Chrome.</p>
+    <div class="row"><button id="bootReload" type="button" class="main">Нав кардан</button><button id="bootCopy" type="button">Нусхаи пайванд</button></div></div></div>
   <!-- если игра не стартовала — показываем понятную причину, а не чёрный экран -->
   <script>
     (function () {
@@ -236,17 +239,17 @@
       window.__nrBootFail = show;
       try {
         var c = document.createElement('canvas');
-        if (!(c.getContext('webgl2') || c.getContext('webgl'))) show('Этот браузер не поддерживает 3D-графику (WebGL). Открой игру в Safari или Chrome.');
-      } catch (e) { show('Этот браузер не поддерживает 3D-графику (WebGL).'); }
+        if (!(c.getContext('webgl2') || c.getContext('webgl'))) show('Ин браузер графикаи 3D (WebGL) надорад. Бозиро дар Safari ё Chrome кушо.');
+      } catch (e) { show('Ин браузер графикаи 3D (WebGL) надорад.'); }
       window.addEventListener('error', function (e) {
-        show('Ошибка запуска: ' + (e.message || 'скрипт не загрузился') + '. Попробуй обновить страницу или открыть её в Safari или Chrome.');
+        show('Хатои оғоз: ' + (e.message || 'скрипт бор нашуд') + '. Саҳифаро нав кун ё онро дар Safari ё Chrome кушо.');
       }, true);
-      setTimeout(function () { show('Игра долго загружается. Проверь интернет и обнови страницу.'); }, 25000);
+      setTimeout(function () { show('Бозӣ дер бор мешавад. Интернетро санҷ ва саҳифаро нав кун.'); }, 25000);
       document.getElementById('bootReload').onclick = function () { location.reload(); };
       document.getElementById('bootCopy').onclick = function () {
         var u = location.href;
-        if (navigator.clipboard) navigator.clipboard.writeText(u).then(function () { document.getElementById('bootCopy').textContent = 'Скопировано'; }, function () { prompt('Скопируй ссылку:', u); });
-        else prompt('Скопируй ссылку:', u);
+        if (navigator.clipboard) navigator.clipboard.writeText(u).then(function () { document.getElementById('bootCopy').textContent = 'Нусха шуд'; }, function () { prompt('Пайвандро нусха гир:', u); });
+        else prompt('Пайвандро нусха гир:', u);
       };
     })();
   </script>

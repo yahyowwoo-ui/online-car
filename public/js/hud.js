@@ -1,3 +1,4 @@
+import { tr } from './lang.js';
 // Интерфейс поверх игры: скорость, круги, позиции, мини-карта, сообщения 
 const $ = (id) => document.getElementById(id);
 
@@ -245,7 +246,7 @@ export class Hud {
   setPing(ms) {
     const e = (this.pingEl ??= $('ping'));
     e.hidden = !ms;
-    e.textContent = `${Math.round(ms)} мс`;
+    e.textContent = tr`${Math.round(ms)} мс`;
     e.classList.toggle('bad', ms > 180);
   }
 

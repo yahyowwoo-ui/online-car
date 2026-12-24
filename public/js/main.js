@@ -1,3 +1,5 @@
+import './lang-data.js';
+import { tr, lang, setLang, translatePage } from './lang.js';
 import * as THREE from 'three';
 import { Track, MAPS, MAP_IDS, useRoad } from './track.js';
 import { World, THEMES } from './world.js';
@@ -12,6 +14,7 @@ import {
   PAINTS, POLICE_MODELS, CAR_SPECS, DEFAULT_MODEL, DEFAULT_PAINT, paintHex,
 } from './car.js';
 import { gfx, setEnv, mapEnv, studioEnv, resetBake, Studio } from './paint.js';
+import { Person, Walker, outfitOf } from './walker.js';
 import { TUNE, TUNE_KEYS, COLORS, tuneIds, cleanTune } from './tune.js';
 import { cleanPlate, randomPlate, cleanFlag, drawPlate, REGIONS } from './plates.js';
 import { Net } from './net.js';
@@ -28,7 +31,7 @@ let renderer;
 try {
   renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true, powerPreference: 'high-performance' });
 } catch (e) {
-  window.__nrBootFail?.('3D-графика (WebGL) не запустилась. Включи аппаратное ускорение в настройках браузера или открой игру в другом браузере.');
+  window.__nrBootFail?.(tr('3D-графика (WebGL) не запустилась. Включи аппаратное ускорение в настройках браузера или открой игру в другом браузере.'));
   throw e;
 }
 // видеокарта «отвалилась» (память телефона, драйвер): игра продолжится сама, когда графика вернётся
@@ -187,6 +190,7 @@ applyTheme();
 // Смена карты: старый мир убираем, новый строим на его месте
 function setMap(id) {
   if (!isMap(id) || id === track.id) return;
+  stopFoot();
   free.stop();
   for (const [k, t] of envs) if (k.startsWith('bay')) (t.dispose(), envs.delete(k));
   world.dispose();
@@ -221,6 +225,8 @@ function setMap(id) {
   }
   if (!joined) showPreview();
 }
+translatePage();
+for (const b of $('langSeg').children) (b.classList.toggle('on', b.dataset.v === lang)), (b.onclick = () => setLang(b.dataset.v));
 const hud = new Hud();
 hud.initMap(track);
 const smoke = new Smoke(scene);
@@ -281,7 +287,7 @@ function onLapDone(lapMs) {
   if (lapMs > 0 && lapMs <= bestLap && ghostRec.length > 20) {
     ghostBest = ghostRec;
     if (!ghostCar) makeGhost();
-    hud.message(`Лучший круг ${fmtTime(lapMs)} — теперь с тобой едет призрак`, 2500);
+    hud.message(tr`Лучший круг ${fmtTime(lapMs)} — теперь с тобой едет призрак`, 2500);
   }
   ghostRec = [];
 }
@@ -322,7 +328,7 @@ function syncSolo() {
   if (!alone && chase.active && !chase.online) {
     chase.stop();
     hud.center('');
-    hud.message('Друг в комнате!', 3000);
+    hud.message(tr('Друг в комнате!'), 3000);
   }
 }
 function startChase() {
@@ -361,7 +367,7 @@ let racing = false, startAt = 0, lap = 0, lastIdx = 0, halfway = false, finished
 let myPlace = 0, lapStart = 0, bestLap = Infinity, finishTime = 0, myProg = 0, ready = false;
 let lobbyPlayers = [];
 // камеры: сзади, сзади подальше, с капота, из салона (салон есть только у подробной машины)
-const CAMS = ['Камера сзади', 'Камера подальше', 'Камера с капота', 'Камера из салона'];
+const CAMS = [tr('Камера сзади'), tr('Камера подальше'), tr('Камера с капота'), tr('Камера из салона')];
 function nextCam() {
   camMode = (camMode + 1) % (gfx.low ? 3 : 4);
   localStorage.setItem('nr_cam', camMode);
@@ -371,6 +377,92 @@ let lastNum = "", timerAt = 0, stuckT = 0, camMode = Math.min(3, Math.max(0, Num
 const remotes = new Map();
 const phys = new CarPhysics();
 let myCar = null;
+// ---- пешком ----
+const walker = new Walker(), stick = { x: 0, y: 0, jump: false };
+let hero = null, heroKey = '', boarding = 0, lookAt = 0;
+const here = () => (walker.on ? walker.pos : phys.pos); // где игрок: в машине или рядом
+const nearCar = () => Math.hypot(walker.pos.x - phys.pos.x, walker.pos.z - phys.pos.z) < 3.4 && Math.abs(walker.pos.y - phys.pos.y) < 2;
+const canLeave = () => track.free && joined && !!myCar && !walker.on && !shopOpen && !free.locked && !free.active && dmg.boomT <= 0 && phys.ride.air <= 0 && Math.hypot(phys.vx, phys.vz) < 2.5;
+function stopFoot() {
+  walker.on = false;
+  boarding = 0;
+  if (hero) hero.group.visible = false;
+  document.body.classList.remove('foot');
+}
+function leaveCar() {
+  if (!canLeave()) return;
+  // дверь водителя слева; занято стеной — выходим справа, потом сзади
+  const c = Math.cos(phys.yaw), s = Math.sin(phys.yaw), door = [[1.55, 0.2], [-1.55, 0.2], [0, -3], [0, 3.2]].map(([u, v]) => [phys.pos.x + c * u + s * v, phys.pos.z - s * u + c * v]).find(([x, z]) => track.clear(x, z, 0.36) && Math.abs(track.groundAt(x, z) - phys.pos.y) < 1.2);
+  if (!door) return hud.message(tr('Здесь не выйти: мало места'), 1500);
+  const key = myColor + myId;
+  if (!hero || heroKey !== key) {
+    hero?.dispose();
+    hero = new Person(outfitOf(myColor, Number(myId) || 0));
+    heroKey = key;
+    scene.add(hero.group);
+  }
+  walker.start(...door, phys.yaw, track);
+  hero.group.visible = true;
+  releaseKeys();
+  document.body.classList.add('foot');
+}
+function takeCar() {
+  if (walker.on && !boarding && nearCar()) boarding = 0.001;
+}
+const footKey = () => (walker.on ? takeCar() : leaveCar());
+function updateFoot(dt) {
+  const b = $('footBtn'), text = walker.on ? (nearCar() && !boarding ? tr('Сесть в машину') : '') : canLeave() ? tr('Выйти из машины') : '';
+  if (b.dataset.t !== text) (b.dataset.t = text), (b.lastElementChild.textContent = text), b.classList.toggle('hidden', !text);
+  if (!walker.on) return;
+  if (boarding) {
+    // шаг к двери и посадка
+    boarding += dt;
+    const k = 1 - Math.exp(-dt * 9), c = Math.cos(phys.yaw), s = Math.sin(phys.yaw), sd = (walker.pos.x - phys.pos.x) * c - (walker.pos.z - phys.pos.z) * s > 0 ? 1 : -1;
+    walker.pos.x += (phys.pos.x + c * sd * 1.15 - walker.pos.x) * k;
+    walker.pos.z += (phys.pos.z - s * sd * 1.15 - walker.pos.z) * k;
+    walker.yaw = phys.yaw - sd * Math.PI / 2;
+    hero.animate(dt, 1.4, false);
+    if (boarding > 0.45) (camYaw = phys.yaw), stopFoot();
+  } else {
+    const off = shopOpen || !!free.view || !$('settings').classList.contains('hidden');
+    const x = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0) + stick.x, y = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0) + stick.y;
+    const inp = off ? { x: 0, y: 0 } : { x, y, run: keys.ShiftLeft || keys.ShiftRight || Math.hypot(stick.x, stick.y) > 0.86, jump: keys.Space || stick.jump };
+    const cars = [{ x: phys.pos.x, z: phys.pos.z, y: phys.pos.y, yaw: phys.yaw }];
+    for (const r of remotes.values()) if (r.shown) cars.push({ x: r.x, z: r.z, y: r.car.group.position.y, yaw: r.yaw });
+    walker.update(dt, inp, track, cars);
+    // камеру давно не трогали — сама плавно заходит за спину
+    const d = Math.atan2(Math.sin(walker.yaw - walker.look), Math.cos(walker.yaw - walker.look));
+    if (walker.speed > 0.5 && performance.now() - lookAt > 1500 && Math.abs(d) < 2.2) walker.look += d * (1 - Math.exp(-dt * 0.9));
+    hero.animate(dt, walker.speed, walker.air);
+  }
+  hero.group.position.copy(walker.pos);
+  hero.group.rotation.y = walker.yaw;
+}
+// друг вышел из машины: его машина стоит, а сам он идёт
+function walkRemote(r, s, last, dt) {
+  if (!r.person) (r.person = new Person(outfitOf(r.color, Number(r.id) || 0))), (r.person.group.visible = false), scene.add(r.person.group);
+  const p = r.person, g = p.group, was = g.visible, k = was ? 1 - Math.exp(-dt * 10) : 1;
+  g.visible = true;
+  if (!was && r.car.tag) (r.tagY = r.car.tag.position.y), g.add(r.car.tag), (r.car.tag.position.y = 2.15);
+  g.position.x += (s.x - g.position.x) * k;
+  g.position.z += (s.z - g.position.z) * k;
+  g.position.y += (last.p[1] - g.position.y) * k;
+  g.rotation.y += Math.atan2(Math.sin(s.r - g.rotation.y), Math.cos(s.r - g.rotation.y)) * k;
+  p.animate(dt, Math.min(8, Math.abs(s.s)), last.w[3] > 0);
+  const [x, z, yaw] = last.w, y = track.groundAt(x, z);
+  Object.assign(r, { x, z, yaw, vx: 0, vz: 0, ground: y });
+  r.car.group.position.set(x, y, z);
+  r.car.group.rotation.set(0, yaw, 0, 'YXZ');
+  setCarDetail(r.car, Math.hypot(x - camera.position.x, z - camera.position.z) * (highQuality ? 1 : 2.2));
+  animateCar(r.car, dt, 0, 0, false, false);
+  r.car.beams.visible = false;
+  if (r.car.tag) r.car.tag.visible = Math.hypot(s.x - camera.position.x, s.z - camera.position.z) < 90;
+}
+function seatRemote(r) {
+  if (!r.person?.group.visible) return;
+  r.person.group.visible = false;
+  if (r.car.tag) r.car.group.add(r.car.tag), (r.car.tag.position.y = r.tagY);
+}
 const serverNow = () => Date.now() + timeOffset;
 
 // ================= Управление =================
@@ -385,15 +477,17 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Escape' && shopOpen) return closeShop();
   if (e.code === 'Escape') openSettings($('settings').classList.contains('hidden')); // выход — кнопкой, чтобы не потерять гонку случайно
   if (e.code === 'KeyR') respawn();
-  if (e.code === 'KeyC') nextCam();
+  if (e.code === 'KeyG') footKey();
+  if (e.code === 'KeyE' && walker.on) return takeCar();
+  if (e.code === 'KeyC' && !walker.on) nextCam();
   if (e.code === 'KeyF') toggleFullscreen();
   if (e.code === 'KeyE' && free.on) free.use();
-  if (e.code === 'KeyH') hud.message(['Фары: сами', 'Фары включены', 'Фары выключены'][(lampMode = (lampMode + 1) % 3)], 1300);
+  if (e.code === 'KeyH') hud.message([tr('Фары: сами'), tr('Фары включены'), tr('Фары выключены')][(lampMode = (lampMode + 1) % 3)], 1300);
   if (e.code === 'KeyM' && free.on) free.showMap($('worldMap').classList.contains('hidden'));
-  else if (e.code === 'KeyM') hud.message(engine.toggleMute() ? 'Звук выключен' : 'Звук включён', 1500);
+  else if (e.code === 'KeyM') hud.message(engine.toggleMute() ? tr('Звук выключен') : tr('Звук включён'), 1500);
   if (e.code === 'KeyQ') {
     setQuality(quality === 'low' ? 'high' : 'low');
-    hud.message(quality !== 'low' ? 'Графика: высокая' : 'Графика: низкая (быстрее)', 1500);
+    hud.message(quality !== 'low' ? tr('Графика: высокая') : tr('Графика: низкая (быстрее)'), 1500);
   }
 });
 addEventListener('keyup', (e) => (keys[e.code] = false));
@@ -546,10 +640,10 @@ async function toggleFullscreen(silent) {
   } catch {}
 }
 $('fsHint').textContent = standalone
-  ? 'Игра открыта во весь экран.'
+  ? tr('Игра открыта во весь экран.')
   : canFs
-    ? (isPhone ? '' : 'Клавиша F — во весь экран и обратно.')
-    : 'На iPhone: «Поделиться» → «На экран Домой». Запускай игру с этой иконки — она откроется во весь экран, как приложение.';
+    ? (isPhone ? '' : tr('Клавиша F — во весь экран и обратно.'))
+    : tr('На iPhone: «Поделиться» → «На экран Домой». Запускай игру с этой иконки — она откроется во весь экран, как приложение.');
 $('fsBtn2').classList.toggle('hidden', !canFs);
 
 function applyControls() {
@@ -740,7 +834,7 @@ function hurt(force, dx, dz) {
     mask |= WHEEL_BIT << ((f < 0 ? 2 : 0) + (s < 0 ? 1 : 0));
     dmg.wheelT = HP.wheelToBoom;
     phys.pull = (s < 0 ? -1 : 1) * 0.5;
-    hud.message('Колесо отлетело!', 1200);
+    hud.message(tr('Колесо отлетело!'), 1200);
   }
   setMask(mask, dx, dz);
 }
@@ -760,7 +854,7 @@ function updateDamage(dt) {
       dmg.boomT = HP.boomTime;
       setMask(ALL_PARTS | BOOM);
       phys.vx = phys.vz = phys.yawV = 0;
-      hud.center('ВЗРЫВ!', 1200, 'small');
+      hud.center(tr('ВЗРЫВ!'), 1200, 'small');
     }
   } else if (dmg.boomT > 0) {
     phys.vx = phys.vz = 0;
@@ -793,6 +887,7 @@ function respawnAt(x, z, text) {
 }
 function respawn() {
   if ((racing && serverNow() < startAt) || dmg.boomT > 0) return;
+  if (walker.on) stopFoot(); // R пешком — сразу обратно в машину
   if (track.free) return free.locked || respawnAt(phys.pos.x, phys.pos.z);
   const pr = phys.proj || track.project(phys.pos.x, phys.pos.z);
   const N = track.N;
@@ -855,13 +950,13 @@ for (const b of document.querySelectorAll('#menu .back')) b.onclick = () => show
 // ---------- открытый мир ----------
 let shopOpen = false, lampMode = 0;
 const free = new Free({
-  scene, hud, phys, addCoins, coins: () => coins, now: () => serverNow(), openShop, inShop: () => shopOpen, respawnAt,
+  scene, hud, phys, addCoins, coins: () => coins, now: () => serverNow(), openShop, inShop: () => shopOpen, respawnAt, at: here, onFoot: () => walker.on,
   drift: () => driftPts, camera: (yaw) => (camYaw = yaw),
-  cars: () => [...[...remotes.values()].filter((r) => r.shown).map((r) => ({ x: r.x, z: r.z, color: r.color, name: r.name })), { me: true, x: phys.pos.x, z: phys.pos.z, yaw: phys.yaw }],
+  cars: () => [...[...remotes.values()].filter((r) => r.shown).map((r) => ({ x: r.x, z: r.z, color: r.color, name: r.name })), ...(walker.on ? [{ x: phys.pos.x, z: phys.pos.z, color: myColor, name: '' }] : []), { me: true, x: here().x, z: here().z, yaw: walker.on ? walker.yaw : phys.yaw }],
 });
 function startFree() {
   free.start(track, world);
-  hud.message('Свободная езда. Карта — клавиша M или мини-карта', 4500);
+  hud.message(tr('Свободная езда. Карта — клавиша M или мини-карта'), 4500);
 }
 let moodT = 0, freeDt = 0;
 function freeMood(live) {
@@ -897,7 +992,7 @@ function openShop() {
   document.body.classList.add('shop');
   showScreen('garage');
   $('garTab').querySelector('[data-v=tune]').click();
-  hud.message('Машина отремонтирована', 1800);
+  hud.message(tr('Машина отремонтирована'), 1800);
 }
 function closeShop(quiet) {
   shopOpen = false;
@@ -984,12 +1079,12 @@ function renderVote(vote) {
     b.querySelector('.n').textContent = list.length || '';
     b.querySelector('.who').textContent = list.map((p) => p.name).join(', ');
   }
-  $('voteTitle').textContent = vote.picked ? `Едем: ${MAPS[vote.picked].name}` : 'Голосуем за карту';
+  $('voteTitle').textContent = vote.picked ? tr`Едем: ${MAPS[vote.picked].name}` : tr('Голосуем за карту');
   voteTick();
 }
 function voteTick() {
   const n = lobbyPlayers.filter((p) => !p.bot), left = Math.max(0, Math.ceil((voteAt - serverNow()) / 1000));
-  $('voteTime').textContent = voteAt ? `${n.filter((p) => p.vote).length} из ${n.length} · ${left} с` : '';
+  $('voteTime').textContent = voteAt ? tr`${n.filter((p) => p.vote).length} из ${n.length} · ${left} с` : '';
 }
 setInterval(() => voteAt && voteTick(), 250);
 // отдельный файл без сервера: сразу офлайн
@@ -1004,7 +1099,7 @@ function needName() {
   if (cleanName(nameInput.value)) return false;
   showScreen('home');
   nameInput.classList.add('need');
-  $('menuErr').textContent = 'Напиши свой ник — его увидят друзья';
+  $('menuErr').textContent = tr('Напиши свой ник — его увидят друзья');
   nameInput.focus();
   return true;
 }
@@ -1019,8 +1114,8 @@ function roomTab(v) {
   if (v === 'list') askRooms();
   $('idRow').hidden = !join;
   $('kindRow').hidden = join;
-  $('passInput').placeholder = join ? 'Если есть' : 'Можно без пароля';
-  $('friendsGo').textContent = join ? 'Войти' : 'Создать комнату';
+  $('passInput').placeholder = join ? tr('Если есть') : tr('Можно без пароля');
+  $('friendsGo').textContent = join ? tr('Войти') : tr('Создать комнату');
   $('roomErr').textContent = '';
 }
 let roomKind = 'race'; // комната друзей: гонки или открытый мир
@@ -1037,11 +1132,11 @@ async function askRooms() {
   net.use('online');
   if (!net.open) {
     roomsBusy = true;
-    if (!$('roomsList').children.length) $('roomsHint').textContent = 'Подключение…';
+    if (!$('roomsList').children.length) $('roomsHint').textContent = tr('Подключение…');
     try {
       await net.connect();
     } catch {
-      $('roomsHint').textContent = 'Нет связи с сервером. Пробуем ещё раз…';
+      $('roomsHint').textContent = tr('Нет связи с сервером. Пробуем ещё раз…');
       return;
     } finally {
       roomsBusy = false;
@@ -1051,13 +1146,13 @@ async function askRooms() {
 }
 setInterval(askRooms, 3000);
 net.on('rooms', (m) => {
-  $('roomsHint').textContent = m.list.length ? '' : 'Открытых комнат пока нет. Создай свою и скажи друзьям ID.';
+  $('roomsHint').textContent = m.list.length ? '' : tr('Открытых комнат пока нет. Создай свою и скажи друзьям ID.');
   $('roomsList').replaceChildren(
     ...m.list.map((r) => {
       const li = document.createElement('li'), b = document.createElement('button'), id = document.createElement('b'), who = document.createElement('span'), n = document.createElement('i');
       b.type = 'button';
       id.textContent = niceId(r.id);
-      who.textContent = r.host + (r.free ? ' · открытый мир' : r.race ? ' · едут' : '') + (r.lock ? ' · пароль' : '');
+      who.textContent = r.host + (r.free ? tr(' · открытый мир') : r.race ? tr(' · едут') : '') + (r.lock ? tr(' · пароль') : '');
       n.textContent = `${r.n}/${m.max}`;
       b.append(id, n, who);
       b.disabled = r.n >= m.max;
@@ -1115,7 +1210,7 @@ for (const [id, p] of Object.entries(PAINTS)) {
 function updatePaintName() {
   const police = POLICE_MODELS.includes(myModel);
   for (const b of paintsEl.children) b.disabled = police;
-  $('paintName').textContent = police ? '— полицейская раскраска' : PAINTS[myLook.paint].name;
+  $('paintName').textContent = police ? tr('— полицейская раскраска') : PAINTS[myLook.paint].name;
 }
 
 // --- номерной знак: 3D-номер на машине обновляется при каждом нажатии клавиши ---
@@ -1138,7 +1233,7 @@ function readPlate() {
   // в поля пропускаем только допустимые символы
   $('plNum').value = $('plNum').value.replace(/\D/g, '').slice(0, 4);
   $('plSer').value = $('plSer').value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 2);
-  $('plText').value = $('plText').value.toUpperCase().replace(/[^A-Z0-9А-ЯЁ -]/g, '').slice(0, 9);
+  $('plText').value = $('plText').value.toUpperCase().replace(/[^A-Z0-9А-ЯЁҒӢӮҚҲҶ -]/g, '').slice(0, 9);
   myLook.plate = cleanPlate(
     style === 'tj' ? { style, num: $('plNum').value, ser: $('plSer').value, reg: $('plReg').value } : { style, text: $('plText').value }
   );
@@ -1153,7 +1248,7 @@ $('plateStyle').onclick = (e) => {
   const b = e.target.closest('button');
   if (!b) return;
   if (b.dataset.v === myLook.plate.style) return;
-  myLook.plate = b.dataset.v === 'tj' ? randomPlate() : { style: 'custom', text: cleanName(nameInput.value).toUpperCase().replace(/[^A-Z0-9А-ЯЁ -]/g, '').slice(0, 9) || 'NITRO' };
+  myLook.plate = b.dataset.v === 'tj' ? randomPlate() : { style: 'custom', text: cleanName(nameInput.value).toUpperCase().replace(/[^A-Z0-9А-ЯЁҒӢӮҚҲҶ -]/g, '').slice(0, 9) || 'NITRO' };
   myLook.plate = cleanPlate(myLook.plate);
   fillPlateInputs();
   readPlate();
@@ -1178,7 +1273,7 @@ fillFlag();
 const MODEL_IDS = Object.keys(CAR_MODELS);
 let myModel = CAR_MODELS[localStorage.getItem('nr_model')] ? localStorage.getItem('nr_model') : DEFAULT_MODEL;
 let previewCar = null, previewLod = '';
-const COLOR_NAMES = { stock: 'Свой', white: 'Белый', silver: 'Серебро', black: 'Чёрный', gold: 'Золото', bronze: 'Бронза', red: 'Красный', orange: 'Оранжевый', yellow: 'Жёлтый', green: 'Зелёный', blue: 'Синий', cyan: 'Голубой', violet: 'Фиолетовый', pink: 'Розовый' };
+const COLOR_NAMES = { stock: tr('Свой'), white: tr('Белый'), silver: tr('Серебро'), black: tr('Чёрный'), gold: tr('Золото'), bronze: tr('Бронза'), red: tr('Красный'), orange: tr('Оранжевый'), yellow: tr('Жёлтый'), green: tr('Зелёный'), blue: tr('Синий'), cyan: tr('Голубой'), violet: tr('Фиолетовый'), pink: tr('Розовый') };
 function showPreview() {
   if (joined) return shopCar();
   if (!modelsLoaded()) return; // гараж открыли раньше, чем загрузилась машина: покажем её после загрузки
@@ -1264,7 +1359,7 @@ function renderTune() {
   const t = tunes[myModel] || {};
   for (const [k, { val, box }] of tuneRows) {
     const on = t[k] || tuneIds(k)[0];
-    if (TUNE[k].kind === 'color') val.textContent = on === 'stock' ? (k === 'neon' ? 'Нет' : 'Свой') : COLOR_NAMES[on];
+    if (TUNE[k].kind === 'color') val.textContent = on === 'stock' ? (k === 'neon' ? tr('Нет') : tr('Свой')) : COLOR_NAMES[on];
     for (const b of box.children) {
       b.classList.toggle(TUNE[k].kind === 'color' ? 'sel' : 'on', b.dataset.v === on);
       b.setAttribute('aria-pressed', b.dataset.v === on);
@@ -1289,10 +1384,10 @@ function addCoins(n) {
 }
 const specOf = (id) => Object.fromEntries(Object.entries({ ...PLAIN, ...CAR_STATS[id] }).map(([k, v]) => [k, v + upOf(id, k) * UP_STEP]));
 // что прокачиваем: ключ, название, единица, меньше — лучше
-const UPS = [['v', 'Скорость', 'км/ч'], ['a', 'До 200', 'с'], ['t', 'Турбо', '% тяги'], ['b', 'Тормоза', 'м со 100'], ['g', 'Руль', '%'], ['d', 'Дрифт', '% угла'], ['n', 'Нитро', '%']];
+const UPS = [['v', tr('Скорость'), tr('км/ч')], ['a', tr('До 200'), tr('с')], ['t', tr('Турбо'), tr('% тяги')], ['b', tr('Тормоза'), tr('м со 100')], ['g', tr('Руль'), '%'], ['d', tr('Дрифт'), tr('% угла')], ['n', tr('Нитро'), '%']];
 const ru = (x) => String(x).replace('.', ',');
 function renderStats() {
-  $('coins').textContent = `${coins} монет`;
+  $('coins').textContent = tr`${coins} монет`;
   $('stats').replaceChildren(
     ...UPS.flatMap(([k, name, unit]) => {
       const dt = document.createElement('dt'), dd = document.createElement('dd'), bar = document.createElement('i'), b = document.createElement('button');
@@ -1305,10 +1400,10 @@ function renderStats() {
       dd.append(num);
       dd.append(bar);
       b.type = 'button';
-      b.textContent = lvl >= UP_MAX ? 'макс' : `+ ${cost}`;
+      b.textContent = lvl >= UP_MAX ? tr('макс') : `+ ${cost}`;
       b.disabled = lvl >= UP_MAX || coins < cost;
-      b.setAttribute('aria-label', `Улучшить: ${name}, ${cost} монет, останется ${coins - cost}`);
-      b.title = lvl >= UP_MAX ? 'Лучше уже некуда' : `Ступень ${lvl + 1} из ${UP_MAX}. Останется ${Math.max(0, coins - cost)} монет`;
+      b.setAttribute('aria-label', tr`Улучшить: ${name}, ${cost} монет, останется ${coins - cost}`);
+      b.title = lvl >= UP_MAX ? tr('Лучше уже некуда') : tr`Ступень ${lvl + 1} из ${UP_MAX}. Останется ${Math.max(0, coins - cost)} монет`;
       b.onclick = () => {
         if (coins < cost || upOf(myModel, k) !== lvl) return;
         addCoins(-cost);
@@ -1355,7 +1450,7 @@ $('menuErr').textContent = '';
 // Машины грузятся, пока игрок вписывает ник: кнопка «Играть» доступна сразу, а ждём машины только если они ещё не готовы
 // ---------- загрузка: начать можно, как только готова хотя бы своя машина ----------
 let modelsPct = 0, loadFail = false;
-const loadText = () => (loadFail ? '' : `Загрузка машины ${modelsPct}%`);
+const loadText = () => (loadFail ? '' : tr`Загрузка машины ${modelsPct}%`);
 let modelsReady = null;
 function startLoading() {
   loadFail = false;
@@ -1386,9 +1481,9 @@ function startLoading() {
 // понятная причина и кнопка вместо вечной загрузки
 function showLoadFail(e) {
   const box = $('menuErr'), b = document.createElement('button');
-  box.textContent = navigator.onLine === false ? 'Нет интернета. ' : `Машина не загрузилась (${e.message}). `;
+  box.textContent = navigator.onLine === false ? tr('Нет интернета. ') : tr`Машина не загрузилась (${e.message}). `;
   b.type = 'button';
-  b.textContent = 'Ещё раз';
+  b.textContent = tr('Ещё раз');
   b.onclick = () => ((box.textContent = ''), startLoading());
   box.append(b);
 }
@@ -1420,6 +1515,35 @@ canvas.addEventListener('pointermove', (e) => {
   d.y = e.clientY;
   garageView.idle = 0;
 });
+// пешком: провёл пальцем или мышью — камера поворачивается
+const looks = new Map();
+canvas.addEventListener('pointerdown', (e) => walker.on && looks.set(e.pointerId, [e.clientX, e.clientY]));
+addEventListener('pointermove', (e) => {
+  const l = looks.get(e.pointerId);
+  if (!l || !walker.on) return;
+  walker.look -= (e.clientX - l[0]) * 0.0055 * settings.sens;
+  walker.tilt = Math.max(-0.25, Math.min(1.1, walker.tilt + (e.clientY - l[1]) * 0.004));
+  looks.set(e.pointerId, [e.clientX, e.clientY]);
+  lookAt = performance.now();
+});
+for (const ev of ['pointerup', 'pointercancel']) addEventListener(ev, (e) => looks.delete(e.pointerId));
+{
+  const el = $('stick'), dot = el.firstElementChild;
+  let id = null;
+  const set = (x, y) => {
+    const L = Math.hypot(x, y), k = L > 1 ? 1 / L : 1;
+    (stick.x = x * k), (stick.y = -y * k);
+    dot.style.transform = `translate(${x * k * 44}px, ${y * k * 44}px)`;
+  };
+  const move = (e) => { const r = el.getBoundingClientRect(); set((e.clientX - r.left - r.width / 2) / 48, (e.clientY - r.top - r.height / 2) / 48); };
+  el.addEventListener('pointerdown', (e) => { e.preventDefault(); id = e.pointerId; el.setPointerCapture(id); move(e); });
+  el.addEventListener('pointermove', (e) => e.pointerId === id && move(e));
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(ev, (e) => e.pointerId === id && ((id = null), set(0, 0)));
+  touchButtons.push(() => ((id = null), set(0, 0), (stick.jump = false)));
+  $('jumpBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); stick.jump = true; });
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) $('jumpBtn').addEventListener(ev, () => (stick.jump = false));
+  $('footBtn').onclick = () => ($('footBtn').blur(), footKey());
+}
 const endDrag = () => (garageView.drag = null);
 canvas.addEventListener('pointerup', endDrag);
 canvas.addEventListener('pointercancel', endDrag);
@@ -1468,7 +1592,7 @@ async function enter(code, mode, quick) {
   const t0 = Date.now();
   const tick = setInterval(() => {
     const s = Math.round((Date.now() - t0) / 1000);
-    $('menuErr').textContent = s < 4 ? 'Подключение…' : `Сервер просыпается: ${s} с (бывает до минуты)`;
+    $('menuErr').textContent = s < 4 ? tr('Подключение…') : tr`Сервер просыпается: ${s} с (бывает до минуты)`;
   }, 250);
   try {
     if (!net.open) await net.connect();
@@ -1479,7 +1603,7 @@ async function enter(code, mode, quick) {
       net.send({ type: 'join', name: myName, color: myColor, model: myModel, look: lookOf(myModel), room: 'FREE' });
       return;
     }
-    $('menuErr').textContent = 'Нет связи с сервером. Проверь интернет и нажми ещё раз.';
+    $('menuErr').textContent = tr('Нет связи с сервером. Проверь интернет и нажми ещё раз.');
     menuBusy(false);
     return;
   } finally {
@@ -1490,7 +1614,7 @@ async function enter(code, mode, quick) {
 $('playBtn').onclick = () => (needName() ? 0 : net.canOnline ? enter('MAIN', 'race', true) : $('offlineBtn').onclick());
 $('friendsGo').onclick = () => {
   const id = $('codeInput').value.replace(/\D/g, '');
-  if (joinTab && id.length !== 6) return roomFail('ID — это 6 цифр. Спроси у друга.', 'codeInput');
+  if (joinTab && id.length !== 6) return roomFail(tr('ID — это 6 цифр. Спроси у друга.'), 'codeInput');
   roomPass = $('passInput').value.trim();
   enter(joinTab ? id : null, 'race', false);
 };
@@ -1674,7 +1798,7 @@ net.on('caught', (m) => {
   if (m.id === myId) chase.endOnline('caught');
   else {
     const r = remotes.get(m.id);
-    hud.message(`${r ? r.name : 'Беглец'} задержан!`, 3000);
+    hud.message(tr`${r ? r.name : tr('Беглец')} задержан!`, 3000);
   }
 });
 net.on('chaseEnd', (m) => {
@@ -1682,7 +1806,7 @@ net.on('chaseEnd', (m) => {
   const ids = Object.keys(onlineRoles).map(Number);
   const winners = m.result === 'caught' ? ids.filter((id) => onlineRoles[id] === 'cop') : ids.filter((id) => onlineRoles[id] === 'runner' && !caughtIds.has(id));
   const names = winners.map(nameOf).join(', ');
-  const winText = m.result === 'caught' ? `Полиция побеждает: ${names}` : `${names} ${winners.length > 1 ? 'побеждают — ушли от погони!' : 'побеждает — ушёл от погони!'}`;
+  const winText = m.result === 'caught' ? tr`Полиция побеждает: ${names}` : `${names} ${winners.length > 1 ? tr('побеждают — ушли от погони!') : tr('побеждает — ушёл от погони!')}`;
   if (chase.online) {
     if (chase.role === 'cop') chase.endOnline(m.result === 'caught' ? 'arrested' : 'lost');
     else chase.endOnline(m.result === 'escaped' ? 'escaped' : 'caught');
@@ -1690,7 +1814,7 @@ net.on('chaseEnd', (m) => {
   // итоги погони — после замедленного повтора, чтобы не закрывать его
   setTimeout(() => {
     if (phase !== 'results') return;
-    $('resTitle').textContent = 'Итоги погони';
+    $('resTitle').textContent = tr('Итоги погони');
     $('resMe').classList.add('hidden');
     $('againBtn').disabled = false;
     $('resWinner').textContent = names ? winText : '';
@@ -1703,7 +1827,7 @@ net.on('chaseEnd', (m) => {
         const b = document.createElement('td');
         b.textContent = nameOf(id);
         const c = document.createElement('td');
-        c.textContent = onlineRoles[id] === 'cop' ? 'полиция' : caughtIds.has(id) ? 'пойман' : 'ушёл';
+        c.textContent = onlineRoles[id] === 'cop' ? tr('полиция') : caughtIds.has(id) ? tr('пойман') : tr('ушёл');
         tr.append(a, b, c);
         return tr;
       })
@@ -1718,7 +1842,7 @@ function nameOf(id) {
   const r = remotes.get(id);
   if (r) return r.name;
   const p = lobbyPlayers.find((x) => x.id === id);
-  return p ? p.name : 'Игрок';
+  return p ? p.name : tr('Игрок');
 }
 
 // сервер не засчитал финиш: продолжаем с того круга, который насчитал он
@@ -1728,7 +1852,7 @@ net.on('noFinish', (m) => {
   lap = m.prog >= track.N ? Math.min(laps, Math.floor(m.prog / track.N)) : 0;
   halfway = (((m.prog % track.N) + track.N) % track.N) > track.N * 0.4;
   lapDirty = true;
-  hud.center(`КРУГ ${Math.max(1, lap)} ИЗ ${laps}`, 2000, 'small');
+  hud.center(tr`КРУГ ${Math.max(1, lap)} ИЗ ${laps}`, 2000, 'small');
 });
 
 net.on('finished', (m) => {
@@ -1736,7 +1860,7 @@ net.on('finished', (m) => {
     if (!finished) finishTime = m.time;
     finished = true;
     myPlace = m.place;
-    hud.center(m.place === 1 ? 'ПОБЕДА!' : `ФИНИШ! ${m.place} МЕСТО`, 5000, 'small');
+    hud.center(m.place === 1 ? tr('ПОБЕДА!') : tr`ФИНИШ! ${m.place} МЕСТО`, 5000, 'small');
     if (m.place <= 3) confetti.burst();
   } else {
     const r = remotes.get(m.id);
@@ -1744,8 +1868,8 @@ net.on('finished', (m) => {
       r.finished = true;
       r.place = m.place;
     }
-    if (m.place === 1) hud.center(`${nameOf(m.id).toUpperCase()} ПОБЕЖДАЕТ!`, 3500, 'small');
-    hud.message(`${nameOf(m.id)} финишировал ${m.place}-м — ${fmtTime(m.time)}`);
+    if (m.place === 1) hud.center(tr`${nameOf(m.id).toUpperCase()} ПОБЕЖДАЕТ!`, 3500, 'small');
+    hud.message(tr`${nameOf(m.id)} финишировал ${m.place}-м — ${fmtTime(m.time)}`);
   }
 });
 
@@ -1763,14 +1887,14 @@ net.on('results', (m) => {
       dot.style.background = p.color;
       b.append(dot, document.createTextNode(p.name));
       const c = document.createElement('td');
-      c.textContent = p.place ? fmtTime(p.time) : 'не финишировал';
+      c.textContent = p.place ? fmtTime(p.time) : tr('не финишировал');
       tr.append(a, b, c);
       return tr;
     })
   );
   const win = m.list.find((p) => p.place === 1);
   const me = m.list.find((p) => p.id === myId);
-  $('resTitle').textContent = 'Финиш';
+  $('resTitle').textContent = tr('Финиш');
   $('resMe').classList.toggle('hidden', !me);
   $('resPos').textContent = (me && me.place) || '—';
   $('resTime').textContent = me && me.place ? fmtTime(me.time) : '—';
@@ -1780,35 +1904,35 @@ net.on('results', (m) => {
     paidFor = startAt;
     const win = me.place ? [300, 220, 170, 130, 100, 80][me.place - 1] ?? 60 : 30;
     addCoins(win);
-    $('resCoins').textContent = `+${win} (всего ${coins})`;
+    $('resCoins').textContent = tr`+${win} (всего ${coins})`;
   }
   $('againBtn').disabled = false;
   hud.hintsDone();
-  $('resWinner').textContent = win ? `${win.name} побеждает!` : 'Никто не доехал до финиша';
+  $('resWinner').textContent = win ? tr`${win.name} побеждает!` : tr('Никто не доехал до финиша');
   $('results').classList.remove('hidden');
   hud.center('');
 });
 
 net.on('left', (m) => removeRemote(m.id));
 net.on('full', () => {
-  roomFail('В комнате уже 14 игроков. Создай свою.');
+  roomFail(tr('В комнате уже 14 игроков. Создай свою.'));
 });
-net.on('noRoom', () => roomFail('Нет комнаты с таким ID. Проверь цифры или создай свою.', 'codeInput'));
-net.on('needPass', () => roomFail('Комната с паролем. Впиши пароль.', 'passInput'));
-net.on('badPass', () => roomFail('Пароль не подходит.', 'passInput'));
+net.on('noRoom', () => roomFail(tr('Нет комнаты с таким ID. Проверь цифры или создай свою.'), 'codeInput'));
+net.on('needPass', () => roomFail(tr('Комната с паролем. Впиши пароль.'), 'passInput'));
+net.on('badPass', () => roomFail(tr('Пароль не подходит.'), 'passInput'));
 
 // ID и пароль одной строкой — друг впишет их в «С друзьями» → «Войти»
 $('inviteBtn').onclick = async (e) => {
   const btn = e.currentTarget, t = btn.querySelector('span');
   btn.blur();
-  const text = `NITRO RUSH: ID ${room}` + (roomPass ? `, пароль ${roomPass}` : '');
+  const text = `NITRO RUSH: ID ${room}` + (roomPass ? tr`, пароль ${roomPass}` : '');
   try {
     await navigator.clipboard.writeText(text);
-    t.textContent = 'Готово!';
+    t.textContent = tr('Готово!');
   } catch {
-    prompt('Отправь другу:', text);
+    prompt(tr('Отправь другу:'), text);
   }
-  setTimeout(() => (t.textContent = 'Скопировать'), 2000);
+  setTimeout(() => (t.textContent = tr('Скопировать')), 2000);
 };
 // режим и машина: полиция едет на полицейской
 function buildMyCar() {
@@ -1849,7 +1973,7 @@ net.on('close', async () => {
     const show = () => {
       $('rejoin').classList.toggle('hidden', soloChase());
       const left = Math.max(0, Math.ceil((lostAt + REJOIN_MS - Date.now()) / 1000));
-      $('rejoinTxt').textContent = `Возвращаем ${racing ? 'в гонку' : 'в игру'}: ${left} с`;
+      $('rejoinTxt').textContent = tr`Возвращаем ${racing ? tr('в гонку') : tr('в игру')}: ${left} с`;
     };
     show();
     clearInterval(rejoinTimer);
@@ -1885,7 +2009,7 @@ net.on('resumed', (m) => {
       myPlace = m.place;
     } else if (m.state) takeBack(m.state);
   } else if (racing && m.racing && m.state) takeBack(m.state);
-  hud.message('Связь вернулась', 1500);
+  hud.message(tr('Связь вернулась'), 1500);
 });
 // Обновили страницу во время заезда: ключ возврата живёт в этой вкладке 15 секунд
 setInterval(() => {
@@ -1900,7 +2024,7 @@ async function returnAfterReload() {
   } catch {}
   if (!b || !b.token || Date.now() - b.t > REJOIN_MS) return;
   menuBusy(true);
-  $('menuErr').textContent = 'Возвращаем в гонку…';
+  $('menuErr').textContent = tr('Возвращаем в гонку…');
   roomPass = b.pass || '';
   ({ token, room, name: myName, color: myColor, mode: chaseMode } = b);
   if (CAR_MODELS[b.model]) myModel = b.model;
@@ -1953,10 +2077,11 @@ net.on('resumeFail', () => {
   net.send({ type: 'join', name: myName, color: myColor, model: myModel, look: lookOf(myModel), room, create: /^\d{6}$/.test(room), pass: roomPass, role: chaseMode });
 });
 net.on('away', (m) => {
-  if (m.id !== myId) hud.message(m.on ? `${nameOf(m.id)}: пропала связь, едет бот` : `${nameOf(m.id)} снова в игре`, 2500);
+  if (m.id !== myId) hud.message(m.on ? tr`${nameOf(m.id)}: пропала связь, едет бот` : tr`${nameOf(m.id)} снова в игре`, 2500);
 });
 
 function leaveGame() {
+  stopFoot();
   endRejoin();
   joined = false;
   document.body.classList.remove('ingame');
@@ -1998,7 +2123,7 @@ function syncRemotes(list) {
       car.group.add(car.tag);
       car.group.visible = false;
       scene.add(car.group);
-      r = { lookKey: lookKey(p), car, buf: [], hint: -1, name: p.name, color: p.color, model: p.model, bot: !!p.bot, prog: -1e9, x: 0, z: 0, yaw: 0, shown: false };
+      r = { lookKey: lookKey(p), car, buf: [], hint: -1, name: p.name, color: p.color, model: p.model, bot: !!p.bot, prog: -1e9, x: 0, z: 0, yaw: 0, shown: false, id: p.id };
       remotes.set(p.id, r);
     }
     r.racing = p.racing;
@@ -2013,6 +2138,8 @@ function removeRemote(id) {
   if (!r) return;
   scene.remove(r.car.group);
   disposeCar(r.car.group, r.car);
+  const gone = remotes.get(id);
+  if (gone?.person) gone.person.dispose();
   remotes.delete(id);
 }
 
@@ -2036,16 +2163,16 @@ function renderLobby() {
       else pic.style.background = p.color;
       const name = document.createElement('span');
       name.className = 'lname';
-      name.textContent = p.name + (p.id === myId ? ' (ты)' : '');
+      name.textContent = p.name + (p.id === myId ? tr(' (ты)') : '');
       const st = document.createElement('span');
       st.className = 'st';
-      const roleTxt = { cop: 'полиция', runner: 'убегает' };
+      const roleTxt = { cop: tr('полиция'), runner: tr('убегает') };
       if (phase === 'lobby') {
         const isHost = p.id === hostId;
-        st.textContent = (isHost ? 'хозяин' : p.ready ? 'готов' : 'ждёт') + (game === 'chase' || (inRoom && roleTxt[p.role]) ? ` · ${roleTxt[p.role] || 'любая роль'}` : '');
+        st.textContent = (isHost ? tr('хозяин') : p.ready ? tr('готов') : tr('ждёт')) + (game === 'chase' || (inRoom && roleTxt[p.role]) ? ` · ${roleTxt[p.role] || tr('любая роль')}` : '');
         if (p.ready || isHost) st.classList.add('ok');
-      } else if (!p.racing) st.textContent = 'зритель';
-      else st.textContent = game === 'chase' ? roleTxt[onlineRoles[p.id]] || 'в погоне' : 'в гонке';
+      } else if (!p.racing) st.textContent = tr('зритель');
+      else st.textContent = game === 'chase' ? roleTxt[onlineRoles[p.id]] || tr('в погоне') : tr('в гонке');
       li.append(pic, name, st);
       return li;
     })
@@ -2053,15 +2180,15 @@ function renderLobby() {
   const me = lobbyPlayers.find((p) => p.id === myId);
   ready = !!(me && me.ready);
   const btn = $('readyBtn');
-  btn.textContent = friends && host ? 'Старт' : ready ? 'Отменить' : 'Готов';
+  btn.textContent = friends && host ? tr('Старт') : ready ? tr('Отменить') : tr('Готов');
   btn.classList.toggle('on', ready);
   btn.disabled = phase !== 'lobby';
-  $('lobbyTitle').textContent = room === 'SOLO' ? 'Офлайн' : friends ? 'Комната друзей' : 'Общая комната';
-  $('lobbyCount').textContent = friends ? `${lobbyPlayers.filter((p) => !p.bot).length} из 14` : '';
+  $('lobbyTitle').textContent = room === 'SOLO' ? tr('Офлайн') : friends ? tr('Комната друзей') : tr('Общая комната');
+  $('lobbyCount').textContent = friends ? tr`${lobbyPlayers.filter((p) => !p.bot).length} из 14` : '';
   $('roomId').textContent = friends ? niceId(room) : '';
-  $('roomPass').textContent = roomPass || 'нет';
+  $('roomPass').textContent = roomPass || tr('нет');
   for (const b of $('roleSeg').children) b.classList.toggle('on', b.dataset.v === chaseMode);
-  $('botsBtn').textContent = `Боты: ${roomBots ? 'да' : 'нет'}`;
+  $('botsBtn').textContent = tr`Боты: ${roomBots ? tr('да') : tr('нет')}`;
   $('botsBtn').setAttribute('aria-pressed', roomBots);
   $('botsBtn').classList.toggle('hidden', !host || lobbyPlayers.length < 2 || game === 'chase');
   lobbyHint();
@@ -2076,12 +2203,12 @@ function renderLobby() {
 function lobbyHint() {
   const s = Math.ceil((goAt - serverNow()) / 1000);
   $('lobbyHint').textContent =
-    phase !== 'lobby' ? 'Идёт заезд. Следующий — сразу после него, пока можно кататься.'
-      : goAt && s > 0 ? `Старт через ${s} с`
-        : hostId === null ? 'Старт, когда все нажмут «Готов». Пока можно кататься.'
-          : hostId !== myId ? 'Нажми «Готов». Заезд начнёт хозяин или сам, когда готовы все.'
-            : lobbyPlayers.length > 1 ? `Готовы: ${lobbyPlayers.filter((p) => p.ready && p.id !== myId).length} из ${lobbyPlayers.length - 1}. Можно начать сразу.`
-              : chaseMode === 'race' ? 'Скажи другу ID. Начнёшь один — поедешь с ботами. Карту выбирают голосованием.' : 'Скажи другу ID. Начнёшь один — погоня будет с ботом.';
+    phase !== 'lobby' ? tr('Идёт заезд. Следующий — сразу после него, пока можно кататься.')
+      : goAt && s > 0 ? tr`Старт через ${s} с`
+        : hostId === null ? tr('Старт, когда все нажмут «Готов». Пока можно кататься.')
+          : hostId !== myId ? tr('Нажми «Готов». Заезд начнёт хозяин или сам, когда готовы все.')
+            : lobbyPlayers.length > 1 ? tr`Готовы: ${lobbyPlayers.filter((p) => p.ready && p.id !== myId).length} из ${lobbyPlayers.length - 1}. Можно начать сразу.`
+              : chaseMode === 'race' ? tr('Скажи другу ID. Начнёшь один — поедешь с ботами. Карту выбирают голосованием.') : tr('Скажи другу ID. Начнёшь один — погоня будет с ботом.');
 }
 setInterval(() => goAt && phase === 'lobby' && lobbyHint(), 250);
 
@@ -2097,7 +2224,7 @@ let physAcc = 0, airT = 0, paidFor = 0;
 const tmpV = new THREE.Vector3();
 
 function updateLocal(dt, now) {
-  const locked = (racing && now < startAt) || shopOpen || free.locked || !!free.view || chase.lockPlayer || dmg.boomT > 0 || phase === 'vote' || document.body.classList.contains('roomOpen');
+  const locked = (racing && now < startAt) || shopOpen || free.locked || !!free.view || chase.lockPlayer || walker.on || dmg.boomT > 0 || phase === 'vote' || document.body.classList.contains('roomOpen');
   const inp = locked ? NO_INPUT : { ...readInput(), draft: computeDraft() };
   // фиксированный шаг физики: скорость машины не зависит от FPS
   physAcc += dt;
@@ -2159,7 +2286,7 @@ function updateLocal(dt, now) {
     for (let k = 0; k < 6; k++) smoke.emit(phys.pos.x, phys.pos.y, phys.pos.z, phys.vx * 0.5, phys.vz * 0.5);
     if (m > 12) {
       phys.nitro = Math.min(1, phys.nitro + 0.12);
-      hud.message(`Прыжок ${m} м — нитро!`, 1500);
+      hud.message(tr`Прыжок ${m} м — нитро!`, 1500);
     }
     airT = 0;
   }
@@ -2225,7 +2352,7 @@ function updateLocal(dt, now) {
     }
   }
   // ускорение после дрифта — короткая вспышка надписи
-  if (phys.miniT > 0 && !wasMini) hud.message('Ускорение!', 900);
+  if (phys.miniT > 0 && !wasMini) hud.message(tr('Ускорение!'), 900);
   wasMini = phys.miniT > 0;
   document.body.classList.toggle('boosting', phys.boosting);
   wasBoosting = phys.boosting;
@@ -2247,7 +2374,7 @@ function updateLocal(dt, now) {
     driftIdle += dt;
     if (phys.wallHit > 3) {
       driftPts = 0;
-      hud.message('Дрифт сорван ударом', 1200);
+      hud.message(tr('Дрифт сорван ударом'), 1200);
     } else if (driftIdle > 0.7) {
       if (driftPts > 50) {
         if (track.free) free.drifted(driftPts);
@@ -2280,9 +2407,9 @@ function updateLocal(dt, now) {
           finished = true;
           finishTime = now - startAt;
           net.send({ type: 'finish' });
-          hud.center('ФИНИШ!', 2500, 'small');
-        } else if (lap === laps) hud.center('ПОСЛЕДНИЙ КРУГ', 2000, 'small');
-        else if (lap > 1) hud.center(`КРУГ ${lap}`, 1500, 'small');
+          hud.center(tr('ФИНИШ!'), 2500, 'small');
+        } else if (lap === laps) hud.center(tr('ПОСЛЕДНИЙ КРУГ'), 2000, 'small');
+        else if (lap > 1) hud.center(tr`КРУГ ${lap}`, 1500, 'small');
       }
     } else if (d > N / 2 && lap > 0) {
       lap--;
@@ -2300,7 +2427,7 @@ function updateLocal(dt, now) {
   if (racing && game === 'race' && !finished && (stuckT > 2 || wrongWayT > 2.5)) {
     stuckT = wrongWayT = 0;
     respawn();
-    hud.message('Вернули на дорогу', 1500);
+    hud.message(tr('Вернули на дорогу'), 1500);
   }
 
   // звук
@@ -2351,7 +2478,7 @@ function updateLocal(dt, now) {
     hud.setStartLights(-1);
     lastCountdown = '';
   } else if (wrongWayT > 1.2 && !finished) {
-    if (lastCountdown !== 'WRONG') hud.center('НЕВЕРНОЕ НАПРАВЛЕНИЕ', 0, 'warn');
+    if (lastCountdown !== 'WRONG') hud.center(tr('НЕВЕРНОЕ НАПРАВЛЕНИЕ'), 0, 'warn');
     lastCountdown = 'WRONG';
   } else if (lastCountdown === 'WRONG') {
     hud.center('');
@@ -2363,12 +2490,14 @@ function updateLocal(dt, now) {
   if (sendAcc >= 0.05) {
     sendAcc = 0;
     const r2 = (x) => Math.round(x * 100) / 100;
+    const q = here(), w = walker.on;
     net.send({
       type: 'state',
       t: Math.round(serverNow()),
-      p: [r2(phys.pos.x), r2(phys.pos.y), r2(phys.pos.z)],
-      r: Math.round(phys.yaw * 1000) / 1000,
-      s: r2(phys.fwd),
+      p: [r2(q.x), r2(q.y), r2(q.z)],
+      r: Math.round((w ? walker.yaw : phys.yaw) * 1000) / 1000,
+      s: r2(w ? walker.speed : phys.fwd),
+      w: w ? [r2(phys.pos.x), r2(phys.pos.z), Math.round(Math.atan2(Math.sin(phys.yaw), Math.cos(phys.yaw)) * 1000) / 1000, walker.air ? 1 : 0] : undefined,
       prog: myProg,
       n: phys.boosting ? 1 : 0,
       b: phys.braking ? 1 : 0,
@@ -2498,7 +2627,15 @@ function updateRemotes(dt, now) {
     const wasShown = r.shown;
     r.shown = !!s;
     r.car.group.visible = r.shown;
-    if (!s) continue;
+    if (!s) {
+      seatRemote(r);
+      continue;
+    }
+    if (last.w) {
+      walkRemote(r, s, last, dt);
+      continue;
+    }
+    seatRemote(r);
     r.vx = s.vx;
     r.vz = s.vz;
     // едем со скоростью друга, а ошибку предсказания убираем плавно; телепорт — только при большом разрыве (возврат R)
@@ -2606,6 +2743,17 @@ function updateCamera(dt) {
     camera.fov += (55 - camera.fov) * Math.min(1, dt * 3);
     camera.updateProjectionMatrix();
     snapShadow(c.pos);
+    return;
+  }
+  if (walker.on) {
+    walker.camera(tmpV, (x, z) => track.clear(x, z, 0.2) || track.garageNear(x, z));
+    tmpV.y = Math.max(tmpV.y, track.groundAt(tmpV.x, tmpV.z) + 0.35);
+    camera.position.lerp(tmpV, 1 - Math.exp(-dt * 20));
+    camera.lookAt(walker.pos.x, walker.pos.y + 1.5, walker.pos.z);
+    if (camera.near !== 0.12) camera.near = 0.12;
+    camera.fov += (60 - camera.fov) * Math.min(1, dt * 5);
+    camera.updateProjectionMatrix();
+    snapShadow(walker.pos);
     return;
   }
   const p = phys.pos;
@@ -2847,6 +2995,7 @@ function frame(at = 0) {
   if (joined && myCar) {
     setStudio(false);
     updateLocal(dt * ts, now);
+    updateFoot(dt);
     chase.update(dt, phys);
     updateCamera(dt);
   } else {
@@ -2857,11 +3006,11 @@ function frame(at = 0) {
   sparks.update(dt * ts);
   debris.update(dt * ts);
   if (track.free) {
-    const at = joined && myCar ? phys.pos : previewCar ? previewCar.group.position : world.startPos;
+    const spot = joined && myCar ? here() : previewCar ? previewCar.group.position : world.startPos;
     freeMood(joined);
     rain.update(dt, camera.position, studioOn || !joined ? 0 : free.rain, joined ? phys.vx : 0, joined ? phys.vz : 0);
     world.clock = serverNow();
-    world.update(dt, at.x, at.z, joined ? phys.vx : 0, joined ? phys.vz : 0);
+    world.update(dt, spot.x, spot.z, joined ? phys.vx : 0, joined ? phys.vz : 0);
   } else world.update(dt * ts);
   air.pts.visible = !!air.cfg && !track.free && !studioOn && !(joined && phys.proj && track.under(phys.proj.i)); // под землёй ни снега, ни листьев
   air.update(dt * ts, camera.position, !highQuality);
@@ -2882,7 +3031,8 @@ function frame(at = 0) {
     for (const [id, r] of remotes) if (r.shown) cars.push({ x: r.x, z: r.z, color: r.color, name: label(id, r.name) });
     const bot = chase.mapDot();
     if (bot) cars.push(bot);
-    if (myCar) cars.push({ x: phys.pos.x, z: phys.pos.z, color: myColor, me: true, yaw: phys.yaw, name: label(myId, myName) });
+    if (myCar) cars.push({ x: here().x, z: here().z, color: myColor, me: true, yaw: walker.on ? walker.yaw : phys.yaw, name: label(myId, myName) });
+    if (walker.on) cars.push({ x: phys.pos.x, z: phys.pos.z, color: myColor, name: '' });
     if (free.on) hud.freeMap(() => free.minimap($('minimap'), cars));
     else hud.drawMap(cars);
     if (free.view) free.drawMap();

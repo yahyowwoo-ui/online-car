@@ -1,5 +1,6 @@
 // Машины: готовые модели GLB (public/models), перекраска, колёса, дальняя упрощённая версия.
 // Ниже — подвеска и аркадная физика.
+import { tr } from './lang.js';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ROAD_HALF, CURB_W } from './track.js';
@@ -11,22 +12,22 @@ import { attachLook, mountsFromBox, PLATE_SHARED } from './plates.js';
 export const MAX_SPEED = 68;   // м/с ≈ 245 км/ч (получается из drive.js: мотор против воздуха)
 
 // ---------- список машин и красок ----------
-export const CAR_MODELS = { sport: 'Комета', coupe: 'Стрела', hatch: 'Искра', sedan: 'Барс', jeep: 'Памир', bus: 'Караван', police: 'Патруль' };
+export const CAR_MODELS = { sport: tr('Комета'), coupe: tr('Стрела'), hatch: tr('Искра'), sedan: tr('Барс'), jeep: tr('Памир'), bus: tr('Караван'), police: tr('Патруль') };
 export const CAR_SPECS = {
-  sport: 'Спортивная машина', coupe: 'Спортивное купе', hatch: 'Быстрый хэтчбек', sedan: 'Большой седан',
-  jeep: 'Горный внедорожник', bus: 'Весёлый фургон', police: 'Полицейский седан с мигалкой',
+  sport: tr('Спортивная машина'), coupe: tr('Спортивное купе'), hatch: tr('Быстрый хэтчбек'), sedan: tr('Большой седан'),
+  jeep: tr('Горный внедорожник'), bus: tr('Весёлый фургон'), police: tr('Полицейский седан с мигалкой'),
 };
 export const POLICE_MODELS = ['police'];
 export const DEFAULT_MODEL = 'coupe';
 export const PAINTS = {
-  red: { name: 'Красный', hex: 0xe3262e },
-  orange: { name: 'Оранжевый', hex: 0xff8a1e },
-  yellow: { name: 'Жёлтый', hex: 0xffc91f },
-  green: { name: 'Зелёный', hex: 0x2fa84f },
-  teal: { name: 'Бирюзовый', hex: 0x12b5bd },
-  blue: { name: 'Синий', hex: 0x2464e0 },
-  white: { name: 'Белый', hex: 0xf4f4f0 },
-  black: { name: 'Чёрный', hex: 0x2d323d },
+  red: { name: tr('Красный'), hex: 0xe3262e },
+  orange: { name: tr('Оранжевый'), hex: 0xff8a1e },
+  yellow: { name: tr('Жёлтый'), hex: 0xffc91f },
+  green: { name: tr('Зелёный'), hex: 0x2fa84f },
+  teal: { name: tr('Бирюзовый'), hex: 0x12b5bd },
+  blue: { name: tr('Синий'), hex: 0x2464e0 },
+  white: { name: tr('Белый'), hex: 0xf4f4f0 },
+  black: { name: tr('Чёрный'), hex: 0x2d323d },
 };
 export const DEFAULT_PAINT = 'red';
 export const paintHex = (id) => '#' + (PAINTS[id] || PAINTS[DEFAULT_PAINT]).hex.toString(16).padStart(6, '0');
@@ -70,7 +71,7 @@ async function download(url, onPart) {
     const alive = () => (clearTimeout(timer), (timer = setTimeout(() => stop.abort(), STALL)));
     try {
       const r = await fetch(THREE.DefaultLoadingManager.resolveURL(url), { signal: stop.signal, cache: k ? 'reload' : 'default' });
-      if (!r.ok) throw new Error('ответ ' + r.status);
+      if (!r.ok) throw new Error(tr('ответ ') + r.status);
       const total = Number(r.headers.get('X-Raw-Length')) || 0;
       if (!r.body || !r.body.getReader) {
         const buf = await r.arrayBuffer();
@@ -90,10 +91,10 @@ async function download(url, onPart) {
       const out = new Uint8Array(n);
       let at = 0;
       for (const q of parts) out.set(q, at), (at += q.length);
-      if (total && n !== total) throw new Error('файл пришёл не целиком');
+      if (total && n !== total) throw new Error(tr('файл пришёл не целиком'));
       return out.buffer;
     } catch (e) {
-      last = stop.signal.aborted ? new Error('сеть не отвечает') : e;
+      last = stop.signal.aborted ? new Error(tr('сеть не отвечает')) : e;
       loadLog.push(`${url}: ${last.message}`);
       if (k < TRIES - 1) await new Promise((r) => setTimeout(r, 500 * 2 ** k));
     } finally {
@@ -107,7 +108,7 @@ async function readModel(file, keys, onPart) {
   g.scene.updateMatrixWorld();
   for (const k of keys) {
     const o = g.scene.getObjectByName(k);
-    if (!o?.geometry?.attributes.position || !o.geometry.attributes.color || !o.geometry.index || !o.userData.ranges) throw new Error(`${file}: нет детали ${k}`);
+    if (!o?.geometry?.attributes.position || !o.geometry.attributes.color || !o.geometry.index || !o.userData.ranges) throw new Error(tr`${file}: нет детали ${k}`);
     const geo = o.geometry, src = geo.attributes.position, p = new Float32Array(src.count * 3), s = o.scale.x;
     for (let i = 0; i < src.count; i++) (p[i * 3] = src.getX(i) * s), (p[i * 3 + 1] = src.getY(i) * s), (p[i * 3 + 2] = src.getZ(i) * s);
     geo.setAttribute('position', new THREE.BufferAttribute(p, 3)); // в файле координаты сжаты до 16 бит

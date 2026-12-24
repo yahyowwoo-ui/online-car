@@ -18,7 +18,7 @@ const LAT = /[^A-Z]/g;
 export function cleanPlate(p) {
   p = p && typeof p === 'object' ? p : {};
   if (p.style === 'custom') {
-    const text = String(p.text ?? '').toUpperCase().replace(/[^A-Z0-9А-ЯЁ -]/g, '').replace(/\s+/g, ' ').trim().slice(0, 9);
+    const text = String(p.text ?? '').toUpperCase().replace(/[^A-Z0-9А-ЯЁҒӢӮҚҲҶ -]/g, '').replace(/\s+/g, ' ').trim().slice(0, 9);
     return { style: 'custom', text: text || 'NITRO' };
   }
   const num = String(p.num ?? '').replace(/\D/g, '').slice(0, 4).padStart(4, '0');

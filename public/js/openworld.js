@@ -1,4 +1,5 @@
 // Вид открытого мира: ближние участки подгружаются по ходу движения, дальние — упрощённые и видны всегда.
+import { tr } from './lang.js';
 import * as THREE from 'three';
 import { Builder, setPalette, PAL, World } from './world.js';
 import { groundMaterial, Leaves, leafMaterial, skyMaterial, waterMaterial, KIND, MOOD } from './nature.js';
@@ -488,7 +489,7 @@ export class OpenWorld {
   }
   // большие указатели над шоссе
   boards() {
-    const T = this.track, R = T.roads[0], L = [['W0', 'АЭРОДРОМ', 'КАНЬОН', -1], ['W1', 'ЦЕНТР', 'ПОРТ', -1], ['W2', 'ПОРТ', 'ЛЕС', -1], ['P1', 'ЛЕС', 'ВОСТОК', -1], ['F1', 'ЛЕСНАЯ ТРОПА', 'СЕВЕР', -1], ['N1', 'ЦЕНТР', 'ЧЁРНЫЙ ПИК', -1], ['M1', 'ЧЁРНЫЙ ПИК', 'КАНЬОН', -1], ['C1', 'КАНЬОН', 'НАБЕРЕЖНАЯ', -1], ['A1', 'АЭРОДРОМ', 'ЦЕНТР', -1]];
+    const T = this.track, R = T.roads[0], L = [['W0', tr('АЭРОДРОМ'), tr('КАНЬОН'), -1], ['W1', tr('ЦЕНТР'), tr('ПОРТ'), -1], ['W2', tr('ПОРТ'), tr('ЛЕС'), -1], ['P1', tr('ЛЕС'), tr('ВОСТОК'), -1], ['F1', tr('ЛЕСНАЯ ТРОПА'), tr('СЕВЕР'), -1], ['N1', tr('ЦЕНТР'), tr('ЧЁРНЫЙ ПИК'), -1], ['M1', tr('ЧЁРНЫЙ ПИК'), tr('КАНЬОН'), -1], ['C1', tr('КАНЬОН'), tr('НАБЕРЕЖНАЯ'), -1], ['A1', tr('АЭРОДРОМ'), tr('ЦЕНТР'), -1]];
     const b = new Builder();
     for (const [n, a, c] of L) {
       const i0 = T.nodes[n].find((i) => T.road[i] === 0);
@@ -619,7 +620,7 @@ export class OpenWorld {
     q.font = 'italic 800 104px "NR", "Arial Black", sans-serif';
     q.textAlign = 'center';
     q.textBaseline = 'middle';
-    q.fillText('NITRO ГАРАЖ', 512, 86);
+    q.fillText(tr('NITRO ГАРАЖ'), 512, 86);
     const tex = new THREE.CanvasTexture(cv);
     tex.colorSpace = THREE.SRGBColorSpace;
     const sign = new THREE.Mesh(new THREE.PlaneGeometry(13, 2), new THREE.MeshBasicMaterial({ toneMapped: false, map: tex }));

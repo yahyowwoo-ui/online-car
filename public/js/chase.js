@@ -2,6 +2,7 @@
 // Игрок-беглец: полицейский бот догоняет, обгоняет, разворачивается в заносе поперёк дороги — «вас поймали».
 // Игрок-полицейский: бот-беглец уходит по трассе, нужно держаться рядом, пока не заполнится шкала задержания.
 // Онлайн (startOnline): вместо бота — живой друг в той же комнате; итог погони решает сервер.
+import { tr } from './lang.js';
 import * as THREE from 'three';
 import { cornerSpeed, carContact } from './drive.js';
 import { createCar, animateCar, disposeCar, makeLabel, CarPhysics, MAX_SPEED } from './car.js';
@@ -44,20 +45,20 @@ export class Chase {
     this.car = createCar(role === 'runner' ? '#2a5bff' : '#ff2a4d', botModel, {
       plate: randomPlate(), flag: 'wave', paint: paints[Math.floor(Math.random() * paints.length)],
     });
-    this.car.group.add(makeLabel(role === 'runner' ? 'Полиция' : 'Беглец', role === 'runner' ? '#2a5bff' : '#ff2a4d'));
+    this.car.group.add(makeLabel(role === 'runner' ? tr('Полиция') : tr('Беглец'), role === 'runner' ? '#2a5bff' : '#ff2a4d'));
     this.scene.add(this.car.group);
     this.place();
 
     const e = this.el;
     e.box.classList.remove('hidden');
     e.box.classList.toggle('cop', role === 'cop');
-    e.role.textContent = role === 'runner' ? 'Ты убегаешь' : 'Ты полиция';
+    e.role.textContent = role === 'runner' ? tr('Ты убегаешь') : tr('Ты полиция');
     e.meterBox.classList.toggle('hidden', role !== 'cop');
-    this.hud.center(role === 'runner' ? 'ПОГОНЯ!' : 'ВПЕРЁД!', 1400, 'small');
+    this.hud.center(role === 'runner' ? tr('ПОГОНЯ!') : tr('ВПЕРЁД!'), 1400, 'small');
     this.hud.message(
       role === 'runner'
-        ? `Полиция на хвосте! Продержись ${Math.round(RUN_TIME / 60 * 10) / 10} мин — не дай себя заблокировать`
-        : 'Догони беглеца и держись рядом, пока не заполнится шкала задержания',
+        ? tr`Полиция на хвосте! Продержись ${Math.round(RUN_TIME / 60 * 10) / 10} мин — не дай себя заблокировать`
+        : tr('Догони беглеца и держись рядом, пока не заполнится шкала задержания'),
       5000
     );
   }
@@ -73,12 +74,12 @@ export class Chase {
     const e = this.el;
     e.box.classList.remove('hidden');
     e.box.classList.toggle('cop', role === 'cop');
-    e.role.textContent = role === 'runner' ? 'Ты убегаешь' : 'Ты полиция';
+    e.role.textContent = role === 'runner' ? tr('Ты убегаешь') : tr('Ты полиция');
     e.meterBox.classList.remove('hidden');
     this.hud.message(
       role === 'runner'
-        ? `Полиция стартует позади тебя. Продержись ${Math.round((this.limit / 60) * 10) / 10} мин и не дай прижать себя!`
-        : 'Догони беглеца и держись вплотную, пока не заполнится шкала задержания',
+        ? tr`Полиция стартует позади тебя. Продержись ${Math.round((this.limit / 60) * 10) / 10} мин и не дай прижать себя!`
+        : tr('Догони беглеца и держись вплотную, пока не заполнится шкала задержания'),
       6000
     );
   }
@@ -88,7 +89,7 @@ export class Chase {
     const now = this.now();
     if (this.state === 'go' && now >= this.startAt) {
       this.state = 'run';
-      this.hud.center(this.role === 'runner' ? 'ПОГОНЯ!' : 'ВПЕРЁД!', 1400, 'small');
+      this.hud.center(this.role === 'runner' ? tr('ПОГОНЯ!') : tr('ВПЕРЁД!'), 1400, 'small');
     }
     if (this.state !== 'done') this.t = Math.max(0, (now - this.startAt) / 1000);
     const opp = this.getOpp ? this.getOpp() : null;
@@ -129,7 +130,7 @@ export class Chase {
       this.engine.slowmo(true);
     } else {
       this.slowT = 99;
-      this.hud.center(result === 'escaped' ? 'УДАЛОСЬ УЙТИ!' : 'ПОДОЗРЕВАЕМЫЙ СКРЫЛСЯ', 0, 'small');
+      this.hud.center(result === 'escaped' ? tr('УДАЛОСЬ УЙТИ!') : tr('ПОДОЗРЕВАЕМЫЙ СКРЫЛСЯ'), 0, 'small');
     }
   }
 
@@ -242,7 +243,7 @@ export class Chase {
       case 'go':
         if (this.t > 2.5) {
           this.state = 'pursue';
-          this.hud.message('Полиция начала преследование!', 2000);
+          this.hud.message(tr('Полиция начала преследование!'), 2000);
         }
         return { handbrake: true };
       case 'pursue': {
@@ -261,7 +262,7 @@ export class Chase {
         if (gap < -9 && B.fwd > 12) {
           this.state = 'block';
           this.blockT = 0;
-          this.hud.message('Полиция перекрывает дорогу!', 1600);
+          this.hud.message(tr('Полиция перекрывает дорогу!'), 1600);
         }
         if (gap > 50) this.state = 'pursue';
         this.nearArrest(gdt, dist, Math.hypot(P.vx, P.vz));
@@ -279,7 +280,7 @@ export class Chase {
         if (this.blockT > 2 && dist < 22 && pv < 2.5) this.arrest(); // остановились перед кордоном
         if ((gap > 14 && this.blockT > 1.2) || this.blockT > 8) {
           this.state = 'pursue';
-          this.hud.message('Ушли от кордона! Полиция разворачивается', 1600);
+          this.hud.message(tr('Ушли от кордона! Полиция разворачивается'), 1600);
         }
         return inp;
       }
@@ -416,7 +417,7 @@ export class Chase {
         this.lockPlayer = true;
         this.endT = 0;
         this.slowT = 99;
-        this.hud.center(this.role === 'runner' ? 'ПОБЕГ УДАЛСЯ: УДАЛОСЬ УЙТИ!' : 'ПОДОЗРЕВАЕМЫЙ СКРЫЛСЯ', 0, 'small');
+        this.hud.center(this.role === 'runner' ? tr('ПОБЕГ УДАЛСЯ: УДАЛОСЬ УЙТИ!') : tr('ПОДОЗРЕВАЕМЫЙ СКРЫЛСЯ'), 0, 'small');
       }
       return;
     }
@@ -433,14 +434,14 @@ export class Chase {
       if (this.slowT >= 2.4 && !this.shown) {
         this.shown = true;
         this.engine.slowmo(false);
-        this.hud.center(this.result === 'caught' ? 'ТЕБЯ ПОЙМАЛИ!' : 'ПОДОЗРЕВАЕМЫЙ ЗАДЕРЖАН!', 0, this.result === 'caught' ? 'warn big' : 'small');
+        this.hud.center(this.result === 'caught' ? tr('ТЕБЯ ПОЙМАЛИ!') : tr('ПОДОЗРЕВАЕМЫЙ ЗАДЕРЖАН!'), 0, this.result === 'caught' ? 'warn big' : 'small');
       }
       if (this.slowT > 4.5) this.cine = null;
     }
     this.endT += dt;
     if (this.endT > 2.5 && !this.hinted) {
       this.hinted = true;
-      this.hud.message(this.online ? 'Скоро снова лобби — нажми «Готов» для новой погони' : 'Enter — ещё раз, Esc — в меню', 6000);
+      this.hud.message(this.online ? tr('Скоро снова лобби — нажми «Готов» для новой погони') : tr('Enter — ещё раз, Esc — в меню'), 6000);
     }
     if (this.endT > 8 && !this.online) this.restart();
   }
@@ -458,15 +459,15 @@ export class Chase {
     const left = Math.max(0, limit - this.t);
     const m = Math.floor(left / 60), s = Math.floor(left % 60);
     e.time.textContent = `${m}:${String(s).padStart(2, '0')}`;
-    const who = this.role === 'runner' ? 'Полиция' : 'Беглец';
-    e.dist.textContent = Number.isFinite(dist) ? `${who}: ${Math.round(dist)} м` : `${who}: —`;
+    const who = this.role === 'runner' ? tr('Полиция') : tr('Беглец');
+    e.dist.textContent = Number.isFinite(dist) ? tr`${who}: ${Math.round(dist)} м` : `${who}: —`;
     e.dist.classList.toggle('near', dist < 40);
     if (this.role === 'cop' || this.online) e.meter.style.width = `${Math.round(clamp(this.meter, 0, 1) * 100)}%`;
   }
 
   mapDot() {
     if (!this.active || this.online) return null;
-    return { x: this.phys.pos.x, z: this.phys.pos.z, color: this.role === 'runner' ? '#2a5bff' : '#ff2a4d', name: this.role === 'runner' ? 'Полиция' : 'Беглец' };
+    return { x: this.phys.pos.x, z: this.phys.pos.z, color: this.role === 'runner' ? '#2a5bff' : '#ff2a4d', name: this.role === 'runner' ? tr('Полиция') : tr('Беглец') };
   }
 }
 

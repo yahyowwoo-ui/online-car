@@ -176,7 +176,7 @@ const cleanName = (v) =>
   String(v ?? '')
     .replace(/[\u0000-\u001f\u007f<>]/g, '')
     .trim()
-    .slice(0, 16) || 'Гонщик';
+    .slice(0, 16) || 'Ронанда';
 const cleanColor = (v, fallback) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : fallback);
 // комната друзей: ID из 6 цифр и пароль по желанию
 const isRoomId = (v) => typeof v === 'string' && /^\d{6}$/.test(v);
@@ -198,7 +198,7 @@ function cleanLook(v) {
   const p = l.plate && typeof l.plate === 'object' ? l.plate : {};
   let plate;
   if (p.style === 'custom') {
-    const text = String(p.text ?? '').toUpperCase().replace(/[^A-Z0-9А-ЯЁ -]/g, '').replace(/\s+/g, ' ').trim().slice(0, 9);
+    const text = String(p.text ?? '').toUpperCase().replace(/[^A-Z0-9А-ЯЁҒӢӮҚҲҶ -]/g, '').replace(/\s+/g, ' ').trim().slice(0, 9);
     plate = { style: 'custom', text: text || 'NITRO' };
   } else {
     plate = {
@@ -674,6 +674,7 @@ function handle(p, m) {
       let ts = isNum(m.t, 1e15) && Math.abs(m.t - now) < 10000 ? Math.round(m.t) : now;
       if (p.state && p.state.t && ts <= p.state.t) ts = p.state.t + 1;
       p.state = { t: ts, p: m.p, r: m.r, s: m.s, prog: counted ? progOf(p) : m.prog, n: m.n ? 1 : 0, b: m.b ? 1 : 0 };
+      if (room.phase === 'free' && Array.isArray(m.w) && m.w.length === 4 && m.w.every((v) => isNum(v, 1e4))) p.state.w = m.w; // вышел из машины: где она стоит
       if (Number.isInteger(m.d) && m.d > 0 && m.d < 1024) p.state.d = m.d; // какие детали отлетели
       if (isNum(m.m, 1.01) && m.m > 0) p.state.m = Math.round(m.m * 100) / 100;
       if (counted && p.run >= lapsOf(room) * trackOf(room).N) finish(p);

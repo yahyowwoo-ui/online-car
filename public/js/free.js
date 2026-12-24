@@ -1,4 +1,5 @@
 // Свободная езда в открытом мире: время суток и погода, испытания, GPS, карта, гаражи, награды.
+import { tr } from './lang.js';
 import * as THREE from 'three';
 import { MOOD } from './nature.js';
 import { SIZE, GARAGES, districtOf } from './open.js';
@@ -38,28 +39,28 @@ export function rainAt(now) {
 // ---------- испытания ----------
 // speed — радар на дороге, drift — участок заноса, sprint — заезд на время, drag — разгон по прямой
 const EVENTS = [
-  { id: 's1', type: 'speed', name: 'Радар «Большой проспект»', at: [560, 400], goal: [110, 150, 190] },
-  { id: 's2', type: 'speed', name: 'Радар «Мост»', at: [-1480, 935], goal: [150, 190, 225] },
-  { id: 's3', type: 'speed', name: 'Радар «Западное шоссе»', at: [-1800, 200], goal: [160, 200, 235] },
-  { id: 's4', type: 'speed', name: 'Радар «Северное шоссе»', at: [560, -335], goal: [160, 200, 235] },
-  { id: 's5', type: 'speed', name: 'Радар «Набережная»', at: [500, 940], goal: [140, 180, 220] },
-  { id: 's6', type: 'speed', name: 'Радар «Лес»', at: [1150, -20], goal: [100, 130, 160] },
-  { id: 's7', type: 'speed', name: 'Радар «Полоса»', at: [-560, 500], goal: [150, 185, 215] },
-  { id: 'd1', type: 'drift', name: 'Дрифт «Шпильки пика»', from: [-640, -880], to: [-820, -1270], goal: [350, 900, 1800] },
-  { id: 'd2', type: 'drift', name: 'Дрифт «Вершина»', from: [170, -1500], to: [690, -1240], goal: [350, 900, 1800] },
-  { id: 'd3', type: 'drift', name: 'Дрифт «Спуск»', from: [650, -1080], to: [700, -540], goal: [350, 900, 1800] },
-  { id: 'd4', type: 'drift', name: 'Дрифт «Каньон»', from: [-1430, -60], to: [-1080, 40], goal: [250, 700, 1400] },
-  { id: 'd5', type: 'drift', name: 'Дрифт «Портовый»', from: [900, 735], to: [1620, 640], goal: [250, 700, 1400] },
-  { id: 'r1', type: 'sprint', name: 'Городской спринт', from: [-240, 805], to: [720, 130], via: [[240, 805], [240, 400]] },
-  { id: 'r2', type: 'sprint', name: 'Подъём на пик', from: [-700, -560], to: [520, -1330] },
-  { id: 'r3', type: 'sprint', name: 'Вдоль океана', from: [700, 942], to: [-1740, 560], via: [[-300, 950]] },
-  { id: 'r4', type: 'sprint', name: 'Лесная тропа', from: [1470, -430], to: [520, -1330], via: [[1330, -1300]] },
-  { id: 'r5', type: 'sprint', name: 'Дно каньона', from: [-900, 190], to: [-1810, 60], via: [[-1110, -390]] },
-  { id: 'r6', type: 'sprint', name: 'Большое кольцо', from: [240, 948], to: [-30, 955], via: [[780, 945], [1830, 120], [200, -340], [-1810, 60], [-1080, 1010]] },
-  { id: 'g1', type: 'drag', name: 'Драг 402 м', from: [-1300, 500], to: [-898, 500] },
+  { id: 's1', type: 'speed', name: tr('Радар «Большой проспект»'), at: [560, 400], goal: [110, 150, 190] },
+  { id: 's2', type: 'speed', name: tr('Радар «Мост»'), at: [-1480, 935], goal: [150, 190, 225] },
+  { id: 's3', type: 'speed', name: tr('Радар «Западное шоссе»'), at: [-1800, 200], goal: [160, 200, 235] },
+  { id: 's4', type: 'speed', name: tr('Радар «Северное шоссе»'), at: [560, -335], goal: [160, 200, 235] },
+  { id: 's5', type: 'speed', name: tr('Радар «Набережная»'), at: [500, 940], goal: [140, 180, 220] },
+  { id: 's6', type: 'speed', name: tr('Радар «Лес»'), at: [1150, -20], goal: [100, 130, 160] },
+  { id: 's7', type: 'speed', name: tr('Радар «Полоса»'), at: [-560, 500], goal: [150, 185, 215] },
+  { id: 'd1', type: 'drift', name: tr('Дрифт «Шпильки пика»'), from: [-640, -880], to: [-820, -1270], goal: [350, 900, 1800] },
+  { id: 'd2', type: 'drift', name: tr('Дрифт «Вершина»'), from: [170, -1500], to: [690, -1240], goal: [350, 900, 1800] },
+  { id: 'd3', type: 'drift', name: tr('Дрифт «Спуск»'), from: [650, -1080], to: [700, -540], goal: [350, 900, 1800] },
+  { id: 'd4', type: 'drift', name: tr('Дрифт «Каньон»'), from: [-1430, -60], to: [-1080, 40], goal: [250, 700, 1400] },
+  { id: 'd5', type: 'drift', name: tr('Дрифт «Портовый»'), from: [900, 735], to: [1620, 640], goal: [250, 700, 1400] },
+  { id: 'r1', type: 'sprint', name: tr('Городской спринт'), from: [-240, 805], to: [720, 130], via: [[240, 805], [240, 400]] },
+  { id: 'r2', type: 'sprint', name: tr('Подъём на пик'), from: [-700, -560], to: [520, -1330] },
+  { id: 'r3', type: 'sprint', name: tr('Вдоль океана'), from: [700, 942], to: [-1740, 560], via: [[-300, 950]] },
+  { id: 'r4', type: 'sprint', name: tr('Лесная тропа'), from: [1470, -430], to: [520, -1330], via: [[1330, -1300]] },
+  { id: 'r5', type: 'sprint', name: tr('Дно каньона'), from: [-900, 190], to: [-1810, 60], via: [[-1110, -390]] },
+  { id: 'r6', type: 'sprint', name: tr('Большое кольцо'), from: [240, 948], to: [-30, 955], via: [[780, 945], [1830, 120], [200, -340], [-1810, 60], [-1080, 1010]] },
+  { id: 'g1', type: 'drag', name: tr('Драг 402 м'), from: [-1300, 500], to: [-898, 500] },
 ];
 const COLORS = { speed: 0xff4d5e, drift: 0xb86bff, sprint: 0x35d07f, drag: 0xff9a2e, garage: 0xffc61a, shard: 0x36d6ff };
-const LETTER = { speed: 'Р', drift: 'Д', sprint: 'З', drag: '4' };
+const LETTER = { speed: tr('Р'), drift: tr('Д'), sprint: tr('З'), drag: '4' };
 const STAR_COINS = [150, 300, 600]; // за каждую новую звезду
 const stars = (n) => '★'.repeat(n) + '☆'.repeat(3 - n);
 
@@ -223,7 +224,7 @@ export class Free {
 
   // ---------- каждый кадр ----------
   update(dt, now, inp) {
-    const { phys, hud } = this.api, p = phys.pos, v = Math.hypot(phys.vx, phys.vz), T = this.track;
+    const { phys, hud } = this.api, p = this.api.at(), v = Math.hypot(phys.vx, phys.vz), T = this.track;
     // район и часы
     this.slow = (this.slow || 0) + dt;
     if (this.slow > 0.25) {
@@ -232,12 +233,14 @@ export class Free {
       if (d !== this.district) (this.district = d), hud.message(d, 2200);
       const h = this.hour, mm = Math.floor((h % 1) * 60);
       $('fhClock').textContent = `${String(Math.floor(h)).padStart(2, '0')}:${String(mm - (mm % 5)).padStart(2, '0')}`;
-      $('fhWeather').textContent = this.rain > 0.35 ? 'Дождь' : this.night > 0.6 ? 'Ночь' : 'Ясно';
+      $('fhWeather').textContent = this.rain > 0.35 ? tr('Дождь') : this.night > 0.6 ? tr('Ночь') : tr('Ясно');
       if (this.target) this.guide(p);
     }
+    // пешком: ни наград за езду, ни испытаний
+    if (this.api.onFoot()) return (this.near = null), (this.last = null), this.ask('');
     if (this.api.drift() < (this.paid || 0)) this.paid = 0; // занос сорвался ударом
     // утонул — возвращаем на дорогу
-    if (p.y < -1.1) return this.api.respawnAt(p.x, p.z, 'Машину достали из воды');
+    if (p.y < -1.1) return this.api.respawnAt(p.x, p.z, tr('Машину достали из воды'));
     this.reward(dt, v);
     this.near = null;
     let ask = '';
@@ -246,12 +249,12 @@ export class Free {
       const [u, w] = g.into(p.x, p.z);
       if (Math.abs(u) < 5 && w > -8 && w < 7) {
         this.near = { type: 'garage', g };
-        if (v < 3) ask = 'Тюнинг и ремонт';
+        if (v < 3) ask = tr('Тюнинг и ремонт');
       }
     }
     // заправка: остановись под навесом — полный баллон нитро
     for (const g of T.stations) if (Math.hypot(g.x - p.x, g.z - p.z) < 11) {
-      if (v < 6 && phys.nitro < 0.97) (phys.nitro = 1), hud.message('Нитро заправлено', 1600);
+      if (v < 6 && phys.nitro < 0.97) (phys.nitro = 1), hud.message(tr('Нитро заправлено'), 1600);
       else if (v >= 6) ask = '';
     }
     // испытания
@@ -270,7 +273,7 @@ export class Free {
           if (d < 11 && v > 7 && now > (e.wait || 0)) this.begin(e, now);
         } else if (d < 6.5) {
           this.near = e;
-          if (v < 3) ask = `${e.name}: старт`;
+          if (v < 3) ask = tr`${e.name}: старт`;
         }
       }
     // осколки
@@ -283,8 +286,8 @@ export class Free {
       if (Math.hypot(s.p.x - p.x, s.p.z - p.z) < 2.6 && Math.abs(s.p.y - p.y) < 3) {
         this.save.found.push(s.k);
         const n = this.save.found.length;
-        this.pay(100, `Осколок ${n} из ${this.shards.length}`);
-        if (n === this.shards.length) this.pay(3000, 'Все осколки найдены!');
+        this.pay(100, tr`Осколок ${n} из ${this.shards.length}`);
+        if (n === this.shards.length) this.pay(3000, tr('Все осколки найдены!'));
         continue;
       }
       pv.copy(s.p).y += Math.sin(this.spin * 2 + s.k) * 0.15;
@@ -304,7 +307,7 @@ export class Free {
   }
   use() {
     if (!this.on || this.api.inShop()) return;
-    if (this.active && this.active.type !== 'drift') return this.end(false, 'Заезд отменён');
+    if (this.active && this.active.type !== 'drift') return this.end(false, tr('Заезд отменён'));
     if (Math.hypot(this.api.phys.vx, this.api.phys.vz) > 4 || !this.near) return;
     if (this.near.type === 'garage') return this.api.openShop(this.near.g);
     this.begin(this.near, this.api.now());
@@ -314,7 +317,7 @@ export class Free {
   pay(n, why) {
     this.api.addCoins(n);
     localStorage.setItem('nr_free', JSON.stringify(this.save));
-    this.api.hud.message(`${why}: +${n} монет`, 2200);
+    this.api.hud.message(tr`${why}: +${n} монет`, 2200);
     this.coinsText();
   }
   coinsText() {
@@ -331,7 +334,7 @@ export class Free {
     if (v > 6) {
       this.clean += go;
       this.save.km += go / 1000;
-      if (this.clean > 1000) (this.clean -= 1000), this.pay(50, 'Чистый километр');
+      if (this.clean > 1000) (this.clean -= 1000), this.pay(50, tr('Чистый километр'));
     }
   }
   // занос закончился: очки → монеты
@@ -342,7 +345,7 @@ export class Free {
     this.paid = 0;
     if (this.active?.type === 'drift') return void (this.active.pts += pts);
     const c = Math.min(400, Math.floor(pts / 20));
-    if (c >= 10) this.pay(c, `Дрифт ${Math.round(pts)}`);
+    if (c >= 10) this.pay(c, tr`Дрифт ${Math.round(pts)}`);
   }
   result(e, value, better, text) {
     const n = e.goal.filter((g) => (better > 0 ? value >= g : value <= g)).length, was = this.save.best[e.id], best = was === undefined ? true : better > 0 ? value > was.v : value < was.v, had = was?.n || 0;
@@ -353,11 +356,11 @@ export class Free {
     if (best) this.save.best[e.id] = { v: value, n: Math.max(n, had) };
     if (coins) this.pay(coins, e.name);
     this.api.hud.center(`${stars(n)}\n${text}`, 3200, 'small');
-    if (best && was) this.api.hud.message('Новый рекорд!', 2000);
+    if (best && was) this.api.hud.message(tr('Новый рекорд!'), 2000);
     localStorage.setItem('nr_free', JSON.stringify(this.save));
   }
   radar(e, kmh) {
-    this.result(e, Math.round(kmh), 1, `${Math.round(kmh)} км/ч`);
+    this.result(e, Math.round(kmh), 1, tr`${Math.round(kmh)} км/ч`);
   }
 
   // ---------- заезд ----------
@@ -375,7 +378,7 @@ export class Free {
     this.finishMark.visible = true;
     this.finishMark.position.copy(e.end);
     if (e.type !== 'drag') this.route(e.route, true);
-    if (e.type === 'drift') this.api.hud.message('Дрифтуй до белого столба!', 2200);
+    if (e.type === 'drift') this.api.hud.message(tr('Дрифтуй до белого столба!'), 2200);
     if (e.type !== 'drift') {
       const T = this.track, P = this.api.phys, a = e.type === 'drag' ? new THREE.Vector3(1, 0, 0) : T.pts[e.route[4]].clone().sub(T.pts[e.route[0]]);
       P.reset(e.pos, Math.atan2(a.x, a.z));
@@ -391,21 +394,21 @@ export class Free {
     if (left > 0) {
       const n = String(Math.ceil(left / 1000));
       if (this.count !== n) hud.center((this.count = n), 900);
-      $('evInfo').textContent = 'На старт…';
+      $('evInfo').textContent = tr('На старт…');
       return;
     }
-    if (this.count) (this.count = ''), hud.center('ВПЕРЁД!', 700);
+    if (this.count) (this.count = ''), hud.center(tr('ВПЕРЁД!'), 700);
     const t = (now - e.t0) / 1000, d = Math.hypot(p.x - e.end.x, p.z - e.end.z);
     if (e.type === 'drift') {
       const live = e.pts + Math.max(0, this.api.drift() - (this.paid || 0));
-      $('evInfo').textContent = `${Math.round(live)} очков · до финиша ${Math.round(d)} м`;
+      $('evInfo').textContent = tr`${Math.round(live)} очков · до финиша ${Math.round(d)} м`;
       e.off = v < 2 ? e.off + dt : 0;
       if (d < 13) {
         this.end(true);
         this.paid = this.api.drift();
-        return this.result(e, Math.round(live), 1, `${Math.round(live)} очков`);
+        return this.result(e, Math.round(live), 1, tr`${Math.round(live)} очков`);
       }
-      if (e.off > 5 || t > 150) this.end(false, 'Дрифт-участок покинут');
+      if (e.off > 5 || t > 150) this.end(false, tr('Дрифт-участок покинут'));
       return;
     }
     // срезать нельзя: идём по маршруту точка за точкой
@@ -414,14 +417,14 @@ export class Free {
       for (let k = e.k; k < Math.min(e.route.length, e.k + 24); k++) { const q = T.pts[e.route[k]]; if (Math.hypot(q.x - p.x, q.z - p.z) < 24) e.k = k; }
       const q = T.pts[e.route[e.k]];
       e.off = Math.hypot(q.x - p.x, q.z - p.z) > 70 ? e.off + dt : 0;
-      if (e.off > 6) return this.end(false, 'Маршрут потерян');
+      if (e.off > 6) return this.end(false, tr('Маршрут потерян'));
     }
     $('evInfo').textContent = `${fmtTime(t * 1000)} · ${e.goal.map((g, i) => `${3 - (2 - i)}★ ${fmtTime(g * 1000).replace(/\.000$/, '')}`).join('  ')}`;
     const done = e.type === 'drag' ? p.x >= e.end.x && Math.abs(p.z - e.end.z) < 26 : d < 16 && e.k > e.route.length - 14;
     if (done) {
       this.end(true);
       this.result(e, Math.round(t * 1000) / 1000, -1, fmtTime(t * 1000));
-    } else if (t > (e.len ? e.len / 6 : 60)) this.end(false, 'Время вышло');
+    } else if (t > (e.len ? e.len / 6 : 60)) this.end(false, tr('Время вышло'));
   }
   end(ok, text) {
     const e = this.active;
@@ -450,7 +453,7 @@ export class Free {
     if (Math.hypot(t.x - p.x, t.z - p.z) < 28) {
       this.target = null;
       if (!this.active) this.route(null);
-      return this.api.hud.message('Ты на месте', 1800);
+      return this.api.hud.message(tr('Ты на месте'), 1800);
     }
     if (this.active) return;
     // съехал с маршрута — строим заново
@@ -519,7 +522,7 @@ export class Free {
   icons() {
     const l = [];
     for (const e of this.events) l.push({ x: e.pos.x, z: e.pos.z, c: COLORS[e.type], t: LETTER[e.type], e, name: e.name, n: this.save.best[e.id]?.n || 0 });
-    for (const q of GARAGES) l.push({ x: q.x + Math.sin(q.yaw) * 17, z: q.z + Math.cos(q.yaw) * 17, c: COLORS.garage, t: 'Г', name: q.name });
+    for (const q of GARAGES) l.push({ x: q.x + Math.sin(q.yaw) * 17, z: q.z + Math.cos(q.yaw) * 17, c: COLORS.garage, t: tr('Г'), name: q.name });
     return l;
   }
   // g — холст, (cx, cz) — центр, s — пикселей на метр, w и h — размер
@@ -593,14 +596,14 @@ export class Free {
     }
   }
   minimap(cv, cars) {
-    const g = cv.getContext('2d'), p = this.api.phys.pos, w = cv.width;
+    const g = cv.getContext('2d'), p = this.api.at(), w = cv.width;
     this.paint(g, w, w, p.x, p.z, (w / 520) * (1 - Math.min(0.35, Math.abs(this.api.phys.fwd) / 190)), false, cars);
   }
   showMap(on) {
     if (on === !$('worldMap').classList.contains('hidden')) return;
     $('worldMap').classList.toggle('hidden', !on);
     if (!on) return void (this.view = null);
-    const p = this.api.phys.pos;
+    const p = this.api.at();
     this.view = { x: p.x, z: p.z, s: 0.32 };
     this.drawMap();
   }
@@ -631,10 +634,10 @@ export class Free {
       if (!one || moved > 10 || !this.view || e.type === 'pointercancel') return;
       // нажали на место: рядом со значком — едем к нему, иначе просто точка на дороге; ещё раз туда же — убрать
       const [x, z] = world(e), o = this.icons().map((q) => ({ ...q, d: Math.hypot(q.x - x, q.z - z) })).sort((p, q) => p.d - q.d)[0], hit = o && o.d < 22 / this.view.s;
-      if (this.target && Math.hypot(this.target.x - x, this.target.z - z) < 18 / this.view.s) return this.setTarget(null), this.note('Маршрут убран');
+      if (this.target && Math.hypot(this.target.x - x, this.target.z - z) < 18 / this.view.s) return this.setTarget(null), this.note(tr('Маршрут убран'));
       const n = this.track.nearestGlobal(x, z), q = hit ? o : this.track.pts[n.best];
       this.setTarget(q.x, q.z, hit ? o.name : '');
-      this.note(`${hit ? o.name : 'Точка на дороге'} · ${((this.path?.length || 0) * 4 / 1000).toFixed(1)} км${hit && o.e ? ` · ${stars(o.n)}` : ''}`);
+      this.note(tr`${hit ? o.name : tr('Точка на дороге')} · ${((this.path?.length || 0) * 4 / 1000).toFixed(1)} км${hit && o.e ? ` · ${stars(o.n)}` : ''}`);
     };
     cv.addEventListener('pointerup', up);
     cv.addEventListener('pointercancel', up);

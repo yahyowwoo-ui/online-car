@@ -215,6 +215,7 @@ export function setEnv(tex) {
 
 // ---------- отражения ----------
 let pmrem = null;
+export const resetBake = () => (pmrem = null); // видеокарта перезапустилась
 function bake(renderer, scene, far) {
   pmrem ??= new THREE.PMREMGenerator(renderer);
   const t = pmrem.fromScene(scene, 0, 0.1, far);

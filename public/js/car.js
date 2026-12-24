@@ -57,13 +57,58 @@ const SHARED = new Set([flameMat, beamMat, beamGeo, sirenGeo, flameGeo, neonGeo,
 
 // id → { body, wheel, far, R, wheels, size, ranges … }; hi — подробная версия, грузится только когда понадобится
 const models = {}, hi = {}, hiWait = {};
-let loaded = 0;
 const loader = new GLTFLoader();
-async function readModel(file, keys) {
-  const g = await loader.loadAsync(`/models/${file}.glb`), m = { ranges: {} };
+const phone = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+export const loadLog = []; // что пошло не так при загрузке — для подсказки игроку
+// Файл с настоящим ходом загрузки. Сеть «замерла» на STALL мс — обрываем и пробуем снова, вечного ожидания нет.
+const STALL = 12000, TRIES = 4;
+async function download(url, onPart) {
+  let last;
+  for (let k = 0; k < TRIES; k++) {
+    const stop = new AbortController();
+    let timer = setTimeout(() => stop.abort(), STALL);
+    const alive = () => (clearTimeout(timer), (timer = setTimeout(() => stop.abort(), STALL)));
+    try {
+      const r = await fetch(THREE.DefaultLoadingManager.resolveURL(url), { signal: stop.signal, cache: k ? 'reload' : 'default' });
+      if (!r.ok) throw new Error('ответ ' + r.status);
+      const total = Number(r.headers.get('X-Raw-Length')) || 0;
+      if (!r.body || !r.body.getReader) {
+        const buf = await r.arrayBuffer();
+        onPart?.(1);
+        return buf;
+      }
+      const rd = r.body.getReader(), parts = [];
+      let n = 0;
+      for (;;) {
+        alive();
+        const { done, value } = await rd.read();
+        if (done) break;
+        parts.push(value);
+        n += value.length;
+        if (total) onPart?.(Math.min(1, n / total));
+      }
+      const out = new Uint8Array(n);
+      let at = 0;
+      for (const q of parts) out.set(q, at), (at += q.length);
+      if (total && n !== total) throw new Error('файл пришёл не целиком');
+      return out.buffer;
+    } catch (e) {
+      last = stop.signal.aborted ? new Error('сеть не отвечает') : e;
+      loadLog.push(`${url}: ${last.message}`);
+      if (k < TRIES - 1) await new Promise((r) => setTimeout(r, 500 * 2 ** k));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw last;
+}
+async function readModel(file, keys, onPart) {
+  const g = await loader.parseAsync(await download(`/models/${file}.glb`, onPart), ''), m = { ranges: {} };
   g.scene.updateMatrixWorld();
   for (const k of keys) {
-    const o = g.scene.getObjectByName(k), geo = o.geometry, src = geo.attributes.position, p = new Float32Array(src.count * 3), s = o.scale.x;
+    const o = g.scene.getObjectByName(k);
+    if (!o?.geometry?.attributes.position || !o.geometry.attributes.color || !o.geometry.index || !o.userData.ranges) throw new Error(`${file}: нет детали ${k}`);
+    const geo = o.geometry, src = geo.attributes.position, p = new Float32Array(src.count * 3), s = o.scale.x;
     for (let i = 0; i < src.count; i++) (p[i * 3] = src.getX(i) * s), (p[i * 3 + 1] = src.getY(i) * s), (p[i * 3 + 2] = src.getZ(i) * s);
     geo.setAttribute('position', new THREE.BufferAttribute(p, 3)); // в файле координаты сжаты до 16 бит
     geo.computeBoundingBox();
@@ -75,17 +120,31 @@ async function readModel(file, keys) {
   }
   return m;
 }
+const waits = {};
 let allLoaded = false;
-// Сначала своя машина (first) — её сразу видно в гараже, потом остальные; подробные версии — после всех
-export async function loadCarModels(first, onFirst, onProgress) {
-  const ids = Object.keys(CAR_MODELS);
-  const one = async (n) => {
-    models[n] = await readModel(n, ['body', 'wheel', 'far']);
-    onProgress(++loaded / ids.length);
+export const onModel = []; // кому сказать, что догрузилась ещё одна машина
+// одна машина; повторный вызов ждёт ту же загрузку, а после неудачи пробует заново
+export function loadModel(id, onPart) {
+  if (models[id]) return Promise.resolve(models[id]);
+  return (waits[id] ??= readModel(id, ['body', 'wheel', 'far'], onPart).then(
+    (m) => {
+      models[id] = m;
+      for (const f of onModel) f(id);
+      return m;
+    },
+    (e) => {
+      delete waits[id];
+      throw e;
+    }
+  ));
+}
+// Своя машина нужна, чтобы начать; остальные тянем в фоне: на телефоне по одной, чтобы не забить память и сеть.
+export async function loadRest(first) {
+  const queue = Object.keys(CAR_MODELS).filter((n) => n !== first);
+  const worker = async () => {
+    while (queue.length) await loadModel(queue.shift()).catch(() => {});
   };
-  await one(first);
-  onFirst();
-  await Promise.all(ids.filter((n) => n !== first).map(one));
+  await Promise.all(Array.from({ length: phone ? 1 : 3 }, worker));
   allLoaded = true;
 }
 export const hasModel = (id) => !!models[id];
@@ -95,7 +154,7 @@ export function loadHi(id) {
   return hiWait[id];
 }
 
-// машины уже загружены? (до этого машину не создать)
+// хоть одна машина есть? (до этого машину не создать)
 export const modelsLoaded = () => Object.keys(models).length > 0;
 
 // ---------- отрывные детали ----------
@@ -175,7 +234,8 @@ const fireMat = (hex) => {
 const WING_AT = { sport: [0.86, -2.0, 1.6], coupe: [0.945, -2.08, 1.42], hatch: [1.405, -1.62, 1.2], sedan: [0.945, -2.1, 1.4], police: [0.945, -2.1, 1.4], jeep: [1.78, -1.82, 1.34], bus: [1.88, -1.82, 1.36] };
 // Машина. Перед смотрит в +Z, колёса стоят на y = 0. Размер столкновений у всех моделей одинаковый.
 export function createCar(color, model, look = {}) {
-  const police = model === 'police', id = models[model] ? model : DEFAULT_MODEL, M = models[id];
+  // нужная ещё не пришла — временно берём любую готовую; когда догрузится, main.js пересоздаст машину
+  const police = model === 'police', id = models[model] ? model : models[DEFAULT_MODEL] ? DEFAULT_MODEL : Object.keys(models)[0], M = models[id];
   const group = new THREE.Group(), body = new THREE.Group(), detail = new THREE.Group();
   group.add(body);
   let paint = police ? 'white' : PAINTS[look.paint] ? look.paint : DEFAULT_PAINT;
@@ -212,7 +272,7 @@ export function createCar(color, model, look = {}) {
   beams.visible = false;
   group.add(beams);
 
-  const car = { group, body, shell, far, detail, wheelMat: carMaterial(Ur), calMat: null, wheels: null, flames, beams, mat, U, rim: id, ride: 0, wheelR: M.R, hubs: M.wheels, seatAt: [0.36, M.roof - 0.265, M.cab - 0.86], hood: M.roof, spin: 0, steerA: 0, model: id, lost: 0, low: gfx.low, lod: 'mid' };
+  const car = { group, body, shell, far, detail, wheelMat: carMaterial(Ur), calMat: null, wheels: null, flames, beams, mat, U, rim: id, ride: 0, wheelR: M.R, hubs: M.wheels, seatAt: [0.36, M.roof - 0.265, M.cab - 0.86], hood: M.roof, spin: 0, steerA: 0, model: id, stand: id !== model && !!CAR_MODELS[model], lost: 0, low: gfx.low, lod: 'mid' };
   car.wheels = four(M.wheel, car.wheelMat);
   const shape = () => {
     const h = car.lod === 'hi';

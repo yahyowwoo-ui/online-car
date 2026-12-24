@@ -6,10 +6,10 @@ import { OpenWorld } from './openworld.js';
 import { Free } from './free.js';
 import { GEARS, carContact, CAR_STATS, PLAIN } from './drive.js';
 import {
-  createCar, modelsLoaded, animateCar, setCarDetail, makeLabel, disposeCar, CarPhysics, rideHeight, seat, flightPitch, pieceOf, PARTS, WHEEL_BIT, BOOM, MAX_SPEED, CAR_MODELS, loadCarModels, hasModel,
+  createCar, modelsLoaded, animateCar, setCarDetail, makeLabel, disposeCar, CarPhysics, rideHeight, seat, flightPitch, pieceOf, PARTS, WHEEL_BIT, BOOM, MAX_SPEED, CAR_MODELS, loadModel, loadRest, onModel, hasModel,
   PAINTS, POLICE_MODELS, CAR_SPECS, DEFAULT_MODEL, DEFAULT_PAINT, paintHex,
 } from './car.js';
-import { gfx, setEnv, mapEnv, studioEnv, Studio } from './paint.js';
+import { gfx, setEnv, mapEnv, studioEnv, resetBake, Studio } from './paint.js';
 import { TUNE, TUNE_KEYS, COLORS, tuneIds, cleanTune } from './tune.js';
 import { cleanPlate, randomPlate, cleanFlag, drawPlate, REGIONS } from './plates.js';
 import { Net } from './net.js';
@@ -32,7 +32,7 @@ try {
 // видеокарта «отвалилась» (память телефона, драйвер): игра продолжится сама, когда графика вернётся
 let glLost = false;
 canvas.addEventListener('webglcontextlost', () => (glLost = true));
-canvas.addEventListener('webglcontextrestored', () => { glLost = false; envs.clear(); });
+canvas.addEventListener('webglcontextrestored', () => { glLost = false; envs.clear(); resetBake(); });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.setSize(innerWidth, innerHeight);
 renderer.debug.checkShaderErrors = false; // проверка шейдеров нужна только при разработке и тормозит старт
@@ -132,9 +132,18 @@ function updateEnv() {
   if (!envs.has(id)) {
     const s = studioOn ? null : world.sky(), t = THEMES[track.id];
     s?.position.set(0, 0, 0);
-    envs.set(id, (studioOn ? studioEnv(renderer) : mapEnv(renderer, s, new THREE.Color(t.bounce).multiplyScalar(0.55), new THREE.Color(track.id === 'snow' ? 0x51606e : track.id === 'canyon' ? 0x6b4a33 : 0x2f4a30))).texture);
+    envs.set(id, (studioOn ? studioEnv(renderer) : mapEnv(renderer, s, new THREE.Color(t.bounce).multiplyScalar(0.55), new THREE.Color(track.id === 'snow' ? 0x51606e : track.id === 'canyon' ? 0x6b4a33 : 0x2f4a30))));
   }
-  setEnv(envs.get(id));
+  const cur = envs.get(id);
+  envs.delete(id);
+  envs.set(id, cur); // свежая — в конец очереди
+  setEnv(cur.texture);
+  for (const [k, t] of envs) {
+    if (envs.size <= (isTouch ? 2 : 3)) break;
+    if (t === cur || k === 'studio') continue;
+    t.dispose();
+    envs.delete(k);
+  }
 }
 function setStudio(on) {
   if (on === studioOn) return;
@@ -816,7 +825,7 @@ function startFree() {
   free.start(track, world);
   hud.message('Свободная езда. Карта — клавиша M или мини-карта', 4500);
 }
-let moodT = 0;
+let moodT = 0, freeDt = 0;
 function freeMood(live) {
   free.world = world;
   const L = free.mood(live ? serverNow() : Date.now(), studioOn);
@@ -1131,7 +1140,8 @@ let previewCar = null, previewLod = '';
 const COLOR_NAMES = { stock: 'Свой', white: 'Белый', silver: 'Серебро', black: 'Чёрный', gold: 'Золото', bronze: 'Бронза', red: 'Красный', orange: 'Оранжевый', yellow: 'Жёлтый', green: 'Зелёный', blue: 'Синий', cyan: 'Голубой', violet: 'Фиолетовый', pink: 'Розовый' };
 function showPreview() {
   if (joined) return shopCar();
-  if (!modelsLoaded() || !hasModel(myModel)) return; // гараж открыли раньше, чем загрузились машины: покажем их после загрузки
+  if (!modelsLoaded()) return; // гараж открыли раньше, чем загрузилась машина: покажем её после загрузки
+  if (!hasModel(myModel)) loadModel(myModel).catch(() => {}); // выбранную качаем вне очереди
   if (previewCar) {
     scene.remove(previewCar.group);
     disposeCar(previewCar.group, previewCar);
@@ -1293,16 +1303,55 @@ const menuBusy = (on) => { for (const id of ['playBtn', 'friendsGo']) $(id).disa
 menuBusy(false); // скрипт загрузился — можно жать «Играть»
 $('menuErr').textContent = '';
 // Машины грузятся, пока игрок вписывает ник: кнопка «Играть» доступна сразу, а ждём машины только если они ещё не готовы
-let modelsOk = false, modelsPct = 0;
-const modelsReady = loadCarModels(myModel, showPreview, (p) => (modelsPct = Math.round(p * 100))).then(() => {
-  modelsOk = true;
-  if ($('menuErr').textContent.startsWith('Загрузка')) $('menuErr').textContent = '';
-  showPreview();
-  returnAfterReload();
-}, () => {
-  $('menuErr').textContent = 'Машины не загрузились. Проверь интернет и обнови страницу.';
+// ---------- загрузка: начать можно, как только готова хотя бы своя машина ----------
+let modelsPct = 0, loadFail = false;
+const loadText = () => (loadFail ? '' : `Загрузка машины ${modelsPct}%`);
+let modelsReady = null;
+function startLoading() {
+  loadFail = false;
+  modelsPct = 0;
+  const want = myModel;
+  modelsReady = loadModel(want, (p) => (modelsPct = Math.round(p * 100)))
+    .catch(async (e) => {
+      // своя не пришла — пробуем начать на любой другой
+      for (const id of [DEFAULT_MODEL, 'hatch', 'sedan']) {
+        if (id === want) continue;
+        try {
+          return await loadModel(id, (p) => (modelsPct = Math.round(p * 100)));
+        } catch {}
+      }
+      throw e;
+    })
+    .then(() => {
+      if (/^Загрузка/.test($('menuErr').textContent)) $('menuErr').textContent = '';
+      showPreview();
+      returnAfterReload();
+      loadRest(want);
+    });
+  modelsReady.catch((e) => {
+    loadFail = true;
+    showLoadFail(e);
+  });
+}
+// понятная причина и кнопка вместо вечной загрузки
+function showLoadFail(e) {
+  const box = $('menuErr'), b = document.createElement('button');
+  box.textContent = navigator.onLine === false ? 'Нет интернета. ' : `Машина не загрузилась (${e.message}). `;
+  b.type = 'button';
+  b.textContent = 'Ещё раз';
+  b.onclick = () => ((box.textContent = ''), startLoading());
+  box.append(b);
+}
+addEventListener('online', () => loadFail && startLoading());
+// догрузилась машина, вместо которой стояла другая, — ставим настоящую
+onModel.push((id) => {
+  if (!joined) return id === myModel && previewCar?.stand && showPreview();
+  if (myCar?.stand && (chaseMode === 'cop' ? 'police' : myModel) === id) buildMyCar();
+  let again = false;
+  for (const [k, r] of [...remotes]) if (r.car.stand && r.model === id) removeRemote(k), (again = true);
+  if (again) syncRemotes(lobbyPlayers);
 });
-modelsReady.catch(() => {});
+startLoading();
 showScreen('home');
 
 // --- осмотр машины в гараже: перетаскивание и приближение ---
@@ -1340,17 +1389,20 @@ let autoReady = false;
 async function enter(code, mode, quick) {
   if (needName()) return;
   menuBusy(true);
-  if (!modelsOk) {
-    const tick = setInterval(() => ($('menuErr').textContent = `Загрузка машин ${modelsPct}%`), 150);
+  if (!modelsLoaded()) {
+    if (loadFail) startLoading();
+    const tick = setInterval(() => ($('menuErr').textContent = loadText()), 150);
     try {
       await modelsReady;
-    } catch {
-      clearInterval(tick);
+    } catch (e) {
+      // без машины в игру не пускаем: причина и кнопка уже на экране
       menuBusy(false);
-      return;
+      clearInterval(tick);
+      return showLoadFail(e);
     } finally {
       clearInterval(tick);
     }
+    $('menuErr').textContent = '';
   }
   room = code || 'MAIN';
   chaseMode = mode;
@@ -2033,7 +2085,9 @@ function updateLocal(dt, now) {
     headLamp.position.set(phys.pos.x + sx * 1.9, phys.pos.y + 3.4, phys.pos.z + cx * 1.9);
     headLamp.target.position.set(phys.pos.x + sx * 30, phys.pos.y - 0.6 - Math.sin(phys.pitch) * 28, phys.pos.z + cx * 30);
     if (free.on) {
-      if (steps) free.update(dt, now);
+      // выше 120 кадров/с бывают кадры без шага физики: их время копим, а не теряем
+      freeDt += dt;
+      if (steps) free.update(freeDt, now), (freeDt = 0);
       free.drawArrows(phys.pos);
     }
   }

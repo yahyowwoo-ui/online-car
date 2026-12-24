@@ -235,6 +235,7 @@ export class Free {
       $('fhWeather').textContent = this.rain > 0.35 ? 'Дождь' : this.night > 0.6 ? 'Ночь' : 'Ясно';
       if (this.target) this.guide(p);
     }
+    if (this.api.drift() < (this.paid || 0)) this.paid = 0; // занос сорвался ударом
     // утонул — возвращаем на дорогу
     if (p.y < -1.1) return this.api.respawnAt(p.x, p.z, 'Машину достали из воды');
     this.reward(dt, v);
@@ -314,26 +315,35 @@ export class Free {
   coinsText() {
     $('fhCoins').textContent = this.api.coins();
   }
-  reward(dt, v) {
-    const { phys } = this.api;
+  reward(dt) {
+    // путь — по настоящему перемещению машины; телепорт (возврат на дорогу, старт заезда) не считается
+    const { phys } = this.api, q = phys.pos, go = this.at ? Math.hypot(q.x - this.at.x, q.z - this.at.z) : 0;
+    this.at = { x: q.x, z: q.z };
+    if (go > 100 * dt + 1.5 || dt <= 0) return;
+    const v = go / dt;
     // километр без ударов — монеты
     if (phys.wallHit > 5) this.clean = 0;
     if (v > 6) {
-      this.clean += v * dt;
-      this.save.km += (v * dt) / 1000;
+      this.clean += go;
+      this.save.km += go / 1000;
       if (this.clean > 1000) (this.clean -= 1000), this.pay(50, 'Чистый километр');
     }
   }
   // занос закончился: очки → монеты
+  // paid — часть заноса, за которую уже заплатило испытание (или начатая до него): второй раз не платим
   drifted(pts) {
     if (!this.on) return;
+    pts = Math.max(0, pts - (this.paid || 0));
+    this.paid = 0;
     if (this.active?.type === 'drift') return void (this.active.pts += pts);
     const c = Math.min(400, Math.floor(pts / 20));
     if (c >= 10) this.pay(c, `Дрифт ${Math.round(pts)}`);
   }
   result(e, value, better, text) {
     const n = e.goal.filter((g) => (better > 0 ? value >= g : value <= g)).length, was = this.save.best[e.id], best = was === undefined ? true : better > 0 ? value > was.v : value < was.v, had = was?.n || 0;
-    let coins = n ? 40 * n : 0; // повтор тоже приносит немного
+    const t = this.api.now(), again = t - (e.lastPay || 0) > 45000; // кататься туда-сюда через радар ради монет нельзя
+    if (again) e.lastPay = t;
+    let coins = n && again ? 40 * n : 0; // повтор тоже приносит немного
     for (let k = had; k < n; k++) coins += STAR_COINS[k];
     if (best) this.save.best[e.id] = { v: value, n: Math.max(n, had) };
     if (coins) this.pay(coins, e.name);
@@ -350,6 +360,7 @@ export class Free {
     this.active = e;
     e.mark.visible = false;
     e.pts = 0;
+    this.paid = this.api.drift(); // занос, начатый до испытания, в его счёт не идёт
     e.t0 = e.type === 'drift' ? now : now + 3000;
     e.k = 0;
     e.off = 0;
@@ -381,11 +392,12 @@ export class Free {
     if (this.count) (this.count = ''), hud.center('ВПЕРЁД!', 700);
     const t = (now - e.t0) / 1000, d = Math.hypot(p.x - e.end.x, p.z - e.end.z);
     if (e.type === 'drift') {
-      const live = e.pts + this.api.drift();
+      const live = e.pts + Math.max(0, this.api.drift() - (this.paid || 0));
       $('evInfo').textContent = `${Math.round(live)} очков · до финиша ${Math.round(d)} м`;
       e.off = v < 2 ? e.off + dt : 0;
       if (d < 13) {
         this.end(true);
+        this.paid = this.api.drift();
         return this.result(e, Math.round(live), 1, `${Math.round(live)} очков`);
       }
       if (e.off > 5 || t > 150) this.end(false, 'Дрифт-участок покинут');

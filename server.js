@@ -144,6 +144,7 @@ const server = http.createServer((req, res) => {
     }
     const gz = f.gz && /\bgzip\b/.test(req.headers['accept-encoding'] || '');
     if (gz) head['Content-Encoding'] = 'gzip';
+    if (f.type === MIME['.glb']) head['X-Raw-Length'] = f.raw.length; // браузеру — честный процент загрузки
     head['Content-Length'] = (gz ? f.gz : f.raw).length;
     res.writeHead(200, head);
     res.end(req.method === 'HEAD' ? undefined : gz ? f.gz : f.raw);

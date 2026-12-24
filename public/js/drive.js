@@ -56,7 +56,25 @@ export const CAR_STATS = {
   bus: { v: 0.95, a: 0.98, g: 1.03, n: 1.06 },
   police: { v: 1.03, a: 1.03, g: 0.98, n: 0.97 },
 };
-export const PLAIN = { v: 1, a: 1, g: 1, n: 1 };
+export const PLAIN = { v: 1, a: 1, g: 1, n: 1, b: 1, t: 1, d: 1 };
+// тормоза, турбина и дрифт у всех одинаковые с завода; меняются прокачкой в гараже
+export const brakeOf = (s) => ENGINE.brake * (1 + ((s.b ?? 1) - 1) * 4);
+export const turboOf = (s) => ((s.t ?? 1) - 1) * 3; // прибавка к тяге при полном наддуве
+// настоящие цифры машины: считаем той же физикой, что и в заезде
+export function figures(s) {
+  const drag = s.a / s.v ** 3, k = 1 + turboOf(s);
+  let v = 0, t = 0, t100 = 0, top = 0;
+  for (; t < 60; t += 0.02) {
+    const boost = Math.min(1, t / 1.4), a = engineAccel(v) * s.a * (1 + turboOf(s) * boost) - airDrag(v) * drag;
+    v += a * 0.02;
+    if (!t100 && v >= 55.56) t100 = t;
+    if (a < 0.02) break;
+  }
+  top = v;
+  let u = 27.78, m = 0;
+  while (u > 0) (u -= brakeOf(s) * 0.01), (m += Math.max(0, u) * 0.01);
+  return { v: Math.round(top * 3.6), a: Math.round(t100 * 100) / 100, b: Math.round(m * 10) / 10, g: Math.round(s.g * 100), n: Math.round(s.n * 100), t: Math.round((k - 1) * 100), d: Math.round((1 + ((s.d ?? 1) - 1) * 3) * 100) };
+}
 
 export const engineAccel = (v) => Math.min(ENGINE.launch, ENGINE.power / Math.max(1, v));
 export const airDrag = (v) => ENGINE.air * v * v;

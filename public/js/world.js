@@ -8,7 +8,7 @@ import { buildCity, Wheel, FACADES, ROUND, PLAZA } from './city.js';
 // Единая палитра мира. Меняйте цвета здесь.
 const BASE = {
   skyTop: 0x0a6fe0, skyMid: 0x2f9cf4, skyLow: 0xa9dcf8, cloud: 0xffffff,
-  road: 0x5c5f66, roadDark: 0x53565d, shoulder: 0x7b7c7e, apron: 0x84878c, pave: 0xd3d2cb, paveDark: 0xc2c2bd, line: 0xffffff, center: 0xffc61a, ink: 0x1c2230,
+  road: 0x5c5f66, roadDark: 0x53565d, shoulder: 0x7b7c7e, apron: 0x84878c, pave: 0xd3d2cb, paveDark: 0xc2c2bd, line: 0xffffff, center: 0xf5a800, ink: 0x1c2230,
   red: 0xe0262e, white: 0xf7f4ec, rail: 0xc9d0d6, railDark: 0x8d97a0,
   grass: 0x6fb23c, grassDark: 0x4f9632, grassDry: 0xa3bd4c, verge: 0x84c347, sand: 0xe6cf93, rock: 0x93826f, rockDark: 0x736658, snow: 0xfbfdff, mid: 0x7d9a4a, high: 0x8f97ad, pineTop: 0x348a50,
   water: 0x19c3c6, waterDeep: 0x0c9db4,

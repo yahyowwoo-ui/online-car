@@ -156,6 +156,7 @@ export class OpenTrack {
     this.fillCity();
     this.garageWalls();
     this.fillPort();
+    this.fillRoadside();
     this.fillVillages();
     this.fillTrees();
   }
@@ -585,6 +586,37 @@ export class OpenTrack {
     for (let k = 0; k < 4; k++) this.build(-1210 + k * 62, 556, 44, 30, 12, Math.PI, { hangar: true });
     this.tower = { x: -760, z: 560 };
     this.solid({ x: -760, z: 560, r: 5 });
+  }
+  // заправки, стоянки с машинами, остановки
+  fillRoadside() {
+    const r = seeded(404);
+    this.stations = [];
+    const spots = [[-560, 968, 1], [1150, -460, -1], [-1720, -360, 1], [1640, 130, -1]];
+    for (const [x, z, s] of spots) {
+      const i = this.nearestGlobal(x, z).best, R = this.roads[this.road[i]], sd = this.side[i], t = this.tan[i];
+      // сторона, где ровнее и суше
+      const at = (q) => [this.pts[i].x + sd.x * q * (R.half + 21), this.pts[i].z + sd.z * q * (R.half + 21)], ok = (q) => { const [a, b] = at(q); return this.soil(a, b) > 2.5 && Math.abs(this.soil(a, b) - this.pts[i].y) < 2.2 && this.roomFor(a, b, 10); };
+      const q = ok(s) ? s : ok(-s) ? -s : 0;
+      if (!q) continue;
+      const [a, b] = at(q), yaw = Math.atan2(-sd.x * q, -sd.z * q), g = { x: a, z: b, yaw, y: this.groundAt(a, b) }, c = Math.cos(yaw), n = Math.sin(yaw), P = (u, v) => [a + u * c + v * n, b - u * n + v * c];
+      this.stations.push(g);
+      this.solid({ x: a, z: b, r: 27, off: true }); // деревья и дома сюда не ставим
+      for (let k = 0; k < this.N; k++) if (this.rail[k] && Math.hypot(this.pts[k].x - a, this.pts[k].z - b) < 47) this.rail[k] = false; // въезд с дороги
+      for (const u of [-5, 5]) this.box(...P(u, 0), 0.6, 1.6, yaw, 2);
+      for (const u of [-9, 9]) this.solid({ x: P(u, 0)[0], z: P(u, 0)[1], r: 0.35 });
+      this.box(...P(0, -11), 8, 3.2, yaw, 4);
+    }
+    // машины на стоянках
+    this.parked = [];
+    const ids = ['coupe', 'hatch', 'sedan', 'jeep', 'bus', 'sport'], put = (x, z, yaw) => {
+      this.parked.push({ x, z, yaw, y: this.groundAt(x, z), id: ids[Math.floor(r() * 6)], c: Math.floor(r() * 6) });
+      this.box(x, z, 1, 2.3, yaw, 2);
+    };
+    for (const p of this.lots) for (let x = p.x0 + 29.5; x < p.x1 - 28; x += 3) for (const [z, y] of [[p.z0 + 29.8, 0], [p.z1 - 29.8, Math.PI]]) if (r() < 0.42) put(x, z, y);
+    for (let k = 0; k < 7; k++) if (r() < 0.75) put(-690 + k * 7, 560, 0);
+    for (const g of GARAGES) for (const u of [-17, -20.5]) { const c = Math.cos(g.yaw), n = Math.sin(g.yaw), x = g.x + u * c + 4 * n, z = g.z - u * n + 4 * c; if (this.clear(x, z, 2.4) && !(this.onto(x, z)?.d < this.onto(x, z)?.R.half + 3)) put(x, z, g.yaw); }
+    // светофоры на перекрёстках проспектов
+    this.lights = Object.entries(this.nodes).filter(([, g]) => g.length > 1 && g.every((i) => this.roads[this.road[i]].walk) && g.some((i) => this.roads[this.road[i]].k === 'ave')).map(([, g]) => g);
   }
   fillVillages() {
     const r = seeded(31);

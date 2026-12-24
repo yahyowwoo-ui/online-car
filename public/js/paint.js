@@ -1,6 +1,7 @@
 // Краска, металл, стекло и свет фар машин, отражения неба и студия гаража.
 // Вид поверхности записан в модели: альфа цвета вершины = номер класса × 28 (см. scripts/make-cars.py).
 import * as THREE from 'three';
+import { MOOD } from './nature.js';
 
 export const CLS = { paint: 0, coat: 1, metal: 2, matte: 3, glass: 4, lens: 5, lamp: 6, tail: 7, reverse: 8 };
 
@@ -8,7 +9,7 @@ export const CLS = { paint: 0, coat: 1, metal: 2, matte: 3, glass: 4, lens: 5, l
 export const gfx = { env: null, low: false, near: 13 };
 const live = new Set();
 
-const HEAD = `uniform vec3 uPaint, uLight, uStickC; uniform vec4 uRim; uniform float uChar, uTint, uMatte, uMetal, uPearl, uChrome, uStick;
+const HEAD = `uniform vec3 uTopC, uLowC, uGndC, uPaint, uLight, uStickC; uniform vec4 uRim; uniform float uChar, uTint, uMatte, uMetal, uPearl, uChrome, uCarbon, uStick;
 varying vec3 vObj;
 float cutAt(float e, float x) { float w = max(fwidth(x), 1e-4); return smoothstep(e - w, e + w, x); }
 float inBand(float a, float b, float x) { return cutAt(a, x) * (1.0 - cutAt(b, x)); }
@@ -48,6 +49,16 @@ const CLASS = `
   diffuseColor.a = 1.0;
   if (cls == 0) {
     diffuseColor.rgb *= mix(uPaint, uPaint * 0.8 + 0.3, uChrome);
+    if (uCarbon > 0.5) {
+      // карбон: диагональное плетение под лаком, вдали — ровный тёмный тон
+      vec2 q = (abs(vObj.x) > 0.62 ? vObj.zy : vObj.xz) * 70.0, id = floor(q);
+      float fade = clamp(1.4 - max(fwidth(q.x), fwidth(q.y)) * 1.6, 0.0, 1.0), tw = step(1.5, mod(id.x + id.y, 4.0)), rib = 0.75 + 0.5 * abs(fract(tw > 0.5 ? q.x : q.y) - 0.5);
+      diffuseColor.rgb = mix(vec3(0.02), mix(vec3(0.010), vec3(0.036), tw) * rib, fade) + uPaint * 0.012;
+    } else {
+      // блёстки металлика: видны вблизи, вдали сливаются — не рябит
+      float d = 1.0 - smoothstep(3.0, 10.0, length(vViewPosition)), fl = fract(sin(dot(floor(vObj * 420.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+      diffuseColor.rgb *= 1.0 + (fl - 0.5) * d * (1.0 - uMatte) * mix(0.16, 0.8, uMetal);
+    }
     if (uStick > 0.5) { vec4 s = sticker(vObj); diffuseColor.rgb = mix(diffuseColor.rgb, s.rgb * vColor.rgb, s.a); }
   }
   // диски и суппорты своего цвета; тормозной диск (серый) остаётся стальным
@@ -62,7 +73,7 @@ const GLOW = `
 // шероховатость, металл и лак для каждого класса
 const ROUGH = `float roughnessFactor = cls == 0 ? mix(mix(mix(0.34, 0.62, uMatte), 0.3, uMetal), 0.05, uChrome) : cls == 1 ? 0.3 : cls == 2 ? 0.24 : cls == 3 ? 0.78 : cls == 4 ? 0.04 : 0.18;
   roughnessFactor = mix(roughnessFactor, 0.95, uChar);`;
-const METAL = `float metalnessFactor = cls == 0 ? mix(mix(0.28 * (1.0 - uMatte), 0.72, uMetal), 0.97, uChrome) : cls == 2 ? 0.92 : 0.0;
+const METAL = `float metalnessFactor = cls == 0 ? mix(mix(0.28 * (1.0 - uMatte) * (1.0 - uCarbon), 0.72, uMetal), 0.97, uChrome) : cls == 2 ? 0.92 : 0.0;
   metalnessFactor *= 1.0 - uChar;`;
 const COAT = `#include <lights_physical_fragment>
   #ifdef USE_CLEARCOAT
@@ -82,10 +93,10 @@ const CHEAP = `
     gloss *= 1.0 - uChar;
     vec3 eyeD = normalize(vViewPosition), refl = reflect(-eyeD, normal);
     float upR = dot(refl, normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz)), edge = pow(1.0 - max(dot(normal, eyeD), 0.0), 3.0);
-    vec3 sky = mix(vec3(0.13, 0.14, 0.15), mix(vec3(0.72, 0.84, 0.95), vec3(0.25, 0.52, 0.9), smoothstep(0.1, 0.85, upR)), smoothstep(-0.04, 0.08, upR));
+    vec3 sky = mix(uGndC, mix(uLowC, uTopC, smoothstep(0.08, 0.8, upR)), smoothstep(-0.05, 0.1, upR));
     outgoingLight = mix(outgoingLight, sky, gloss * (0.06 + 0.5 * edge));
     #if NUM_DIR_LIGHTS > 0
-      outgoingLight += gloss * pow(max(dot(refl, directionalLights[0].direction), 0.0), 90.0) * vec3(1.0, 0.95, 0.85);
+      outgoingLight += gloss * pow(max(dot(refl, directionalLights[0].direction), 0.0), 90.0) * directionalLights[0].color * 0.32;
     #endif
   }
   #include <opaque_fragment>`;
@@ -96,10 +107,10 @@ export function carMaterial(U, glass = false) {
   const m = low ? new THREE.MeshLambertMaterial({ vertexColors: true }) : glass
     ? new THREE.MeshStandardMaterial({ vertexColors: true, transparent: true, depthWrite: false })
     : new THREE.MeshPhysicalMaterial({ vertexColors: true, clearcoat: 1, clearcoatRoughness: 0.035 });
-  if (!low) (m.envMap = gfx.env), (m.envMapIntensity = glass ? 0.9 : 0.72);
+  if (!low) (m.envMap = gfx.env), (m.envMapIntensity = glass ? 0.95 : 0.66);
   m.customProgramCacheKey = () => (low ? 'car-low' : glass ? 'car-glass' : 'car');
   m.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, U);
+    Object.assign(s.uniforms, U, { uTopC: MOOD.top, uLowC: MOOD.low, uGndC: MOOD.gnd });
     s.vertexShader = 'varying vec3 vObj;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvObj = position;');
     let f = HEAD + s.fragmentShader;
     const put = (a, b) => (f = f.replace(`#include <${a}>`, b));
@@ -120,7 +131,7 @@ export function carMaterial(U, glass = false) {
   m.addEventListener('dispose', () => live.delete(m));
   return m;
 }
-export const carUniforms = (hex) => ({ uPaint: { value: new THREE.Color(hex) }, uLight: { value: new THREE.Vector3() }, uChar: { value: 0 }, uTint: { value: 0.62 }, uMatte: { value: 0 }, uMetal: { value: 0 }, uPearl: { value: 0 }, uChrome: { value: 0 },
+export const carUniforms = (hex) => ({ uPaint: { value: new THREE.Color(hex) }, uLight: { value: new THREE.Vector3() }, uChar: { value: 0 }, uTint: { value: 0.62 }, uMatte: { value: 0 }, uMetal: { value: 0 }, uPearl: { value: 0 }, uChrome: { value: 0 }, uCarbon: { value: 0 },
   uStick: { value: 0 }, uStickC: { value: new THREE.Color(0xffffff) }, uRim: { value: new THREE.Vector4(0, 0, 0, 0) },
 });
 // колёса и суппорты: свет и копоть общие с кузовом, а цвет свой и без наклеек
@@ -264,7 +275,7 @@ export class Studio {
       t.colorSpace = THREE.SRGBColorSpace;
       return t;
     };
-    const basic = (o) => new THREE.MeshBasicMaterial({ fog: false, ...o });
+    const basic = (o) => new THREE.MeshBasicMaterial({ fog: false, toneMapped: false, ...o });
     // тёмный глянцевый пол: сквозь него просвечивает отражение машины
     const floor = new THREE.Mesh(new THREE.CircleGeometry(13, 64).rotateX(-Math.PI / 2), basic({
       transparent: true, opacity: 0.86,

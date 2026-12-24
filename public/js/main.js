@@ -4,7 +4,9 @@ import { World, THEMES } from './world.js';
 import { OpenTrack } from './open.js';
 import { OpenWorld } from './openworld.js';
 import { Free } from './free.js';
-import { GEARS, carContact, CAR_STATS, PLAIN } from './drive.js';
+import { setupTone, Eye, GAIN, GOAL } from './tone.js';
+import { MOOD, setCarSky } from './nature.js';
+import { GEARS, carContact, CAR_STATS, PLAIN, figures } from './drive.js';
 import {
   createCar, modelsLoaded, animateCar, setCarDetail, makeLabel, disposeCar, CarPhysics, rideHeight, seat, flightPitch, pieceOf, PARTS, WHEEL_BIT, BOOM, MAX_SPEED, CAR_MODELS, loadModel, loadRest, onModel, hasModel,
   PAINTS, POLICE_MODELS, CAR_SPECS, DEFAULT_MODEL, DEFAULT_PAINT, paintHex,
@@ -36,7 +38,8 @@ canvas.addEventListener('webglcontextrestored', () => { glLost = false; envs.cle
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.setSize(innerWidth, innerHeight);
 renderer.debug.checkShaderErrors = false; // проверка шейдеров нужна только при разработке и тормозит старт
-renderer.toneMapping = THREE.NoToneMapping; // чистые насыщенные цвета палитры
+setupTone(renderer); // ACES Filmic (tone.js)
+const eye = new Eye();
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 
@@ -66,32 +69,46 @@ sun.shadow.mapSize.set(SHADOW_PX, SHADOW_PX);
 Object.assign(sun.shadow.camera, { left: -SHADOW_R, right: SHADOW_R, top: SHADOW_R, bottom: -SHADOW_R, near: 1, far: 260 });
 sun.shadow.bias = -0.0006;
 sun.shadow.normalBias = 0.04;
+sun.shadow.radius = 2.2; // мягкий край тени
 scene.add(sun, sun.target);
 
 // Графика одинаковая на ПК, Android и iPhone: те же эффекты, тени, свечение и дождь.
 // Если устройство не тянет, снижается только чёткость (разрешение), а не эффекты — картинка та же.
-// Средняя: подробная только своя машина. Высокая: и соперники рядом. Ультра: ещё чётче картинка и тени.
-const LEVELS = { low: { pr: 1, near: 0, px: 1024 }, mid: { pr: 1.25, near: 1, px: 1024 }, high: { pr: 1.5, near: 13, px: 1024 }, ultra: { pr: 2, near: 26, px: 2048 } };
+// pr — чёткость, near — до скольких метров соперники подробные, px — тени, cheap — простые материалы без теней, far — дальность открытого мира
+const LEVELS = {
+  min: { pr: 0.7, near: 0, px: 1024, cheap: true, far: 0.6 },
+  low: { pr: 1, near: 0, px: 1024, cheap: true, far: 0.8 },
+  perf: { pr: 0.85, near: 1, px: 1024, noShadow: true, far: 0.8 },
+  mid: { pr: 1.25, near: 1, px: 1024, far: 0.9 },
+  high: { pr: 1.5, near: 13, px: 1024, far: 1 },
+  ultra: { pr: 2, near: 26, px: 2048, far: 1.15 },
+  extreme: { pr: 3, near: 45, px: 4096, far: 1.4 },
+};
 let quality = LEVELS[localStorage.getItem('nr_gfx')] ? localStorage.getItem('nr_gfx') : 'auto';
 let autoLow = false; // «Авто» само выключило тени и часть дыма: устройство не тянет
 let highQuality = quality !== 'low';
 let dynScale = 1;
+const levelNow = () => (quality !== 'auto' ? LEVELS[quality] : autoLow ? { ...LEVELS.low, far: autoMin ? 0.6 : 0.8 } : isCoarse ? { ...LEVELS.mid, pr: 1.5 } : LEVELS.high);
+const isCoarse = matchMedia('(pointer: coarse)').matches;
+let autoMin = false; // и простая графика не спасла: видим ближе
 function applyQuality() {
-  highQuality = quality !== 'low' && !(quality === 'auto' && autoLow);
-  if (smoke) smoke.every = highQuality ? 2 : 5;
-  sun.castShadow = highQuality;
-  if (world) world.setDetail(highQuality);
-  const L = quality === 'auto' ? { ...LEVELS.high, near: matchMedia('(pointer: coarse)').matches ? 1 : 13 } : LEVELS[quality];
+  const L = levelNow();
+  highQuality = !L.cheap;
+  if (smoke) smoke.every = highQuality && !L.noShadow ? 2 : 5;
+  sun.castShadow = highQuality && !L.noShadow;
+  if (world) {
+    world.setDetail(highQuality && !L.noShadow);
+    if (world.reach) world.reach = L.far;
+  }
   gfx.low = !highQuality;
   gfx.near = L.near;
   if (SHADOW_PX !== L.px) {
-    SHADOW_PX = L.px;
-    sun.shadow.mapSize.set(L.px, L.px);
+    SHADOW_PX = Math.min(L.px, renderer.capabilities.maxTextureSize);
+    sun.shadow.mapSize.set(SHADOW_PX, SHADOW_PX);
     sun.shadow.map?.dispose();
     sun.shadow.map = null;
   }
-  const pr = Math.min(devicePixelRatio, L.pr) * dynScale;
-  renderer.setPixelRatio(pr);
+  renderer.setPixelRatio(Math.min(devicePixelRatio * (L.pr < 1 ? L.pr : 1), Math.max(1, L.pr) * (L.pr < 1 ? L.pr : 1)) * dynScale);
   onResize();
 }
 
@@ -113,14 +130,17 @@ useRoad(track);
 let world = makeWorld(track);
 function applyTheme() {
   const t = THEMES[track.id];
-  scene.fog.color.set(t.fog);
+  eye.fog.set(t.fog);
   scene.fog.near = t.fogNear;
   scene.fog.far = t.fogFar;
   hemi.color.set(t.sky);
   hemi.groundColor.set(t.bounce);
-  hemi.intensity = t.hemi;
+  hemi.intensity = t.hemi * GAIN.hemi;
   sun.color.set(t.sun);
-  sun.intensity = t.sunPower;
+  sun.intensity = t.sunPower * GAIN.sun;
+  MOOD.sunDir.value.copy(sunDir);
+  MOOD.sunCol.value.copy(sun.color).multiplyScalar(t.sunPower / 2.8);
+  setCarSky(world.sky().material.uniforms, t.bounce);
   air.set(t.air);
 }
 // отражения на машинах: небо и земля каждой карты, в гараже — лампы студии
@@ -128,11 +148,11 @@ const studio = new Studio(scene), envs = new Map();
 let studioOn = false;
 function updateEnv() {
   // в открытом мире небо меняется — отражения обновляем каждый игровой час
-  const id = studioOn ? 'studio' : track.free ? 'bay' + Math.floor((free.hour || 12) * 1.5) + (free.rain > 0.4 ? 'r' : '') : track.id;
+  const id = studioOn || (track.free && free.near?.type === 'garage') ? 'studio' : track.free ? 'bay' + Math.floor((free.hour || 12) * 1.5) + (free.rain > 0.4 ? 'r' : '') : track.id;
   if (!envs.has(id)) {
-    const s = studioOn ? null : world.sky(), t = THEMES[track.id];
+    const inn = id === 'studio', s = inn ? null : world.sky(), t = THEMES[track.id];
     s?.position.set(0, 0, 0);
-    envs.set(id, (studioOn ? studioEnv(renderer) : mapEnv(renderer, s, new THREE.Color(t.bounce).multiplyScalar(0.55), new THREE.Color(track.id === 'snow' ? 0x51606e : track.id === 'canyon' ? 0x6b4a33 : 0x2f4a30))));
+    envs.set(id, (inn ? studioEnv(renderer) : mapEnv(renderer, s, new THREE.Color(t.bounce).multiplyScalar(0.55), new THREE.Color(track.id === 'snow' ? 0x51606e : track.id === 'canyon' ? 0x6b4a33 : 0x2f4a30))));
   }
   const cur = envs.get(id);
   envs.delete(id);
@@ -153,9 +173,10 @@ function setStudio(on) {
   if (on) {
     hemi.color.set(0xffffff);
     hemi.groundColor.set(0x30343a);
-    hemi.intensity = 1.25;
+    hemi.intensity = 1.25 * GAIN.hemi;
+    setCarSky(null);
     sun.color.set(0xffffff);
-    sun.intensity = 1.9;
+    sun.intensity = 1.9 * GAIN.sun;
   } else applyTheme();
   updateEnv();
   if (previewCar) showPreview();
@@ -177,7 +198,7 @@ function setMap(id) {
   headLamp.visible = !!track.free;
   rain.mesh.visible = false;
   shadowSize(track.free ? 62 : 34);
-  world.setDetail(highQuality);
+  applyQuality();
   world.group.visible = !studioOn;
   if (!studioOn) applyTheme(), updateEnv();
   hud.initMap(track);
@@ -323,6 +344,14 @@ let room = 'MAIN', roomPass = '', hostId = null, roomBots = false;
 const niceId = (id) => id.slice(0, 3) + ' ' + id.slice(3);
 // старые ссылки ?room= больше не нужны
 if (location.search) history.replaceState(null, '', location.pathname);
+// игра оборвалась посреди заезда (телефону не хватило памяти) — следующий запуск на простой графике
+try {
+  const t = Number(localStorage.getItem('nr_live')) || 0;
+  if (isCoarse && t && Date.now() - t < 20000 && quality === 'auto') (autoLow = autoMin = true), (window.__nrSafe = true);
+  localStorage.removeItem('nr_live');
+} catch {}
+setInterval(() => { try { if (joined && !document.hidden) localStorage.setItem('nr_live', Date.now()); } catch {} }, 5000);
+addEventListener('pagehide', () => { try { localStorage.removeItem('nr_live'); } catch {} });
 applyQuality();
 
 // ================= Состояние =================
@@ -544,6 +573,7 @@ function applyControls() {
   $('sensVal').textContent = '×' + settings.sens.toFixed(1);
   for (const b of $('blurSeg').children) b.classList.toggle('on', (b.dataset.v === 'on') === blurOn);
   for (const b of $('gfxSeg').children) b.classList.toggle('on', b.dataset.v === quality);
+  for (const b of $('fpsSeg').children) b.classList.toggle('on', Number(b.dataset.v) === Number(localStorage.getItem('nr_fps') || 0));
   for (const b of $('sndSeg').children) b.classList.toggle('on', (b.dataset.v === 'off') === !!engine.muted);
 }
 function openSettings(show) {
@@ -616,7 +646,7 @@ $('sens').oninput = (e) => {
 };
 function setQuality(v) {
   quality = v;
-  autoLow = false;
+  autoLow = autoMin = false;
   localStorage.setItem('nr_gfx', v);
   applyQuality();
   applyControls();
@@ -634,6 +664,14 @@ $('gfxSeg').onclick = (e) => {
   if (!v) return;
   e.target.blur();
   setQuality(v);
+};
+$('fpsSeg').onclick = (e) => {
+  const v = e.target.dataset?.v;
+  if (!v) return;
+  e.target.blur();
+  fpsCap = Number(v);
+  localStorage.setItem('nr_fps', v);
+  applyControls();
 };
 $('sndSeg').onclick = (e) => {
   const v = e.target.dataset && e.target.dataset.v;
@@ -831,11 +869,14 @@ function freeMood(live) {
   const L = free.mood(live ? serverNow() : Date.now(), studioOn);
   if (studioOn) return;
   sun.color.copy(L.sun);
-  sun.intensity = L.power;
+  sun.intensity = L.power * GAIN.sun;
+  MOOD.sunDir.value.copy(free.sun);
+  MOOD.sunCol.value.copy(L.sun).multiplyScalar(L.power / 2.8);
+  setCarSky(world.skyMesh.material.uniforms, L.ground);
   hemi.color.copy(L.sky);
   hemi.groundColor.copy(L.ground);
-  hemi.intensity = L.hemi;
-  scene.fog.color.copy(L.fog);
+  hemi.intensity = L.hemi * GAIN.hemi;
+  eye.fog.copy(L.fog);
   scene.fog.near = L.near;
   scene.fog.far = L.far;
   track.grip = 1 - 0.14 * free.rain; // мокрый асфальт скользит
@@ -1246,25 +1287,34 @@ function addCoins(n) {
   coins += n;
   localStorage.setItem('nr_coins', coins);
 }
-const specOf = (id) => Object.fromEntries(Object.entries(CAR_STATS[id] || PLAIN).map(([k, v]) => [k, v + upOf(id, k) * UP_STEP]));
+const specOf = (id) => Object.fromEntries(Object.entries({ ...PLAIN, ...CAR_STATS[id] }).map(([k, v]) => [k, v + upOf(id, k) * UP_STEP]));
+// что прокачиваем: ключ, название, единица, меньше — лучше
+const UPS = [['v', 'Скорость', 'км/ч'], ['a', 'До 200', 'с'], ['t', 'Турбо', '% тяги'], ['b', 'Тормоза', 'м со 100'], ['g', 'Руль', '%'], ['d', 'Дрифт', '% угла'], ['n', 'Нитро', '%']];
+const ru = (x) => String(x).replace('.', ',');
 function renderStats() {
   $('coins').textContent = `${coins} монет`;
   $('stats').replaceChildren(
-    ...[['v', 'Скорость'], ['a', 'Разгон'], ['g', 'Руль'], ['n', 'Нитро']].flatMap(([k, name]) => {
+    ...UPS.flatMap(([k, name, unit]) => {
       const dt = document.createElement('dt'), dd = document.createElement('dd'), bar = document.createElement('i'), b = document.createElement('button');
       const lvl = upOf(myModel, k), cost = upCost(lvl);
       dt.textContent = name;
-      bar.style.width = `${Math.round(((specOf(myModel)[k] - 0.92) / 0.2) * 100)}%`;
+      const now = specOf(myModel), a = figures(now)[k], z = figures({ ...now, [k]: now[k] + UP_STEP })[k], num = document.createElement('small');
+      // было → станет: настоящие цифры, а не полоска наугад
+      num.textContent = lvl >= UP_MAX ? `${ru(a)} ${unit}` : `${ru(a)} → ${ru(z)} ${unit}`;
+      bar.style.width = `${Math.round((lvl / UP_MAX) * 100)}%`;
+      dd.append(num);
       dd.append(bar);
       b.type = 'button';
       b.textContent = lvl >= UP_MAX ? 'макс' : `+ ${cost}`;
       b.disabled = lvl >= UP_MAX || coins < cost;
-      b.setAttribute('aria-label', `Улучшить: ${name}, ${cost} монет`);
+      b.setAttribute('aria-label', `Улучшить: ${name}, ${cost} монет, останется ${coins - cost}`);
+      b.title = lvl >= UP_MAX ? 'Лучше уже некуда' : `Ступень ${lvl + 1} из ${UP_MAX}. Останется ${Math.max(0, coins - cost)} монет`;
       b.onclick = () => {
         if (coins < cost || upOf(myModel, k) !== lvl) return;
         addCoins(-cost);
         ups[myModel] = { ...ups[myModel], [k]: lvl + 1 };
         localStorage.setItem('nr_ups', JSON.stringify(ups));
+        phys.spec = specOf(myModel);
         renderStats();
       };
       return [dt, dd, b];
@@ -2264,6 +2314,7 @@ function updateLocal(dt, now) {
 
   // интерфейс
   hud.setSpeed(v * 3.6, phys.nitro, phys.boosting, phys.nitroLock);
+  hud.setTurbo(phys.spec.t > 1 ? phys.boost : -1);
   hud.setEngine((rpm - 0.25) / 0.75, phys.fwd < -0.6 ? 'R' : gear);
   const raceVisible = racing && game === 'race';
   const timeMs = finished ? finishTime : Math.max(0, now - startAt);
@@ -2687,7 +2738,7 @@ function updateMenuCamera(dt) {
 // средний кадр дольше ~24 мс (меньше ~40 FPS) — чуть снижаем разрешение; запас есть — возвращаем
 let lowTry = 0, perfT = 0, perfN = 0, perfMs0 = 0, perfStuck = 0;
 function adaptResolution(dt) {
-  if (!joined || document.hidden) return;
+  if (!joined || document.hidden || fpsCap === 30) return;
   perfT += dt;
   perfN++;
   if (perfT < 2) return;
@@ -2719,6 +2770,7 @@ function adaptResolution(dt) {
       return;
     }
     perfStuck = ms;
+    if (quality === 'auto' && autoLow && !autoMin) autoMin = true;
     next = 1;
   } else if (ms > 24 && dynScale > 0.55) next = Math.max(0.55, dynScale - 0.1);
   else if (ms < 18 && dynScale < 1) next = Math.min(1, dynScale + 0.05);
@@ -2768,10 +2820,23 @@ function adaptResolution(dt) {
   });
 }
 
+// куда стремится экспозиция: гараж, день и ночь, дождь, тоннель
+function lightGoal() {
+  if (studioOn || shopOpen || (track.free && free.near?.type === 'garage')) return GOAL.studio;
+  if (track.free) return GOAL.day + (GOAL.night - GOAL.day) * (free.night || 0) + (GOAL.rain - GOAL.day) * (free.rain || 0) * (1 - (free.night || 0));
+  const T = joined && phys.proj && track.under(phys.proj.i);
+  return T ? (T.dark ? GOAL.dark : GOAL.tunnel) : track.id === 'snow' ? GOAL.snow : GOAL.day;
+}
 const blobList = [];
 const clock = new THREE.Clock();
-function frame() {
+let fpsCap = [30, 60].includes(Number(localStorage.getItem('nr_fps'))) ? Number(localStorage.getItem('nr_fps')) : 0, capAt = 0;
+function frame(at = 0) {
   requestAnimationFrame(frame);
+  if (fpsCap) {
+    // экономия заряда: лишние кадры пропускаем, физика идёт своим шагом
+    if (at - capAt < 1000 / fpsCap - 2) return;
+    capAt = at;
+  }
   // подвисание (телефон, вкладка): шаг не больше 1/15 с — машина не «прыгает» вперёд, а на миг замедляется
   const dt = Math.min(clock.getDelta(), 1 / 15);
   adaptResolution(dt);
@@ -2795,6 +2860,7 @@ function frame() {
     const at = joined && myCar ? phys.pos : previewCar ? previewCar.group.position : world.startPos;
     freeMood(joined);
     rain.update(dt, camera.position, studioOn || !joined ? 0 : free.rain, joined ? phys.vx : 0, joined ? phys.vz : 0);
+    world.clock = serverNow();
     world.update(dt, at.x, at.z, joined ? phys.vx : 0, joined ? phys.vz : 0);
   } else world.update(dt * ts);
   air.pts.visible = !!air.cfg && !track.free && !studioOn && !(joined && phys.proj && track.under(phys.proj.i)); // под землёй ни снега, ни листьев
@@ -2821,6 +2887,7 @@ function frame() {
     else hud.drawMap(cars);
     if (free.view) free.drawMap();
   }
+  eye.update(renderer, scene, dt, lightGoal());
   renderer.render(scene, camera);
   // на низкой графике (и когда «Авто» её включило) размытия нет
   const fast = Math.min(1, Math.max(0, (Math.abs(phys.fwd) - 34) / 28));

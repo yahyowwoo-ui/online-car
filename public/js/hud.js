@@ -233,6 +233,15 @@ export class Hud {
     if (L.gear !== gear) g.textContent = L.gear = gear;
   }
 
+  // турбина: −1 — её нет
+  setTurbo(k) {
+    const e = (this.turboEl ??= $('turbo')), n = Math.round(k * 20);
+    if (this.last.turbo === n) return;
+    this.last.turbo = n;
+    e.classList.toggle('hidden', k < 0);
+    e.firstElementChild.style.width = `${Math.max(0, n) * 5}%`;
+  }
+
   setPing(ms) {
     const e = (this.pingEl ??= $('ping'));
     e.hidden = !ms;

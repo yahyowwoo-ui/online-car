@@ -12,17 +12,17 @@ const step = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))
 const DAY_MS = 16 * 60000; // игровые сутки — 16 минут, у всех игроков одинаково (по часам сервера)
 const KEYS = [
   // час, верх, середина и низ неба, облака, солнце, сила, небо-земля для рассеянного света, его сила, ночь
-  [0, 0x040814, 0x0a1428, 0x17233d, 0x1c2740, 0x9db8ff, 0.8, 0x5a70a8, 0x282c3a, 1.5, 1],
-  [5, 0x060c1e, 0x14203c, 0x33405f, 0x2a3552, 0x9db8ff, 0.6, 0x5a70a8, 0x282c3a, 1.4, 1],
+  [0, 0x040814, 0x0a1428, 0x17233d, 0x1c2740, 0xa9bdf0, 1.0, 0x6d7ea8, 0x383b46, 2.1, 1],
+  [5, 0x060c1e, 0x14203c, 0x33405f, 0x2a3552, 0xa9bdf0, 0.8, 0x6d7ea8, 0x383b46, 2.0, 1],
   [6.2, 0x2a4a86, 0xc98672, 0xffc190, 0xf0b49a, 0xffb070, 1.1, 0xc9aeb4, 0x5d5148, 1.15, 0.45],
   [7.4, 0x2f79c8, 0x8fbfe6, 0xffe2bd, 0xfff0dc, 0xffd9a8, 2.3, 0xe9e4ea, 0x9c907c, 1.6, 0],
   [10, 0x1a6fce, 0x63b2ee, 0xdcebf2, 0xffffff, 0xfff0d2, 2.8, 0xe8f2ff, 0xb0a78f, 1.8, 0],
   [15.5, 0x1a6fce, 0x63b2ee, 0xdcebf2, 0xffffff, 0xfff0d2, 2.8, 0xe8f2ff, 0xb0a78f, 1.8, 0],
-  [18, 0x2f66b8, 0xb9b4c8, 0xffd9a0, 0xffe6cf, 0xffc27a, 2.5, 0xffe3c8, 0xa88a68, 1.6, 0.05],
-  [19.2, 0x27407e, 0xe0724a, 0xffa861, 0xe99a78, 0xff9048, 1.4, 0xc99a90, 0x5a4a44, 1.15, 0.5],
-  [20.2, 0x0e1836, 0x4a3a5c, 0x8a5a5c, 0x4c4460, 0x9db8ff, 0.3, 0x6b73a4, 0x30323e, 1.35, 0.9],
-  [21.4, 0x050b1a, 0x0c1730, 0x1b2947, 0x222e4a, 0x9db8ff, 0.7, 0x5a70a8, 0x282c3a, 1.5, 1],
-  [24, 0x040814, 0x0a1428, 0x17233d, 0x1c2740, 0x9db8ff, 0.8, 0x5a70a8, 0x282c3a, 1.5, 1],
+  [18, 0x2f66b8, 0xb9b4c8, 0xffd9a0, 0xffe6cf, 0xffcc92, 2.5, 0xf3e2dc, 0xa8927c, 1.75, 0.05],
+  [19.2, 0x27407e, 0xe0724a, 0xffa861, 0xe99a78, 0xffa568, 1.5, 0xc4a8ac, 0x7c706e, 2.05, 0.5],
+  [20.2, 0x0e1836, 0x4a3a5c, 0x8a5a5c, 0x4c4460, 0xa9bdf0, 0.4, 0x7a80a4, 0x464650, 2.25, 0.9],
+  [21.4, 0x050b1a, 0x0c1730, 0x1b2947, 0x222e4a, 0xa9bdf0, 0.9, 0x6d7ea8, 0x383b46, 2.05, 1],
+  [24, 0x040814, 0x0a1428, 0x17233d, 0x1c2740, 0xa9bdf0, 1.0, 0x6d7ea8, 0x383b46, 2.1, 1],
 ];
 const cA = new THREE.Color(), cB = new THREE.Color();
 const blend = (out, a, b, k) => out.copy(cA.setHex(a)).lerp(cB.setHex(b), k);
@@ -148,7 +148,7 @@ export class Free {
     for (const e of [...this.events, ...GARAGES.map((x) => ({ type: 'garage', pos: new THREE.Vector3(x.x + Math.sin(x.yaw) * 17, x.y, x.z + Math.cos(x.yaw) * 17) }))]) {
       if (e.type === 'speed') {
         // радар: стойка с камерой у обочины и линия поперёк дороги
-        const R = this.track.roads[this.track.road[e.i]], w = R.half, m = new THREE.Mesh(new THREE.PlaneGeometry(w * 2, 1.4).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: COLORS.speed, transparent: true, opacity: 0.75, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 }));
+        const R = this.track.roads[this.track.road[e.i]], w = R.half, m = new THREE.Mesh(new THREE.PlaneGeometry(w * 2, 1.4).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ toneMapped: false, color: COLORS.speed, transparent: true, opacity: 0.75, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 }));
         const t = this.track.tan[e.i];
         m.position.copy(e.pos).y += 0.06;
         m.rotation.y = Math.atan2(t.x, t.z);
@@ -159,22 +159,22 @@ export class Free {
         g.add(m, cam, pole);
         continue;
       }
-      const m = new THREE.Mesh(pil, new THREE.MeshBasicMaterial({ color: COLORS[e.type], vertexColors: true, transparent: true, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+      const m = new THREE.Mesh(pil, new THREE.MeshBasicMaterial({ toneMapped: false, color: COLORS[e.type], vertexColors: true, transparent: true, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
       m.position.copy(e.pos);
       e.mark = m;
       if (e.type === 'garage') m.scale.set(0.55, 0.8, 0.55);
       g.add(m);
     }
-    this.shardMesh = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.75), new THREE.MeshBasicMaterial({ color: COLORS.shard, transparent: true, opacity: 0.9 }), this.shards.length);
+    this.shardMesh = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.75), new THREE.MeshBasicMaterial({ toneMapped: false, color: COLORS.shard, transparent: true, opacity: 0.9 }), this.shards.length);
     this.shardMesh.frustumCulled = false;
     // стрелки GPS лежат на дороге перед машиной
     const s = new THREE.Shape();
     s.moveTo(0, 1.5); s.lineTo(1.7, -0.2); s.lineTo(1.7, -1.3); s.lineTo(0, 0.4); s.lineTo(-1.7, -1.3); s.lineTo(-1.7, -0.2);
-    this.arrows = new THREE.InstancedMesh(new THREE.ShapeGeometry(s).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x46c8ff, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -7 }), 26);
+    this.arrows = new THREE.InstancedMesh(new THREE.ShapeGeometry(s).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ toneMapped: false, color: 0x46c8ff, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -7 }), 26);
     this.arrows.frustumCulled = false;
     this.arrows.count = 0;
     g.add(this.shardMesh, this.arrows);
-    this.finishMark = new THREE.Mesh(pil, new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, transparent: true, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+    this.finishMark = new THREE.Mesh(pil, new THREE.MeshBasicMaterial({ toneMapped: false, color: 0xffffff, vertexColors: true, transparent: true, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
     this.finishMark.visible = false;
     this.finishMark.scale.set(2.2, 1.6, 2.2);
     g.add(this.finishMark);
@@ -248,6 +248,11 @@ export class Free {
         this.near = { type: 'garage', g };
         if (v < 3) ask = 'Тюнинг и ремонт';
       }
+    }
+    // заправка: остановись под навесом — полный баллон нитро
+    for (const g of T.stations) if (Math.hypot(g.x - p.x, g.z - p.z) < 11) {
+      if (v < 6 && phys.nitro < 0.97) (phys.nitro = 1), hud.message('Нитро заправлено', 1600);
+      else if (v >= 6) ask = '';
     }
     // испытания
     const E = this.active;

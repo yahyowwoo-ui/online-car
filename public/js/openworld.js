@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { Builder, setPalette, PAL, World } from './world.js';
 import { groundMaterial, Leaves, leafMaterial, skyMaterial, waterMaterial, KIND, MOOD } from './nature.js';
 import { drawTower, PLAZA } from './city.js';
+import { parkedCar } from './car.js';
 import { SIZE, SEA, CHUNK, CELL, GRID, PADS, GARAGES, noise, seeded } from './open.js';
 
 const NEAR = 430, SECTOR = 500, SECTOR_R = 1500;
@@ -21,6 +22,7 @@ export class OpenWorld {
     this.mat = groundMaterial(sunDir);
     this.leaf = leafMaterial(PAL, 'bay', this.time);
     this.high = true;
+    this.reach = 1; // дальность: на слабых устройствах меньше
     this.chunks = new Map(); // ближние участки
     this.sectors = new Map(); // дома и деревья
     this.dirty = true;
@@ -39,6 +41,9 @@ export class OpenWorld {
     this.group.add(this.water);
     this.lampMat = new THREE.MeshBasicMaterial({ map: glowTexture(), color: 0xffd9a0, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: true, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 });
     this.bulbMat = new THREE.PointsMaterial({ map: glowTexture(), color: 0xffe2b0, size: 3.4, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
+    // светофоры: две группы направлений переключаются по очереди
+    this.lamps = [0x35e06a, 0xff3528, 0x35e06a, 0xff3528].map((c) => new THREE.PointsMaterial({ map: glowTexture(), color: c, size: 1.5, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, fog: true }));
+    this.boards();
     this.garages = GARAGES.map((g) => this.garage(g));
     const s = track.gridPose(0).pos;
     this.startPos = s.clone();
@@ -78,11 +83,11 @@ export class OpenWorld {
   }
   // строим не больше n участков за раз; первыми — ближние и те, что впереди по ходу
   load(x, z, vx, vz, n) {
-    const v = Math.hypot(vx, vz), ax = x + vx * 2.2, az = z + vz * 2.2, R = Math.ceil(NEAR / CHUNK) + 1, cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK), want = [];
+    const v = Math.hypot(vx, vz), ax = x + vx * 2.2, az = z + vz * 2.2, near = NEAR * this.reach, R = Math.ceil(near / CHUNK) + 1, cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK), want = [];
     for (let a = -R; a <= R; a++)
       for (let b = -R; b <= R; b++) {
         const i = cx + a, j = cz + b, mx = (i + 0.5) * CHUNK, mz = (j + 0.5) * CHUNK, d = Math.min(Math.hypot(mx - x, mz - z), v > 8 ? Math.hypot(mx - ax, mz - az) : 1e9);
-        if (d > NEAR || Math.abs(mx) > SIZE || Math.abs(mz) > SIZE || this.chunks.has(i + ',' + j)) continue;
+        if (d > near || Math.abs(mx) > SIZE || Math.abs(mz) > SIZE || this.chunks.has(i + ',' + j)) continue;
         want.push([d, i, j]);
       }
     want.sort((p, q) => p[0] - q[0]);
@@ -90,18 +95,18 @@ export class OpenWorld {
     const rest = n ? 0 : 1;
     // дома и деревья: участки покрупнее и подальше
     const sec = [];
-    for (const [id, s] of this.inSector) if (!this.sectors.has(id)) { const d = Math.hypot(s.x - ax, s.z - az); if (d < SECTOR_R) sec.push([d, id, s]); }
+    for (const [id, s] of this.inSector) if (!this.sectors.has(id)) { const d = Math.hypot(s.x - ax, s.z - az); if (d < SECTOR_R * this.reach) sec.push([d, id, s]); }
     sec.sort((p, q) => p[0] - q[0]);
     for (const [, id, s] of sec.slice(0, n > 4 ? 26 : rest)) this.addSector(id, s);
     for (const [k, c] of this.chunks)
-      if (Math.hypot(c.x - x, c.z - z) > NEAR + 170) {
+      if (Math.hypot(c.x - x, c.z - z) > near + 170) {
         this.group.remove(c.g);
-        c.g.traverse((o) => o.geometry && o.geometry.dispose());
+        c.g.traverse((o) => o.geometry && !o.userData.keep && o.geometry.dispose());
         this.chunks.delete(k);
         this.dirty = true;
       }
     for (const [k, c] of this.sectors)
-      if (Math.hypot(c.x - x, c.z - z) > SECTOR_R + 500) {
+      if (Math.hypot(c.x - x, c.z - z) > SECTOR_R * this.reach + 500) {
         this.group.remove(c.g);
         c.g.traverse((o) => o.geometry && o.geometry.dispose());
         this.sectors.delete(k);
@@ -193,9 +198,16 @@ export class OpenWorld {
     land.receiveShadow = true;
     grp.add(land);
 
-    const pool = [], bulbs = [];
+    const pool = [], bulbs = [], sig = [[], [], [], []];
     for (const i of this.pointsOf.get(ci + ',' + cj) || []) this.roadPiece(b, i, pool, bulbs);
     this.places(b, x0, z0, pool, bulbs);
+    this.roadside(b, x0, z0, pool, bulbs, sig, grp);
+    sig.forEach((p, k) => {
+      if (!p.length) return;
+      const q = new THREE.BufferGeometry();
+      q.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+      grp.add(new THREE.Points(q, this.lamps[k]));
+    });
     if (b.p.length) {
       const m = b.mesh(this.mat);
       m.receiveShadow = true;
@@ -392,6 +404,127 @@ export class OpenWorld {
     }
   }
 
+  // ---------- обочины: светофоры, стоянки, заправки, остановки, провода ----------
+  roadside(b, x0, z0, pool, bulbs, sig, grp) {
+    const T = this.track, inside = (x, z) => x >= x0 && x < x0 + CHUNK && z >= z0 && z < z0 + CHUNK, dark = 0x20252b;
+    for (const g of T.lights) {
+      const p = T.pts[g[0]];
+      if (!inside(p.x, p.z)) continue;
+      // по столбу на каждый въезд: смотрит на подъезжающих
+      for (const i of g) {
+        const R = T.roads[T.road[i]], other = Math.max(...g.filter((j) => j !== i).map((j) => T.roads[T.road[j]].half)), t = T.tan[i], s = T.side[i], ns = Math.abs(t.z) > 0.7 ? 0 : 1;
+        for (const d of [1, -1]) {
+          if (d > 0 ? i <= T.roads[T.road[i]].from + 2 : i >= T.roads[T.road[i]].to - 3) continue;
+          const e = other + 1.4, w = R.half + 1.2, o = [p.x + t.x * d * e - s.x * d * w, p.y + 0.1, p.z + t.z * d * e - s.z * d * w];
+          // местные оси: z — навстречу машинам, x — к середине дороги
+          const f = (x, y, z) => [o[0] + s.x * d * x - t.x * d * z, o[1] + y, o[2] + s.z * d * x - t.z * d * z];
+          b.box(f, -0.1, 0.1, -0.4, 6, -0.1, 0.1, PAL.railDark);
+          b.box(f, 0, 5.2, 5.8, 5.98, -0.08, 0.08, PAL.railDark);
+          for (const x of [0, 4.9]) {
+            const y = x ? 5.1 : 3.2;
+            b.box(f, x - 0.22, x + 0.22, y - 0.62, y + 0.62, -0.2, 0.2, dark);
+            for (const [h, c] of [[0.38, 0x4a1512], [0, 0x4a3a10], [-0.38, 0x103a1c]]) { const q = [f(x - 0.13, y + h - 0.13, 0.21), f(x + 0.13, y + h - 0.13, 0.21), f(x + 0.13, y + h + 0.13, 0.21), f(x - 0.13, y + h + 0.13, 0.21)]; b.quad(...q, c); b.quad(...q.reverse(), c); }
+            sig[ns * 2].push(...f(x, y - 0.38, 0.34));
+            sig[ns * 2 + 1].push(...f(x, y + 0.38, 0.34));
+          }
+        }
+      }
+    }
+    for (const c of T.parked) if (inside(c.x, c.z)) {
+      const m = parkedCar(c.id, [0xc42a2a, 0xe8e8e4, 0x23272d, 0x2a5ea8, 0x8d949b, 0xd8a21c][c.c]);
+      if (!m) continue;
+      m.position.set(c.x, c.y + 0.02, c.z);
+      m.rotation.y = c.yaw;
+      grp.add(m);
+    }
+    for (const g of T.stations) if (inside(g.x, g.z)) {
+      const c = Math.cos(g.yaw), s = Math.sin(g.yaw), f = (x, y, z) => [g.x + x * c + z * s, g.y + y, g.z - x * s + z * c], red = 0xd8232b, up = (x, z) => { const p = f(x, 0, z); return [p[0], T.groundAt(p[0], p[2]) + 0.06, p[2]]; };
+      for (let u = -14; u < 14; u += 4) for (let v = -8; v < 16; v += 4) b.quad(up(u, v + 4), up(u + 4, v + 4), up(u + 4, v), up(u, v), PAL.road);
+      b.box(f, -11, 11, 5, 5.9, -5, 5, 0xf2f2ee, 0xd8d8d2);
+      b.box(f, -11.05, 11.05, 5.25, 5.55, -5.05, 5.05, red);
+      b.quad(f(-9, 4.98, -3.4), f(9, 4.98, -3.4), f(9, 4.98, 3.4), f(-9, 4.98, 3.4), 0xffffff, 1.7);
+      for (const u of [-9, 9]) b.box(f, u - 0.25, u + 0.25, -1, 5, -0.25, 0.25, 0xd8d8d2);
+      for (const u of [-5, 5]) {
+        b.box(f, u - 0.8, u + 0.8, -0.4, 0.22, -2, 2, 0xb8b8b2);
+        for (const v of [-0.9, 0.9]) { b.box(f, u - 0.35, u + 0.35, 0.2, 1.9, v - 0.45, v + 0.45, 0xf2f2ee); b.box(f, u - 0.37, u + 0.37, 1.2, 1.65, v - 0.3, v + 0.3, dark); b.box(f, u - 0.37, u + 0.37, 1.75, 1.92, v - 0.47, v + 0.47, red); }
+      }
+      b.box(f, -8, 8, -1, 4, -14, -8, 0xe6e2d8, 0xb8b8b2);
+      b.box(f, -8.1, 8.1, 3.2, 3.8, -14.1, -7.9, red);
+      for (let u = -7; u < 7; u += 2.4) b.quad(f(u, 0.3, -7.92), f(u + 2.1, 0.3, -7.92), f(u + 2.1, 2.9, -7.92), f(u, 2.9, -7.92), 0x3f7f93, 1.25);
+      b.box(f, 12.6, 13, -1, 8, 10.8, 11.2, PAL.railDark);
+      b.box(f, 11.3, 14.3, 6, 9, 10.8, 11.2, red);
+      b.box(f, 11.6, 14, 7, 8.4, 10.7, 11.3, 0xffffff);
+      pool.push([g.x, 0, g.z, 15]);
+      bulbs.push(...f(-4, 4.8, 0), ...f(4, 4.8, 0));
+    }
+    // по точкам дорог: остановки в городе и провода за городом
+    const key = Math.floor(x0 / CHUNK) + ',' + Math.floor(z0 / CHUNK);
+    for (const i of this.pointsOf.get(key) || []) {
+      const R = T.roads[T.road[i]], rel = i - R.from;
+      if (R.walk && rel % 34 === 17 && !T.crossR[i]) {
+        const sd = Math.floor(rel / 34) % 2 ? 1 : -1, p = T.at(i, sd * (R.half + 3.9)), t = T.tan[i], s = T.side[i], f = (x, y, z) => [p.x + t.x * x - s.x * sd * z, p.y + 0.16 + y, p.z + t.z * x - s.z * sd * z];
+        b.box(f, -2.6, 2.6, 2.5, 2.66, -0.9, 0.9, 0x2b3036);
+        for (const x of [-2.5, 2.5]) b.box(f, x - 0.06, x + 0.06, 0, 2.5, -0.85, -0.73, 0x2b3036);
+        b.box(f, -2.5, 2.5, 0.5, 2.3, -0.84, -0.79, 0x8fc3d4);
+        b.box(f, -1.6, 1.6, 0.4, 0.52, -0.7, -0.2, 0x9c6b3f);
+        b.box(f, 2.56, 2.68, 0.2, 2.3, -0.8, 0.7, BOX[rel % 5]);
+      }
+      if (R.k === 'road' && rel % 11 === 5) {
+        const off = (q) => R.half + 9.5, a = i, z = Math.min(R.to - 1, i + 11), top = (q) => { const p = T.at(q, off(q)); return [p.x, T.soil(p.x, p.z), p.z]; };
+        const A = top(a), B = top(z), n = T.nearest(A[0], A[2]);
+        if (n && n.d < T.roads[T.road[n.i]].half + 5) continue;
+        const f = (x, y, u) => [A[0] + T.side[i].x * x + T.tan[i].x * u, A[1] + y, A[2] + T.side[i].z * x + T.tan[i].z * u];
+        b.lathe(f, 6, [[0.17, -0.8], [0.11, 8.2]], 0x7a5a3c);
+        b.box(f, -1.3, 1.3, 7.4, 7.6, -0.08, 0.08, 0x6b4d33);
+        const m = T.nearest(B[0], B[2]);
+        if (z === i + 11 && m && m.d >= T.roads[T.road[m.i]].half + 5)
+          for (const e of [-1.2, 0, 1.2]) for (let k = 0; k < 4; k++) {
+            const q = (u) => [mix(A[0] + T.side[a].x * e, B[0] + T.side[z].x * e, u), mix(A[1], B[1], u) + 7.65 - 1.3 * 4 * u * (1 - u), mix(A[2] + T.side[a].z * e, B[2] + T.side[z].z * e, u)], p = q(k / 4), r = q((k + 1) / 4), w = [p[0], p[1] + 0.05, p[2]], v = [r[0], r[1] + 0.05, r[2]];
+            b.quad(p, r, v, w, dark);
+            b.quad(w, v, r, p, dark);
+          }
+      }
+    }
+  }
+  // большие указатели над шоссе
+  boards() {
+    const T = this.track, R = T.roads[0], L = [['W0', 'АЭРОДРОМ', 'КАНЬОН', -1], ['W1', 'ЦЕНТР', 'ПОРТ', -1], ['W2', 'ПОРТ', 'ЛЕС', -1], ['P1', 'ЛЕС', 'ВОСТОК', -1], ['F1', 'ЛЕСНАЯ ТРОПА', 'СЕВЕР', -1], ['N1', 'ЦЕНТР', 'ЧЁРНЫЙ ПИК', -1], ['M1', 'ЧЁРНЫЙ ПИК', 'КАНЬОН', -1], ['C1', 'КАНЬОН', 'НАБЕРЕЖНАЯ', -1], ['A1', 'АЭРОДРОМ', 'ЦЕНТР', -1]];
+    const b = new Builder();
+    for (const [n, a, c] of L) {
+      const i0 = T.nodes[n].find((i) => T.road[i] === 0);
+      if (i0 === undefined) continue;
+      for (const dir of [1, -1]) {
+        const i = T.step(i0, -dir * 24), p = T.pts[i], t = T.tan[i], s = T.side[i];
+        if (T.bridge[i] || T.crossR[i]) continue;
+        const f = (x, y, z) => [p.x + s.x * -dir * x - t.x * dir * z, p.y + y, p.z + s.z * -dir * x - t.z * dir * z], w = R.half + 2.7; // z — навстречу едущим, x — вправо для них
+        for (const x of [-w, w]) b.box(f, x - 0.18, x + 0.18, -1, 7.6, -0.18, 0.18, PAL.railDark);
+        b.box(f, -w, w, 7.3, 7.6, -0.15, 0.15, PAL.railDark);
+        const cv = document.createElement('canvas'), q = cv.getContext('2d');
+        cv.width = 1024;
+        cv.height = 192;
+        q.fillStyle = '#0d5a34';
+        q.fillRect(0, 0, 1024, 192);
+        q.strokeStyle = '#fff';
+        q.lineWidth = 8;
+        q.strokeRect(12, 12, 1000, 168);
+        q.fillStyle = '#fff';
+        q.font = '800 64px "NR", "Arial Black", sans-serif';
+        q.textBaseline = 'middle';
+        q.fillText('↗ ' + a, 44, 100, 470);
+        q.textAlign = 'right';
+        q.fillText(c + ' ↑', 980, 100, 440);
+        const tx = new THREE.CanvasTexture(cv);
+        tx.colorSpace = THREE.SRGBColorSpace;
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(13, 2.45), new THREE.MeshLambertMaterial({ map: tx, emissive: 0xffffff, emissiveMap: tx, emissiveIntensity: 0.22 }));
+        m.position.set(...f(2, 6.2, 0.2));
+        m.rotation.y = Math.atan2(-t.x * dir, -t.z * dir);
+        this.group.add(m);
+      }
+    }
+    const m = b.mesh(this.mat);
+    this.group.add(m);
+  }
+
   // ---------- дома и деревья крупного участка ----------
   addSector(id, s) {
     const b = new Builder(), L = new Leaves(), grp = new THREE.Group();
@@ -461,8 +594,8 @@ export class OpenWorld {
       for (let k = 0; k < 4; k++) b.lathe((x, h, z) => f(sd * 11.6 + x, h + 0.02, 4.6 + z), 16, [[0.48, k * 0.28], [0.52, k * 0.28 + 0.06], [0.52, k * 0.28 + 0.2], [0.48, k * 0.28 + 0.26], [0.2, k * 0.28 + 0.26]], (j) => (j === 3 ? 0xc8ccd2 : 0x17181b));
       b.lathe((x, h, z) => f(sd * 11.6 + x, h, 6.6 + z), 14, [[0.42, 0], [0.45, 0.4], [0.42, 0.45], [0.45, 0.85], [0.42, 1.2], [0, 1.2]], sd > 0 ? 0x2a6cb0 : 0xe39a1f);
       // стойки подъёмника
-      b.box(f, sd * 3.3 - 0.25, sd * 3.3 + 0.25, 0, 4, -2.4, -1.8, 0xe39a1f);
-      b.box(f, sd * 3.3 - 0.4, sd * 3.3 + 0.4, 0, 0.12, -2.8, -1.4, 0x20252b);
+      b.box(f, sd * 6.2 - 0.16, sd * 6.2 + 0.16, 0, 4, -2.3, -1.9, 0xe39a1f);
+      b.box(f, sd * 6.2 - 0.35, sd * 6.2 + 0.35, 0, 0.12, -2.7, -1.5, 0x20252b);
     }
     const m = b.mesh(this.mat);
     m.receiveShadow = m.castShadow = true;
@@ -489,7 +622,7 @@ export class OpenWorld {
     q.fillText('NITRO ГАРАЖ', 512, 86);
     const tex = new THREE.CanvasTexture(cv);
     tex.colorSpace = THREE.SRGBColorSpace;
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(13, 2), new THREE.MeshBasicMaterial({ map: tex }));
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(13, 2), new THREE.MeshBasicMaterial({ toneMapped: false, map: tex }));
     sign.position.set(...f(0, 6.5, 10.9));
     sign.rotation.y = g.yaw;
     this.group.add(sign);
@@ -508,6 +641,8 @@ export class OpenWorld {
     this.lampMat.opacity = MOOD.night.value;
     this.bulbMat.opacity = MOOD.night.value;
     this.lampMat.visible = this.bulbMat.visible = MOOD.night.value > 0.03;
+    const phase = Math.floor(((this.clock ?? this.t * 1000) / 9000) % 2);
+    this.lamps.forEach((m, k) => (m.visible = k === 0 || k === 3 ? phase === 0 : phase === 1));
     for (const g of this.garages) {
       const near = Math.hypot(g.x - x, g.z - z) < 30;
       g.open += ((near ? 1 : 0) - g.open) * Math.min(1, dt * 3);
@@ -524,7 +659,9 @@ export class OpenWorld {
   dispose() {
     this.group.removeFromParent();
     const mats = new Set([this.mat, this.leaf, this.lampMat, this.bulbMat]);
+    for (const m of this.lamps) mats.add(m);
     this.group.traverse((o) => {
+      if (o.userData.keep) return;
       if (o.geometry) o.geometry.dispose();
       if (o.material && !mats.has(o.material)) (o.material.map?.dispose(), o.material.dispose());
     });

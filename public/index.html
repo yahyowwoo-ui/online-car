@@ -49,6 +49,7 @@
     <div id="speedo">
       <div id="tach" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
       <div><b id="gear" aria-label="Передача">1</b><span id="speed">0</span><span class="unit">км/ч</span></div>
+      <div id="turbo" class="hidden" title="Давление турбины"><i></i></div>
       <div id="nitroBar"><div id="nitroFill"></div></div>
       <div id="hpBar" class="hidden"><i></i></div>
     </div>
@@ -203,7 +204,8 @@
         <div class="field" id="sideRow">Поворот
           <div class="seg" id="sideSeg"><button type="button" data-v="left">Слева</button><button type="button" data-v="right">Справа</button></div></div>
         <div class="field" id="sensRow">Чувствительность руля <b id="sensVal" class="val"></b><input id="sens" type="range" min="0.5" max="2" step="0.1"></div>
-        <div class="field">Графика<div class="seg" id="gfxSeg"><button type="button" data-v="auto">Авто</button><button type="button" data-v="low">Низкая</button><button type="button" data-v="mid">Средняя</button><button type="button" data-v="high">Высокая</button><button type="button" data-v="ultra">Ультра</button></div></div>
+        <div class="field">Графика<div class="seg" id="gfxSeg"><button type="button" data-v="auto">Авто</button><button type="button" data-v="min">Минимум</button><button type="button" data-v="low">Низкая</button><button type="button" data-v="perf">Скорость</button><button type="button" data-v="mid">Средняя</button><button type="button" data-v="high">Высокая</button><button type="button" data-v="ultra">Ультра</button><button type="button" data-v="extreme">Экстрим</button></div></div>
+        <div class="field">Кадры в секунду<div class="seg" id="fpsSeg"><button type="button" data-v="0">Сколько может</button><button type="button" data-v="60">60</button><button type="button" data-v="30">30</button></div></div>
         <div class="field">Размытие<div class="seg" id="blurSeg"><button type="button" data-v="on">Вкл</button><button type="button" data-v="off">Выкл</button></div></div>
         <div class="field">Звук<div class="seg" id="sndSeg"><button type="button" data-v="on">Вкл</button><button type="button" data-v="off">Выкл</button></div></div>
         <button id="fsBtn2" type="button">Полный экран</button>

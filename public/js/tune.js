@@ -7,7 +7,7 @@ export const TUNE = {
   rim: { name: 'Диски', kind: 'chips', look: 'side', list: { stock: 'Свои', sport: 'Игрек', coupe: 'Пять лучей', hatch: 'Двойные', sedan: 'Веер', police: 'Шесть лучей', jeep: 'Бездорожье', bus: 'Ретро' } },
   rimCol: { name: 'Цвет дисков', kind: 'color', look: 'side', list: ['stock', 'silver', 'white', 'black', 'gold', 'bronze', 'red', 'blue', 'green'] },
   cal: { name: 'Суппорты', kind: 'color', look: 'side', list: ['stock', 'red', 'yellow', 'orange', 'green', 'blue', 'violet', 'black'] },
-  fin: { name: 'Покрытие', kind: 'chips', look: 'front', list: { stock: 'Лак', metal: 'Металлик', pearl: 'Перламутр', matte: 'Матовая', chrome: 'Хром' } },
+  fin: { name: 'Покрытие', kind: 'chips', look: 'front', list: { stock: 'Лак', metal: 'Металлик', pearl: 'Перламутр', matte: 'Матовая', carbon: 'Карбон', chrome: 'Хром' } },
   st: { name: 'Наклейка', kind: 'chips', look: 'front', list: { stock: 'Нет', stripes: 'Полосы', wave: 'Волна', flame: 'Пламя', check: 'Шашки', atlas: 'Атлас', two: 'Двухцветная' } },
   stCol: { name: 'Цвет наклейки', kind: 'color', look: 'front', list: ['white', 'black', 'red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'violet', 'pink'] },
   sp: { name: 'Спойлер', kind: 'chips', look: 'rear', list: { stock: 'Свой', none: 'Нет', duck: 'Утиный хвост', wing: 'Крыло', race: 'Гоночный' } },

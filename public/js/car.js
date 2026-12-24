@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ROAD_HALF, CURB_W } from './track.js';
-import { ENGINE, GEARS, cornerSpeed, engineAccel, airDrag, nitroAccel, sideGrip, PLAIN } from './drive.js';
+import { ENGINE, GEARS, cornerSpeed, engineAccel, airDrag, nitroAccel, sideGrip, brakeOf, turboOf, PLAIN } from './drive.js';
 import { gfx, carMaterial, carUniforms, rimUniforms, wingGeo, neonGeo, neonBar, neonMaterial, CLS } from './paint.js';
 import { COLORS, cleanTune } from './tune.js';
 import { attachLook, mountsFromBox, PLATE_SHARED } from './plates.js';
@@ -198,6 +198,33 @@ export function pieceOf(car, bit) {
   return c && { geo: cut(M, 'body', 'only' + k, (cl, p) => p === k && cl !== CLS.lens), mat: car.mat, at: c, c, r: 0.12 };
 }
 
+// машина на стоянке: без анимации; вблизи средняя модель, дальше — простая. Краска общая на цвет
+const parkedMat = new Map();
+export function parkedCar(id, color) {
+  if (!models[id]) return null;
+  let m = parkedMat.get(color);
+  if (!m || m.isLow !== gfx.low) {
+    m?.dispose();
+    m = carMaterial(carUniforms(color));
+    m.isLow = gfx.low;
+    parkedMat.set(color, m);
+    SHARED.add(m);
+  }
+  const M = models[id], lod = new THREE.LOD(), near = new THREE.Group(), body = new THREE.Mesh(midGeo(id, 0), m);
+  near.add(body);
+  M.wheels.forEach((h, i) => {
+    const w = new THREE.Mesh(M.wheel, m);
+    w.position.set(...h);
+    if (i % 2) w.rotation.y = Math.PI;
+    near.add(w);
+  });
+  body.castShadow = true;
+  lod.addLevel(near, 0);
+  lod.addLevel(new THREE.Mesh(M.far, m), 38);
+  lod.traverse((o) => (o.userData.keep = true)); // сетки общие с игроками — при выгрузке участка не удаляем
+  return lod;
+}
+
 // Освобождает память видеокарты от машины, которая ушла из игры
 export function disposeCar(group, car) {
   if (car && car.flag) car.flag.dispose();
@@ -342,6 +369,7 @@ export function createCar(color, model, look = {}) {
     U.uMatte.value = t.fin === 'matte' ? 1 : 0;
     U.uMetal.value = t.fin === 'metal' ? 1 : 0;
     U.uPearl.value = t.fin === 'pearl' ? 1 : 0;
+    U.uCarbon.value = t.fin === 'carbon' ? 1 : 0;
     U.uChrome.value = t.fin === 'chrome' ? 1 : 0;
     U.uStick.value = STICK.indexOf(t.st) + 1;
     U.uStickC.value.setHex(COLORS[t.stCol || 'white']);
@@ -520,7 +548,7 @@ export function makeLabel(text, color) {
   g.fillText(text, x + 42, 66, w - 56);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, fog: false, depthWrite: false }));
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ toneMapped: false, map: tex, transparent: true, fog: false, depthWrite: false }));
   sprite.scale.set(4.4, 1.1, 1);
   sprite.position.y = 2.9;
   return sprite;
@@ -652,6 +680,7 @@ export class CarPhysics {
     this.shiftT = 0;
     this.brakeT = 0;
     this.kick = 0;
+    this.boost = 0; // давление турбины 0…1
   }
 
   reset(pos, yaw) {
@@ -710,14 +739,19 @@ export class CarPhysics {
     this.shiftT = Math.max(0, this.shiftT - dt);
 
     const S = this.spec;
+    // турбина: давление растёт на газу и с оборотами, при сбросе газа и переключении уходит
+    const rev = Math.min(1, Math.max(0, (v0 - GEARS[this.gear - 1]) / (GEARS[this.gear] - GEARS[this.gear - 1])));
+    const want = input.up && !input.down && S.t > 1 ? 0.35 + 0.65 * rev : 0;
+    this.boost += (want - this.boost) * Math.min(1, dt * (want > this.boost ? 1.6 : 5));
+    if (this.shiftT > 0) this.boost *= 1 - Math.min(1, dt * 4);
     let a = -Math.sign(fwd) * airDrag(fwd) * (S.a / S.v ** 3) * (1 - draft * 0.35);
     if (input.up || useNitro) {
-      a += engineAccel(v0) * S.a * (this.shiftT > 0 && !useNitro ? 0.2 : 1) + draft * 2;
+      a += engineAccel(v0) * S.a * (1 + turboOf(S) * this.boost) * (this.shiftT > 0 && !useNitro ? 0.2 : 1) + draft * 2;
       if (fwd < 0) a += 20; // катимся назад — газ сначала останавливает
     }
     if (useNitro) a += nitroAccel(v0) * S.n * (this.kick > 0 ? 1.5 : 1);
     if (this.miniT > 0) a += nitroAccel(v0 + 8) * 0.9;
-    if (input.down) a -= fwd > 1 ? ENGINE.brake : fwd > -14 ? 15 : 0;
+    if (input.down) a -= fwd > 1 ? brakeOf(S) : fwd > -14 ? 15 : 0;
     this.braking = !!(input.down && fwd > 1);
     fwd += a * dt;
     const drag = (this.onRoad ? 0 : 0.13) + (this.onCurb ? 0.1 : 0) + (input.up || input.down || useNitro || flying ? 0 : 0.16) + (input.handbrake ? 0.75 : 0);
@@ -766,7 +800,7 @@ export class CarPhysics {
       const sSigned = Math.atan2(-lat, Math.max(1, Math.abs(fwd)));
       // руль отпущен — угол уходит к нулю, занос заканчивается сам
       const into = Math.min(1, Math.max(0, this.steer * dir * 2.5));
-      const want = dir * Math.max(0, (D.angle + (input.up ? D.angleGas : -D.angleGas)) * into + D.angleSteer * this.steer * dir);
+      const want = dir * Math.max(0, (D.angle * (1 + ((S.d ?? 1) - 1) * 3) + (input.up ? D.angleGas : -D.angleGas)) * into + D.angleSteer * this.steer * dir);
       yawRate = yawRate * D.keepYaw + (want - sSigned) * D.angleHold;
     }
     let gripT = (this.onRoad ? D.grip : D.gripOff) * track.grip;

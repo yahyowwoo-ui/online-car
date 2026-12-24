@@ -1,6 +1,7 @@
 // Реалистичная природа: текстуры земли, деревья, трава, небо и вода.
 // Всё рисуется кодом при загрузке карты — чужих картинок и лишних скачиваний нет.
 import * as THREE from 'three';
+import { GAIN } from './tone.js';
 
 const web = typeof document !== 'undefined'; // на сервере и в проверках картинок нет
 
@@ -59,7 +60,16 @@ export function noiseTexture() {
 
 // ---------- время суток и погода: общие для всех материалов ----------
 // night 0…1 — светятся окна и витрины; wet 0…1 — мокрый асфальт отражает небо
-export const MOOD = { night: { value: 0 }, wet: { value: 0 }, sky: { value: new THREE.Color(0xa9dcf8) } };
+export const MOOD = { night: { value: 0 }, wet: { value: 0 }, sky: { value: new THREE.Color(0xa9dcf8) }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunCol: { value: new THREE.Color(1, 1, 1) },
+  // что отражают машины на простой графике: верх неба, горизонт и земля — те же, что сейчас вокруг
+  top: { value: new THREE.Color(0.25, 0.52, 0.9) }, low: { value: new THREE.Color(0.72, 0.84, 0.95) }, gnd: { value: new THREE.Color(0.13, 0.14, 0.15) } };
+const tmpC = new THREE.Color();
+export function setCarSky(u, ground) {
+  if (!u) return MOOD.top.value.setRGB(0.5, 0.52, 0.55), MOOD.low.value.setRGB(0.16, 0.17, 0.19), MOOD.gnd.value.setRGB(0.05, 0.05, 0.055);
+  MOOD.top.value.copy(u.uTop.value).lerp(u.uMid.value, 0.5);
+  MOOD.low.value.copy(u.uLow.value);
+  MOOD.gnd.value.copy(tmpC.set(ground)).multiplyScalar(0.28);
+}
 // ---------- земля, дорога, скалы ----------
 export function groundMaterial(sun) {
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
@@ -72,6 +82,8 @@ export function groundMaterial(sun) {
     s.uniforms.uNight = MOOD.night;
     s.uniforms.uWet = MOOD.wet;
     s.uniforms.uSkyC = MOOD.sky;
+    s.uniforms.uSunD = MOOD.sunDir;
+    s.uniforms.uSunC = MOOD.sunCol;
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nattribute float aKind;\nvarying float vKind;\nvarying vec3 vP;\nvarying vec3 vN;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvKind = aKind;\nvP = position;\nvN = normal;');
@@ -80,7 +92,7 @@ export function groundMaterial(sun) {
 uniform sampler2D uN;
 uniform vec2 uSun;
 uniform float uNight, uWet;
-uniform vec3 uSkyC;
+uniform vec3 uSkyC, uSunD, uSunC;
 vec3 glow = vec3(0.0);
 varying float vKind;
 varying vec3 vP;
@@ -101,6 +113,12 @@ float relief(vec2 uv, float e, vec4 ch) { return dot(texture2D(uN, uv) - texture
     c *= mix(0.8 + 0.48 * grain, 1.06, far) * (0.9 + 0.34 * patchy);
     c *= 1.0 - 0.34 * smoothstep(0.8, 0.9, crack) * (1.0 - far);
     c += relief(g * 0.42, 0.004, vec4(1.0, 0.0, 0.0, 0.0)) * 0.10 * (1.0 - far);
+    {
+      // мягкий блик солнца на асфальте: ярче на гладких местах, на мокром — острый и сильный
+      vec3 Vg = normalize(cameraPosition - vP), Hg = normalize(Vg + uSunD);
+      float nh = max(Hg.y, 0.0), sh = mix(26.0, 220.0, uWet);
+      glow += uSunC * pow(nh, sh) * mix(0.10 + 0.10 * grain, 0.9, uWet) * smoothstep(0.02, 0.25, uSunD.y);
+    }
     if (uWet > 0.01) {
       // дождь: асфальт темнеет, в низинах лужи с отражением неба
       vec3 V = normalize(cameraPosition - vP);
@@ -371,10 +389,10 @@ export function skyMaterial(PAL, sun, time, look = {}) {
     side: THREE.BackSide, depthWrite: false, fog: false,
     uniforms: {
       uN: { value: noiseTexture() }, uT: time, uTop: { value: c(PAL.skyTop) }, uMid: { value: c(PAL.skyMid) }, uLow: { value: c(PAL.skyLow) }, uCloud: { value: c(PAL.cloud) },
-      uSun: { value: sun.clone().normalize() }, uCover: { value: look.cover ?? 0.5 }, uWarm: { value: look.warm ?? 0 }, uStars: { value: 0 },
+      uSun: { value: sun.clone().normalize() }, uCover: { value: look.cover ?? 0.5 }, uWarm: { value: look.warm ?? 0 }, uStars: { value: 0 }, uGain: { value: GAIN.sky },
     },
     vertexShader: 'varying vec3 vD;\nvoid main() { vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: `uniform sampler2D uN; uniform float uT, uCover, uWarm, uStars; uniform vec3 uTop, uMid, uLow, uCloud, uSun; varying vec3 vD;
+    fragmentShader: `uniform sampler2D uN; uniform float uT, uCover, uWarm, uStars, uGain; uniform vec3 uTop, uMid, uLow, uCloud, uSun; varying vec3 vD;
 void main() {
   vec3 d = normalize(vD);
   float h = max(d.y, 0.0), s = max(dot(d, uSun), 0.0);
@@ -396,7 +414,11 @@ void main() {
   float lit = clamp(0.62 + (a - b) * 3.2, 0.0, 1.0);
   vec3 cl = mix(uCloud * vec3(0.6, 0.66, 0.76), uCloud * vec3(1.04, 1.02, 0.99), lit) + vec3(1.0, 0.8, 0.5) * pow(s, 6.0) * (0.12 + uWarm * 0.3);
   col = mix(col, cl, m * 0.93);
-  gl_FragColor = vec4(col, 1.0);
+  // ACES приглушает и сдвигает синий к бирюзе — заранее возвращаем небу глубину
+  float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+  col = max(mix(vec3(lum), col, 1.3) * vec3(1.0, 0.93, 1.0), 0.0);
+  gl_FragColor = vec4(col * uGain, 1.0);
+  #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`,
   });
@@ -408,14 +430,14 @@ export function waterMaterial(PAL, sun, time) {
   const fogU = THREE.UniformsUtils.clone(THREE.UniformsLib.fog);
   return new THREE.ShaderMaterial({
     fog: true,
-    uniforms: { ...fogU, uN: { value: noiseTexture() }, uT: time, uDeep: { value: c(PAL.waterDeep).multiplyScalar(0.55) }, uShal: { value: c(PAL.water).multiplyScalar(0.75) }, uSky: { value: c(PAL.skyMid) }, uLow: { value: c(PAL.skyLow) }, uSun: { value: sun.clone().normalize() } },
+    uniforms: { ...fogU, uGain: { value: 1.05 }, uN: { value: noiseTexture() }, uT: time, uDeep: { value: c(PAL.waterDeep).multiplyScalar(0.55) }, uShal: { value: c(PAL.water).multiplyScalar(0.75) }, uSky: { value: c(PAL.skyMid) }, uLow: { value: c(PAL.skyLow) }, uSun: { value: sun.clone().normalize() } },
     vertexShader: `#include <fog_pars_vertex>
 varying vec3 vW;
 void main() { vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vec4 mvPosition = viewMatrix * w; gl_Position = projectionMatrix * mvPosition;
 #include <fog_vertex>
 }`,
     fragmentShader: `#include <fog_pars_fragment>
-uniform sampler2D uN; uniform float uT; uniform vec3 uDeep, uShal, uSky, uLow, uSun; varying vec3 vW;
+uniform sampler2D uN; uniform float uT, uGain; uniform vec3 uDeep, uShal, uSky, uLow, uSun; varying vec3 vW;
 float wave(vec2 p) { return texture2D(uN, p * 0.018 + vec2(uT * 0.011, uT * 0.004)).a + texture2D(uN, p * 0.05 - vec2(uT * 0.013, uT * 0.018)).a * 0.6 + texture2D(uN, p * 0.17 + uT * 0.02).a * 0.22; }
 void main() {
   vec3 V = normalize(cameraPosition - vW);
@@ -428,7 +450,8 @@ void main() {
   float s = max(dot(R, uSun), 0.0);
   col += vec3(1.0, 0.93, 0.78) * (pow(s, 180.0) * 1.6 + pow(s, 22.0) * 0.12);
   col += smoothstep(1.2, 1.36, h0) * 0.16;
-  gl_FragColor = vec4(col, 1.0);
+  gl_FragColor = vec4(col * uGain, 1.0);
+  #include <tonemapping_fragment>
   #include <colorspace_fragment>
   #include <fog_fragment>
 }`,

@@ -74,16 +74,22 @@ async function readModel(file, keys) {
   }
   return m;
 }
-export async function loadCarModels(onProgress) {
+let allLoaded = false;
+// Сначала своя машина (first) — её сразу видно в гараже, потом остальные; подробные версии — после всех
+export async function loadCarModels(first, onFirst, onProgress) {
   const ids = Object.keys(CAR_MODELS);
-  await Promise.all(
-    ids.map(async (n) => {
-      models[n] = await readModel(n, ['body', 'wheel', 'far']);
-      if (onProgress) onProgress(++loaded / ids.length);
-    })
-  );
+  const one = async (n) => {
+    models[n] = await readModel(n, ['body', 'wheel', 'far']);
+    onProgress(++loaded / ids.length);
+  };
+  await one(first);
+  onFirst();
+  await Promise.all(ids.filter((n) => n !== first).map(one));
+  allLoaded = true;
 }
+export const hasModel = (id) => !!models[id];
 export function loadHi(id) {
+  if (!allLoaded) return;
   hiWait[id] ??= readModel(id + '-hi', ['body', 'wheel', 'caliper']).then((m) => (hi[id] = m), () => {}); // не загрузилась — ездим на средней
   return hiWait[id];
 }

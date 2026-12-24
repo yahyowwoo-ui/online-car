@@ -3,7 +3,7 @@ import { Track, MAPS, MAP_IDS, useRoad } from './track.js';
 import { World, THEMES } from './world.js';
 import { GEARS, carContact, CAR_STATS, PLAIN } from './drive.js';
 import {
-  createCar, modelsLoaded, animateCar, setCarDetail, makeLabel, disposeCar, CarPhysics, rideHeight, seat, flightPitch, pieceOf, PARTS, WHEEL_BIT, BOOM, MAX_SPEED, CAR_MODELS, loadCarModels,
+  createCar, modelsLoaded, animateCar, setCarDetail, makeLabel, disposeCar, CarPhysics, rideHeight, seat, flightPitch, pieceOf, PARTS, WHEEL_BIT, BOOM, MAX_SPEED, CAR_MODELS, loadCarModels, hasModel,
   PAINTS, POLICE_MODELS, CAR_SPECS, DEFAULT_MODEL, DEFAULT_PAINT, paintHex,
 } from './car.js';
 import { gfx, setEnv, mapEnv, studioEnv, Studio } from './paint.js';
@@ -1004,7 +1004,7 @@ const MODEL_IDS = Object.keys(CAR_MODELS);
 let myModel = CAR_MODELS[localStorage.getItem('nr_model')] ? localStorage.getItem('nr_model') : DEFAULT_MODEL;
 let previewCar = null, previewLod = '';
 function showPreview() {
-  if (!modelsLoaded()) return; // гараж открыли раньше, чем загрузились машины: покажем их после загрузки
+  if (!modelsLoaded() || !hasModel(myModel)) return; // гараж открыли раньше, чем загрузились машины: покажем их после загрузки
   if (previewCar) {
     scene.remove(previewCar.group);
     disposeCar(previewCar.group, previewCar);
@@ -1097,7 +1097,7 @@ menuBusy(false); // скрипт загрузился — можно жать «
 $('menuErr').textContent = '';
 // Машины грузятся, пока игрок вписывает ник: кнопка «Играть» доступна сразу, а ждём машины только если они ещё не готовы
 let modelsOk = false, modelsPct = 0;
-const modelsReady = loadCarModels((p) => (modelsPct = Math.round(p * 100))).then(() => {
+const modelsReady = loadCarModels(myModel, showPreview, (p) => (modelsPct = Math.round(p * 100))).then(() => {
   modelsOk = true;
   if ($('menuErr').textContent.startsWith('Загрузка')) $('menuErr').textContent = '';
   showPreview();

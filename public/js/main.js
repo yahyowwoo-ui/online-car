@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Track, MAPS, MAP_IDS, WALL, ROAD_HALF, CURB_W, smoothstep } from './track.js';
+import { Track, MAPS, MAP_IDS, useRoad, WALL, ROAD_HALF, CURB_W, smoothstep } from './track.js';
 import { World, THEMES } from './world.js';
 import { GEARS, carContact, CAR_STATS, PLAIN } from './drive.js';
 import {
@@ -10,7 +10,7 @@ import { cleanPlate, randomPlate, cleanFlag, drawPlate, REGIONS } from './plates
 import { Net } from './net.js';
 import { Hud, fmtTime } from './hud.js';
 import { EngineAudio } from './audio.js';
-import { Smoke, SkidMarks, Sparks, SpeedLines, SpeedBlur, ContactShadows, Confetti, Debris, Fire } from './effects.js';
+import { Smoke, SkidMarks, Sparks, SpeedLines, SpeedBlur, ContactShadows, Confetti, Debris, Fire, Air } from './effects.js';
 import { Chase } from './chase.js';
 
 const $ = (id) => document.getElementById(id);
@@ -27,7 +27,7 @@ renderer.shadowMap.type = THREE.PCFShadowMap;
 
 const scene = new THREE.Scene();
 scene.fog = new THREE.Fog(0xa9dcf8, 260, 1500); // лёгкая дневная дымка
-const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.3, 3200);
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.3, 3800);
 
 // одно солнце + мягкий свет неба; живые тени отбрасывают только машины рядом с игроком
 const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(48), THREE.MathUtils.degToRad(215));
@@ -68,6 +68,7 @@ addEventListener('resize', onResize);
 // ================= Мир =================
 let mapPick = MAPS[localStorage.getItem('nr_map')] ? localStorage.getItem('nr_map') : 'day'; // карта для офлайна и своей комнаты
 let track = new Track(mapPick);
+useRoad(track);
 let world = new World(track, scene, sunDir);
 function applyTheme() {
   const t = THEMES[track.id];
@@ -79,13 +80,16 @@ function applyTheme() {
   hemi.intensity = t.hemi;
   sun.color.set(t.sun);
   sun.intensity = t.sunPower;
+  air.set(t.air);
 }
+const air = new Air(scene); // снег и листья
 applyTheme();
 // Смена карты: старый мир убираем, новый строим на его месте
 function setMap(id) {
   if (!MAPS[id] || id === track.id) return;
   world.dispose();
   track = new Track(id);
+  useRoad(track);
   world = new World(track, scene, sunDir);
   applyTheme();
   hud.initMap(track);
@@ -700,13 +704,12 @@ const mapButton = (id, small) => {
     const img = new Image(320, 160), s = document.createElement('small');
     img.alt = '';
     img.src = (window.__ASSETS || {})[id + '.webp'] || `/maps/${id}.webp`;
-    s.textContent = id === 'day' ? '1,8 км · город, горы, подземка' : '2,2 км · скалы, арки, подземка';
+    s.textContent = MAPS[id].about;
     b.append(img, t, s);
   } else b.append(t);
   return b;
 };
 $('mapCards').append(...MAP_IDS.map((id) => mapButton(id)));
-$('mapSeg').append(...MAP_IDS.map((id) => mapButton(id, true)));
 const markMap = () => {
   for (const b of $('mapCards').children) b.classList.toggle('sel', b.dataset.v === mapPick);
 };
@@ -719,10 +722,41 @@ $('mapCards').onclick = (e) => {
   markMap();
   setMap(mapPick);
 };
-$('mapSeg').onclick = (e) => {
+// ---------- голосование за карту перед заездом в комнате ----------
+let voteAt = 0;
+for (const id of MAP_IDS) {
+  const b = mapButton(id), who = document.createElement('span'), n = document.createElement('i');
+  who.className = 'who';
+  n.className = 'n';
+  b.append(n, who);
+  $('voteCards').append(b);
+}
+$('voteCards').onclick = (e) => {
   const b = e.target.closest('button');
-  if (b && hostId === myId && b.dataset.v !== track.id) net.send({ type: 'map', value: b.dataset.v });
+  if (b) net.send({ type: 'vote', value: b.dataset.v });
 };
+function renderVote(vote) {
+  const open = !!vote && joined;
+  $('vote').classList.toggle('hidden', !open);
+  if (!open) return (voteAt = 0);
+  voteAt = vote.picked ? 0 : vote.at;
+  const people = lobbyPlayers.filter((p) => !p.bot), mine = people.find((p) => p.id === myId)?.vote;
+  for (const b of $('voteCards').children) {
+    const id = b.dataset.v, list = people.filter((p) => p.vote === id);
+    b.classList.toggle('sel', vote.picked ? id === vote.picked : id === mine);
+    b.classList.toggle('off', !!vote.picked && id !== vote.picked);
+    b.disabled = !!vote.picked;
+    b.querySelector('.n').textContent = list.length || '';
+    b.querySelector('.who').textContent = list.map((p) => p.name).join(', ');
+  }
+  $('voteTitle').textContent = vote.picked ? `Едем: ${MAPS[vote.picked].name}` : 'Голосуем за карту';
+  voteTick();
+}
+function voteTick() {
+  const n = lobbyPlayers.filter((p) => !p.bot), left = Math.max(0, Math.ceil((voteAt - serverNow()) / 1000));
+  $('voteTime').textContent = voteAt ? `${n.filter((p) => p.vote).length} из ${n.length} · ${left} с` : '';
+}
+setInterval(() => voteAt && voteTick(), 250);
 // отдельный файл без сервера: сразу офлайн
 if (!net.canOnline) for (const id of ['offlineBtn', 'friendsBtn']) $(id).classList.add('hidden');
 $('garageBtn').onclick = () => showScreen('garage');
@@ -1185,12 +1219,14 @@ net.on('lobby', (m) => {
   roomBots = !!m.bots;
   syncSolo();
   renderLobby();
+  renderVote(m.vote);
   tryAutoReady();
 });
 
 net.on('countdown', (m) => {
   startAt = m.startAt;
   phase = 'countdown';
+  renderVote(null);
   game = m.game || 'race';
   onlineRoles = m.roles || {};
   caughtIds.clear();
@@ -1638,14 +1674,13 @@ function renderLobby() {
   $('lobbyCount').textContent = friends ? `${lobbyPlayers.filter((p) => !p.bot).length} из 14` : '';
   $('roomId').textContent = friends ? niceId(room) : '';
   $('roomPass').textContent = roomPass || 'нет';
-  for (const b of $('mapSeg').children) (b.classList.toggle('on', b.dataset.v === track.id), (b.disabled = !host));
   for (const b of $('roleSeg').children) b.classList.toggle('on', b.dataset.v === chaseMode);
   $('botsBtn').textContent = `Боты: ${roomBots ? 'да' : 'нет'}`;
   $('botsBtn').setAttribute('aria-pressed', roomBots);
   $('botsBtn').classList.toggle('hidden', !host || lobbyPlayers.length < 2 || game === 'chase');
   lobbyHint();
   const soloBot = chase.active && !chase.online;
-  const lobbyOpen = joined && !racing && phase !== 'results' && !soloBot;
+  const lobbyOpen = joined && !racing && phase !== 'results' && phase !== 'vote' && !soloBot;
   $('lobbyPanel').classList.toggle('hidden', !lobbyOpen);
   $('lobbyPanel').classList.toggle('room', inRoom);
   document.body.classList.toggle('lobbyOpen', lobbyOpen);
@@ -1660,7 +1695,7 @@ function lobbyHint() {
         : hostId === null ? 'Старт, когда все нажмут «Готов». Пока можно кататься.'
           : hostId !== myId ? 'Нажми «Готов». Заезд начнёт хозяин или сам, когда готовы все.'
             : lobbyPlayers.length > 1 ? `Готовы: ${lobbyPlayers.filter((p) => p.ready && p.id !== myId).length} из ${lobbyPlayers.length - 1}. Можно начать сразу.`
-              : chaseMode === 'race' ? 'Скажи другу ID. Начнёшь один — поедешь с ботами.' : 'Скажи другу ID. Начнёшь один — погоня будет с ботом.';
+              : chaseMode === 'race' ? 'Скажи другу ID. Начнёшь один — поедешь с ботами. Карту выбирают голосованием.' : 'Скажи другу ID. Начнёшь один — погоня будет с ботом.';
 }
 setInterval(() => goAt && phase === 'lobby' && lobbyHint(), 250);
 
@@ -1671,7 +1706,7 @@ let physAcc = 0, airT = 0, paidFor = 0;
 const tmpV = new THREE.Vector3();
 
 function updateLocal(dt, now) {
-  const locked = (racing && now < startAt) || chase.lockPlayer || dmg.boomT > 0 || document.body.classList.contains('roomOpen');
+  const locked = (racing && now < startAt) || chase.lockPlayer || dmg.boomT > 0 || phase === 'vote' || document.body.classList.contains('roomOpen');
   const inp = locked ? NO_INPUT : { ...readInput(), draft: computeDraft() };
   // фиксированный шаг физики: скорость машины не зависит от FPS
   physAcc += dt;
@@ -1732,7 +1767,7 @@ function updateLocal(dt, now) {
       smokeAcc -= 1;
       for (const s of [-1, 1]) {
         const [wx, wz] = wheel(s);
-        smoke.emit(wx, phys.pos.y, wz, phys.vx, phys.vz, phys.onRoad || world.paved(phys.proj.i) ? 0xffffff : 0xe0c88a);
+        smoke.emit(wx, phys.pos.y, wz, phys.vx, phys.vz, phys.onRoad || world.paved(phys.proj.i) ? 0xffffff : THEMES[track.id].dust || 0xe0c88a);
       }
     }
   } else smokeAcc = 0;
@@ -2271,6 +2306,8 @@ function frame() {
   smoke.update(dt * ts);
   sparks.update(dt * ts);
   debris.update(dt * ts);
+  air.pts.visible = !!air.cfg && !(joined && phys.proj && track.under(phys.proj.i)); // под землёй ни снега, ни листьев
+  air.update(dt * ts, camera.position, !highQuality);
   fire.update(dt * ts);
   confetti.update(dt);
   if (joined) {

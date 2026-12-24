@@ -163,12 +163,13 @@ export class Chase {
     const pr = B.proj;
     const v = Math.max(0, B.fwd);
     const k = Math.round((7 + v * 0.42) / track.seg);
+    if (track.splitAhead(pr.i)) off = (Math.sign(pr.off) || 1) * Math.max(3.8, Math.abs(off)); // развилка: не в стену
     const tgt = track.at((pr.i + k) % N, clamp(off, -6.2, 6.2));
     const ang = wrap(Math.atan2(tgt.x - B.pos.x, tgt.z - B.pos.z) - B.yaw);
     let cmax = 0;
     const look = Math.round((18 + v * 1.7) / track.seg);
     for (let j = 0; j < look; j += 3) cmax = Math.max(cmax, Math.abs(track.curv[(pr.i + j) % N]));
-    const vmax = Math.min(85, cornerSpeed(cmax) * 0.93 * speedMul);
+    const vmax = Math.min(85, cornerSpeed(cmax, track.grip) * 0.93 * speedMul);
     const inp = { steer: clamp(ang * 2.6, -1, 1) };
     if (Math.abs(ang) > 1.6 && v > 8) inp.down = true; // смотрит не туда — сначала тормоз
     else if (v < vmax) inp.up = true;

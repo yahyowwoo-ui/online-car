@@ -82,7 +82,6 @@
       <button id="inviteBtn" type="button"><svg><use href="#i-copy"/></svg><span>Скопировать</span></button>
     </div>
     <ul id="lobbyList"></ul>
-    <div class="seg" id="mapSeg"></div>
     <div id="roomSet">
       <div class="seg" id="roleSeg"><button type="button" data-v="race">Гонка</button><button type="button" data-v="runner">Я убегаю</button><button type="button" data-v="cop">Я полиция</button></div>
       <button id="botsBtn" type="button" aria-pressed="false"></button>
@@ -152,6 +151,13 @@
       <footer><button type="button" class="main back">Готово</button></footer>
     </section>
     <p id="menuErr" role="alert">Загрузка…</p>
+  </div>
+
+  <div id="vote" class="overlay dim hidden">
+    <div class="card">
+      <header><h2 id="voteTitle">Голосуем за карту</h2><span id="voteTime"></span></header>
+      <div class="body"><div id="voteCards" class="maps"></div></div>
+    </div>
   </div>
 
   <div id="results" class="overlay dim hidden">

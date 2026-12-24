@@ -14,7 +14,8 @@ const PUBLIC_URL = /^https:\/\/[a-z0-9.-]+$/i.test(process.env.PUBLIC_URL || '')
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const THREE_DIR = path.join(__dirname, 'node_modules', 'three');
 
-const LAPS = 3;
+const lapsOf = (room) => (tracks ? tracks[room.map].laps : 3);
+const VOTE_MS = 12000, PICK_MS = 2800; // голосование за карту и показ победителя (игра в это время строит карту)
 const MAX_PLAYERS = 14;
 const COUNTDOWN_MS = 4000;
 const RESULTS_MS = 10000;
@@ -25,7 +26,7 @@ const MAX_SPEED_MS = 115;      // максимум скорости с нитр�
 const MAX_JUMP_M = 25;         // разрешённый «прыжок» — возврат на трассу клавишей R
 const MSG_PER_SEC = 60;        // лимит сообщений от одного игрока
 const SNAPSHOT_HZ = 20;
-const RACE_MAX_MS = 600000;     // гонка не дольше 10 минут: если кто-то не доехал (ушёл, бросил) — комната не зависает
+const RACE_MAX_MS = 900000;     // гонка не дольше 15 минут: если кто-то не доехал (ушёл, бросил) — комната не зависает
 const CHASE_MS = 150000;       // погоня: столько беглецу нужно продержаться
 const CATCH_DIST_M = 25;       // «поймал» засчитываем, только если полицейский правда рядом
 const QUICK_MS = 8000;          // общая комната («Играть»): старт через 8 с после первого готового, остальных не ждём
@@ -153,10 +154,11 @@ const server = http.createServer((req, res) => {
 const MAX_CONN = 200;
 // боты и трасса — те же файлы, что в браузере (ES-модули)
 let Bots = null, tracks = null;
-const MAPS = ['day', 'canyon']; // те же имена, что в public/js/track.js
+let MAPS = ['day']; // список карт приходит из public/js/track.js
 const trackOf = (room) => tracks && tracks[room.map];
 Promise.all([import('./public/js/bots.js'), import('./public/js/track.js')])
   .then(([b, t]) => {
+    MAPS = t.MAP_IDS;
     tracks = Object.fromEntries(MAPS.map((id) => [id, new t.Track(id)]));
     Bots = b;
   })
@@ -281,7 +283,7 @@ function resume(ws, token) {
   p.rejects = 0;
   if (room.field) room.field.remove(p.id);
   send(p, {
-    type: 'resumed', id: p.id, room: room.code, map: room.map, pass: room.pass, laps: LAPS, startAt: room.startAt, game: room.game, chaseMs: CHASE_MS,
+    type: 'resumed', id: p.id, room: room.code, map: room.map, pass: room.pass, laps: lapsOf(room), startAt: room.startAt, game: room.game, chaseMs: CHASE_MS,
     roles: Object.fromEntries(joinedPlayers(room).filter((x) => x.racing).map((x) => [x.id, x.gameRole])), serverTime: Date.now(), phase: room.phase, racing: p.racing, finished: p.finished, place: p.place, time: p.time,
     state: p.state, caught: joinedPlayers(room).filter((x) => x.caught).map((x) => x.id),
   });
@@ -304,6 +306,7 @@ function drop(p) {
     clearTimeout(room.graceTimer);
     clearTimeout(room.chaseTimer);
     clearTimeout(room.quickTimer);
+    clearTimeout(room.voteTimer);
     rooms.delete(room.code);
     return;
   }
@@ -312,6 +315,7 @@ function drop(p) {
   broadcast(room, lobbyInfo(room));
   checkRaceEnd(room);
   checkAllReady(room);
+  checkVote(room);
 }
 
 // участники заезда: игроки и боты
@@ -347,7 +351,8 @@ function lobbyInfo(room) {
     host: hostOf(room)?.id,
     bots: room.withBots,
     map: room.map,
-    laps: LAPS,
+    vote: room.phase === 'vote' ? { at: room.voteAt, picked: room.picked } : undefined,
+    laps: lapsOf(room),
     game: room.phase === 'lobby' ? planRoles(joinedPlayers(room)).game : room.game,
     chaseMs: CHASE_MS,
     players: racers(room).map((p) => ({
@@ -359,6 +364,7 @@ function lobbyInfo(room) {
       look: p.look,
       role: p.role,
       ready: p.ready,
+      vote: p.vote || undefined,
       racing: p.racing,
       finished: p.finished,
       place: p.place,
@@ -370,7 +376,38 @@ function lobbyInfo(room) {
 function checkAllReady(room) {
   if (room.phase !== 'lobby') return;
   const list = joinedPlayers(room);
-  if (list.length > 0 && list.every((p) => p.ready)) startCountdown(room);
+  if (list.length > 0 && list.every((p) => p.ready)) begin(room);
+}
+
+// ---------- голосование за карту: в комнате друзей перед каждым заездом ----------
+function begin(room) {
+  if (isQuick(room.code) || MAPS.length < 2) return startCountdown(room);
+  room.phase = 'vote';
+  room.voteAt = Date.now() + VOTE_MS;
+  room.picked = null;
+  for (const p of room.players) p.vote = null;
+  clearTimeout(room.voteTimer);
+  room.voteTimer = setTimeout(() => endVote(room), VOTE_MS);
+  broadcast(room, lobbyInfo(room));
+}
+function checkVote(room) {
+  if (room.phase !== 'vote' || room.picked) return;
+  const list = joinedPlayers(room);
+  if (list.length && list.every((p) => p.vote)) endVote(room);
+}
+function endVote(room) {
+  clearTimeout(room.voteTimer);
+  if (room.phase !== 'vote' || room.picked || !rooms.has(room.code)) return;
+  const n = Object.fromEntries(MAPS.map((id) => [id, 0]));
+  for (const p of joinedPlayers(room)) if (p.vote) n[p.vote]++;
+  const top = Math.max(...Object.values(n)), best = MAPS.filter((id) => n[id] === top);
+  // поровну или никто не выбрал — случайная из лучших
+  room.map = room.picked = best[crypto.randomInt(best.length)];
+  for (const p of room.players) p.state = null;
+  broadcast(room, lobbyInfo(room));
+  room.voteTimer = setTimeout(() => {
+    if (rooms.has(room.code) && room.phase === 'vote') startCountdown(room);
+  }, PICK_MS);
 }
 
 // Быстрая игра: в общей комнате заезд начинается через несколько секунд с теми, кто готов
@@ -484,7 +521,7 @@ function endRace(room) {
   // ботам, которые ещё едут, ставим места по пройденному пути
   if (room.field) {
     const left = [
-      ...room.field.rest(LAPS).map((x) => ({ p: x.b, prog: x.prog, time: Date.now() - room.startAt + Math.max(0, x.left) * 1000 })),
+      ...room.field.rest(lapsOf(room)).map((x) => ({ p: x.b, prog: x.prog, time: Date.now() - room.startAt + Math.max(0, x.left) * 1000 })),
     ].sort((a, b) => a.time - b.time);
     for (const x of left) {
       room.finishOrder.push(x.p.id);
@@ -570,7 +607,7 @@ function handle(p, m) {
       p.token = crypto.randomBytes(16).toString('hex'); // по нему игрок вернётся после обрыва связи
       p.room = r;
       r.players.add(p);
-      send(p, { type: 'welcome', id: p.id, serverTime: Date.now(), laps: LAPS, room: r.code, map: r.map, pass: r.pass, token: p.token });
+      send(p, { type: 'welcome', id: p.id, serverTime: Date.now(), laps: lapsOf(r), room: r.code, map: r.map, pass: r.pass, token: p.token });
       broadcast(r, lobbyInfo(r));
       break;
     }
@@ -626,7 +663,7 @@ function handle(p, m) {
       p.state = { t: ts, p: m.p, r: m.r, s: m.s, prog: counted ? progOf(p) : m.prog, n: m.n ? 1 : 0, b: m.b ? 1 : 0 };
       if (Number.isInteger(m.d) && m.d > 0 && m.d < 1024) p.state.d = m.d; // какие детали отлетели
       if (isNum(m.m, 1.01) && m.m > 0) p.state.m = Math.round(m.m * 100) / 100;
-      if (counted && p.run >= LAPS * trackOf(room).N) finish(p);
+      if (counted && p.run >= lapsOf(room) * trackOf(room).N) finish(p);
       break;
     }
     case 'rooms': { // список комнат друзей для экрана «Комнаты»
@@ -636,13 +673,13 @@ function handle(p, m) {
       break;
     }
     case 'start': // хозяин начинает заезд, не дожидаясь остальных
-      if (p.joined && room.phase === 'lobby' && hostOf(room) === p) startCountdown(room);
+      if (p.joined && room.phase === 'lobby' && hostOf(room) === p) begin(room);
       break;
-    case 'map':
-      if (!p.joined || room.phase !== 'lobby' || hostOf(room) !== p || !MAPS.includes(m.value)) return;
-      room.map = m.value;
-      for (const q of room.players) q.state = null; // место на старой карте больше ничего не значит
+    case 'vote':
+      if (!p.joined || room.phase !== 'vote' || room.picked || !MAPS.includes(m.value) || p.vote === m.value) return;
+      p.vote = m.value;
       broadcast(room, lobbyInfo(room));
+      checkVote(room);
       break;
     case 'bots':
       if (!p.joined || room.phase !== 'lobby' || hostOf(room) !== p) return;
@@ -685,7 +722,7 @@ function finish(p) {
   const time = Date.now() - room.startAt;
   if (time < MIN_RACE_MS) return;
   // проехал все круги; 12 точек — запас на путь, пройденный между двумя сообщениями
-  if (tracks ? p.run === null || p.run < LAPS * trackOf(room).N - 12 : p.dist < TRACK_LEN * LAPS * 0.85) return;
+  if (tracks ? p.run === null || p.run < lapsOf(room) * trackOf(room).N - 12 : p.dist < TRACK_LEN * 3 * 0.85) return;
   p.finished = true;
   p.time = time;
   room.finishOrder.push(p.id);
@@ -751,7 +788,7 @@ setInterval(() => {
       const dt = Math.min(0.25, (t - (room.botT || t)) / 1000);
       if (t >= room.startAt) room.field.step(dt, joinedPlayers(room).filter((p) => p.racing && p.state && !p.away).map((p) => Object.assign(p.state, { finished: p.finished })));
       if (room.phase === 'race')
-        for (const b of room.field.done(LAPS)) {
+        for (const b of room.field.done(lapsOf(room))) {
           if (b.finished) continue; // заезд уже закончился на этом же шаге
           if (!b.bot) {
             finish(b);

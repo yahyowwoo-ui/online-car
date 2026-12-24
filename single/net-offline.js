@@ -1,6 +1,6 @@
 // Офлайн-замена сервера: та же логика лобби/старта/финиша, но внутри браузера (один игрок)
 import * as THREE from 'three';
-import { Track } from '../public/js/track.js';
+import { Track, MAPS } from '../public/js/track.js';
 import { BotField, makeBots, GRID } from '../public/js/bots.js';
 
 // модели и текстура встроены в HTML как data-URL
@@ -10,7 +10,7 @@ THREE.DefaultLoadingManager.setURLModifier((url) => {
   return m && ASSETS[m[1]] ? ASSETS[m[1]] : url;
 });
 
-const LAPS = 3, COUNTDOWN_MS = 4000, RESULTS_MS = 10000;
+const COUNTDOWN_MS = 4000, RESULTS_MS = 10000;
 
 export class Net {
   constructor() {
@@ -33,7 +33,7 @@ export class Net {
     this.botT = t;
     if (t >= this.startAt) this.field.step(dt, p.state ? [Object.assign(p.state, { finished: p.finished })] : []);
     if (this.phase === 'race')
-      for (const b of this.field.done(LAPS)) {
+      for (const b of this.field.done(this.laps)) {
         Object.assign(b, { finished: true, place: ++this.order, time: t - this.startAt });
         this.emit('finished', { id: b.id, time: b.time, place: b.place });
       }
@@ -57,7 +57,7 @@ export class Net {
       type: 'lobby',
       phase: this.phase,
       startAt: this.startAt,
-      laps: LAPS,
+      laps: this.laps,
       map: this.map,
       players: [...(this.bots || []), { id: p.id, name: p.name, color: p.color, model: p.model, look: p.look, ready: p.ready, racing: p.racing, finished: p.finished, place: p.place, time: p.time }],
     });
@@ -67,8 +67,9 @@ export class Net {
     switch (m.type) {
       case 'join':
         this.map = m.map || 'day';
+        this.laps = MAPS[this.map]?.laps || 3;
         this.me = { id: 'me', name: m.name, color: m.color, model: m.model, look: m.look, ready: false, racing: false, finished: false, place: 0, time: null };
-        this.out({ type: 'welcome', id: 'me', map: this.map, serverTime: Date.now(), laps: LAPS });
+        this.out({ type: 'welcome', id: 'me', map: this.map, serverTime: Date.now(), laps: this.laps });
         this.lobby();
         break;
       case 'state':
@@ -107,7 +108,7 @@ export class Net {
         p.time = Date.now() - this.startAt;
         this.out({ type: 'finished', id: 'me', time: p.time, place: p.place });
         this.phase = 'results';
-        for (const x of this.field.rest(LAPS)) Object.assign(x.b, { finished: true, place: ++this.order, time: p.time + Math.max(0, x.left) * 1000 });
+        for (const x of this.field.rest(this.laps)) Object.assign(x.b, { finished: true, place: ++this.order, time: p.time + Math.max(0, x.left) * 1000 });
         this.out({ type: 'results', list: [p, ...this.bots].sort((a, b) => a.place - b.place).map(({ id, name, color, place, time }) => ({ id, name, color, place, time })) });
         this.lobby();
         const seq = this.seq;

@@ -442,3 +442,40 @@ export class Fire {
     this.mesh.instanceColor.needsUpdate = true;
   }
 }
+
+// Снег или листья в воздухе: точки в коробке вокруг камеры, вылетевшие с одной стороны возвращаются с другой
+export class Air {
+  constructor(scene, count = 520, box = 46) {
+    this.box = box;
+    const p = new Float32Array(count * 3);
+    for (let i = 0; i < p.length; i++) p[i] = Math.random() * box;
+    this.seed = p.slice();
+    this.geo = new THREE.BufferGeometry();
+    this.geo.setAttribute('position', new THREE.BufferAttribute(p, 3).setUsage(THREE.DynamicDrawUsage));
+    this.mat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.3, transparent: true, opacity: 0.9, depthWrite: false });
+    this.pts = new THREE.Points(this.geo, this.mat);
+    this.pts.frustumCulled = false;
+    this.pts.visible = false;
+    this.t = 0;
+    scene.add(this.pts);
+  }
+  set(cfg) {
+    this.cfg = cfg;
+    this.pts.visible = !!cfg;
+    if (cfg) this.mat.color.set(cfg.color), (this.mat.size = cfg.size);
+  }
+  update(dt, cam, few) {
+    if (!this.cfg) return;
+    this.t += dt;
+    const { seed, box, t } = this, a = this.geo.attributes.position, h = box / 2, c = this.cfg;
+    const n = few ? 200 : seed.length / 3, wrap = (v, o) => o + ((((v - o + h) % box) + box) % box) - h;
+    this.geo.setDrawRange(0, n);
+    for (let i = 0; i < n; i++) {
+      const k = i * 3, w = Math.sin(t * 0.9 + i) * c.drift * 0.4;
+      a.array[k] = wrap(seed[k] + t * c.drift + w, cam.x);
+      a.array[k + 1] = wrap(seed[k + 1] - t * c.fall * (0.7 + (i % 7) * 0.1), cam.y);
+      a.array[k + 2] = wrap(seed[k + 2] + w, cam.z);
+    }
+    a.needsUpdate = true;
+  }
+}

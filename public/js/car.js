@@ -490,6 +490,7 @@ export class CarPhysics {
     this.wasNitro = useNitro;
     this.kick = Math.max(0, this.kick - dt);
 
+    if (track.padAt(pr0.i, pr0.along, pr0.off)) this.nitro = Math.min(1, this.nitro + 1.6 * dt); // полоса нитро
     const absOff0 = Math.abs(pr0.off);
     this.onCurb = absOff0 > ROAD_HALF && absOff0 < ROAD_HALF + CURB_W && track.isCurb(pr0.i);
 
@@ -524,7 +525,7 @@ export class CarPhysics {
     this.steer += (target - this.steer) * Math.min(1, dt * rate * this.sens * (this.driftMode ? 1.5 : 1));
     const low = Math.max(this.onRoad || Math.abs(fwd) < 0.8 ? 0 : 0.45, Math.min(1, Math.abs(fwd) / 8)); // на обочине руль слушается и на малой скорости
     // быстрее, чем держат шины, повернуть нельзя: на скорости дуга шире, перед крутым поворотом надо тормозить или дрифтовать
-    const hold = sideGrip(Math.abs(fwd)) * S.g * (this.onRoad ? 1 : 0.9);
+    const hold = sideGrip(Math.abs(fwd)) * S.g * track.grip * (this.onRoad ? 1 : 0.9);
     const gain = this.sens < 1 ? 0.5 + 0.5 * this.sens : 1 + (this.sens - 1) * 0.18;
     let yawRate = this.steer * gain * Math.min(H.yawMax * low, hold / Math.max(1, Math.abs(fwd))) * (fwd < 0 ? -1 : 1);
     // ---- управляемый дрифт ----
@@ -561,7 +562,7 @@ export class CarPhysics {
       const want = dir * Math.max(0, (D.angle + (input.up ? D.angleGas : -D.angleGas)) * into + D.angleSteer * this.steer * dir);
       yawRate = yawRate * D.keepYaw + (want - sSigned) * D.angleHold;
     }
-    let gripT = this.onRoad ? D.grip : D.gripOff;
+    let gripT = (this.onRoad ? D.grip : D.gripOff) * track.grip;
     if (input.handbrake) gripT = D.gripHandbrake;
     else if (this.driftMode) gripT = input.up ? D.gripDrift : D.gripDriftLift;
     if (counter) gripT += D.counterGrip;
@@ -632,6 +633,21 @@ export class CarPhysics {
         this.vx *= keep;
         this.vz *= keep;
         this.wallHit = vn;
+      }
+    }
+
+    // развилка в чёрном ходе: стена посередине
+    const half = track.splitAt(pr.i);
+    if (half > 0 && Math.abs(pr.off) < half + 1.15) {
+      const sg = Math.sign(pr.off) || 1, nx = -pr.s.x * sg, nz = -pr.s.z * sg, push = half + 1.15 - Math.abs(pr.off);
+      this.pos.x -= nx * push;
+      this.pos.z -= nz * push;
+      const vn = this.vx * nx + this.vz * nz;
+      this.scrape = { x: this.pos.x + nx, z: this.pos.z + nz, y: pr.y };
+      if (vn > 0) {
+        this.vx -= nx * vn * 1.25;
+        this.vz -= nz * vn * 1.25;
+        this.wallHit = Math.max(this.wallHit, vn);
       }
     }
 

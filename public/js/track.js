@@ -2,21 +2,29 @@
 import * as THREE from 'three';
 
 // Размеры трассы (метры)
-export const ROAD_HALF = 8;   // половина ширины асфальта
+export let ROAD_HALF = 8;   // половина ширины асфальта
 export const CURB_W = 1.6;    // ширина поребрика / обочины
-export const WALL = 15;       // расстояние от центра до отбойника
+export let WALL = 15;       // расстояние от центра до отбойника
+// на больших картах дорога шире; игра зовёт это при смене карты (на сервере ширину берём из самой трассы)
+export function useRoad(track) {
+  ROAD_HALF = track.half;
+  WALL = track.wall;
+}
 
 // Карты. control — опорные точки замкнутой трассы [x, высота, z];
-// tunnel — дорога уходит под землю: [начало спуска, под землёй, конец, выехали]; ramps — трамплины: начало, смещение от середины, ширина, длина, высота
+// tunnels — дорога уходит под землю: начало спуска, под землёй, конец, выехали; dark — чёрный ход без света, split — развилка со стеной посередине;
+// ramps — трамплины: начало, смещение от середины, ширина, длина, высота; pads — полосы, где копится нитро;
+// half и wall — половина ширины асфальта и расстояние до отбойника; grip — сцепление (1 — сухой асфальт); laps — кругов в гонке
 export const MAPS = {
   day: {
     name: 'Горная долина',
+    about: '1,8 км · город, горы, подземка',
     control: [
       [-200, 0, -150], [0, 2, -175], [200, 6, -150], [285, 10, -60], [265, 13, 60],
       [180, 9, 125], [100, 4, 95], [35, 2, 150], [60, 6, 240], [-40, 11, 285],
       [-185, 8, 235], [-265, 4, 120], [-235, 1, 10], [-285, 0, -85],
     ],
-    tunnel: { a: 735, in: 782, out: 888, b: 935, depth: 7 },
+    tunnels: [{ a: 735, in: 782, out: 888, b: 935, depth: 7 }],
     ramps: [
       { i: 192, off: -3.7, w: 5.4, len: 11, h: 1.7 },
       { i: 218, off: 3.7, w: 5.4, len: 11, h: 1.7 },
@@ -25,16 +33,102 @@ export const MAPS = {
   },
   canyon: {
     name: 'Красный каньон',
+    about: '2,2 км · скалы, арки, подземка',
     control: [
       [-230, 0, -150], [-40, 0, -175], [150, 4, -170], [290, 12, -110], [300, 20, 10], [190, 22, 60],
       [130, 16, 140], [215, 12, 230], [170, 14, 330], [30, 18, 350], [-60, 14, 260], [-50, 8, 140],
       [-150, 5, 70], [-260, 6, 130], [-370, 4, 90], [-390, 1, -30], [-330, 0, -120],
     ],
-    tunnel: { a: 1268, in: 1304, out: 1392, b: 1428, depth: 6 },
+    tunnels: [{ a: 1268, in: 1304, out: 1392, b: 1428, depth: 6 }],
     ramps: [
       { i: 205, off: 3.7, w: 5.4, len: 11, h: 1.8 },
       { i: 236, off: -3.7, w: 5.4, len: 11, h: 1.8 },
       { i: 798, off: 0, w: 6, len: 10, h: 1.3 },
+    ],
+  },
+  snow: {
+    name: 'Снежный перевал',
+    about: '3 км · снег, скользко, чёрный ход',
+    half: 11, wall: 18.5, grip: 0.74, laps: 2,
+    control: [[-290,0,-215], [-80,4,-240], [120,10,-200], [300,16,-240], [430,22,-120], [390,30,30], [240,34,70], [205,30,200], [340,24,310], [260,18,430], [60,16,400], [-60,22,260], [-180,26,330], [-340,16,300], [-450,8,150], [-370,4,20], [-420,0,-110]],
+    tunnels: [
+      { a: 1424, in: 1460, out: 1592, b: 1628, depth: 7, dark: true, split: true },
+    ],
+    ramps: [
+      { i: 190, off: -5, w: 6.4, len: 11, h: 1.7 },
+      { i: 224, off: 5, w: 6.4, len: 11, h: 1.7 },
+      { i: 1096, off: 0, w: 6.4, len: 11, h: 1.3 },
+    ],
+    pads: [
+      { i: 90, off: 0, w: 4.6, len: 36 },
+      { i: 1500, off: -5.8, w: 4.6, len: 36 },
+      { i: 330, off: 5, w: 4.6, len: 36 },
+    ],
+  },
+  drift: {
+    name: 'Осенний серпантин',
+    about: '2,8 км · дрифт, развороты, чёрный ход',
+    half: 11, wall: 18.5, grip: 0.92, laps: 2,
+    control: [[-260,0,-200], [0,2,-220], [240,6,-200], [310,10,-130], [230,14,-60], [0,18,-70], [-130,22,-50], [-160,26,20], [-90,30,85], [80,34,70], [240,38,70], [320,40,140], [250,38,215], [60,32,205], [-100,26,225], [-250,18,190], [-340,10,60], [-350,4,-90]],
+    tunnels: [
+      { a: 1304, in: 1340, out: 1500, b: 1536, depth: 7, dark: true, split: true },
+    ],
+    ramps: [
+      { i: 150, off: 5, w: 6.4, len: 11, h: 1.7 },
+      { i: 560, off: 0, w: 6.4, len: 11, h: 1.3 },
+      { i: 930, off: -5, w: 6.4, len: 11, h: 1.5 },
+      { i: 1660, off: 5, w: 6.4, len: 11, h: 1.7 },
+    ],
+    pads: [
+      { i: 60, off: 0, w: 4.6, len: 36 },
+      { i: 1390, off: 5.8, w: 4.6, len: 36 },
+      { i: 1010, off: 0, w: 4.6, len: 36 },
+      { i: 1760, off: -4, w: 4.6, len: 36 },
+    ],
+  },
+  peak: {
+    name: 'Горная вершина',
+    about: '3,4 км · подъём, обрывы, 2 чёрных хода',
+    half: 10.5, wall: 18, laps: 2,
+    control: [[-320,0,-260], [-60,8,-300], [200,22,-280], [400,38,-180], [430,52,20], [290,62,110], [110,68,50], [-20,70,150], [60,66,300], [240,58,350], [270,46,490], [70,36,540], [-140,28,450], [-250,22,300], [-420,14,260], [-490,8,60], [-450,2,-140]],
+    tunnels: [
+      { a: 1400, in: 1436, out: 1560, b: 1596, depth: 7, dark: true, split: true },
+      { a: 1960, in: 1994, out: 2090, b: 2124, depth: 6, dark: true },
+    ],
+    ramps: [
+      { i: 190, off: -5, w: 6.4, len: 11, h: 1.7 },
+      { i: 226, off: 5, w: 6.4, len: 11, h: 1.7 },
+      { i: 1664, off: 0, w: 6.4, len: 11, h: 1.7 },
+      { i: 2180, off: -4, w: 6.4, len: 11, h: 1.7 },
+    ],
+    pads: [
+      { i: 420, off: 0, w: 4.6, len: 36 },
+      { i: 1480, off: -5.8, w: 4.6, len: 36 },
+      { i: 2030, off: 0, w: 4.6, len: 36 },
+    ],
+  },
+  coast: {
+    name: 'Дальний берег',
+    about: '4,9 км · море, скорость, 2 чёрных хода',
+    half: 11.5, wall: 19, laps: 2,
+    control: [[-600,0,-300], [-300,2,-380], [0,4,-330], [260,8,-400], [560,10,-340], [700,8,-120], [620,6,80], [420,10,130], [380,14,300], [560,12,460], [420,8,620], [120,6,580], [-60,10,420], [-260,12,470], [-460,8,600], [-680,4,480], [-640,2,240], [-460,4,100], [-560,2,-60], [-720,0,-160]],
+    tunnels: [
+      { a: 1640, in: 1676, out: 1830, b: 1866, depth: 7, dark: true, split: true },
+      { a: 2130, in: 2164, out: 2270, b: 2304, depth: 6, dark: true },
+    ],
+    ramps: [
+      { i: 260, off: -5.5, w: 6.4, len: 11, h: 1.7 },
+      { i: 296, off: 5.5, w: 6.4, len: 11, h: 1.7 },
+      { i: 800, off: 0, w: 6.4, len: 11, h: 2 },
+      { i: 1946, off: 0, w: 6.4, len: 11, h: 1.7 },
+      { i: 2430, off: 4, w: 6.4, len: 11, h: 1.7 },
+    ],
+    pads: [
+      { i: 120, off: 0, w: 4.6, len: 36 },
+      { i: 620, off: -5, w: 4.6, len: 36 },
+      { i: 1740, off: 5.8, w: 4.6, len: 36 },
+      { i: 2210, off: 0, w: 4.6, len: 36 },
+      { i: 2920, off: 0, w: 4.6, len: 36 },
     ],
   },
 };
@@ -49,14 +143,20 @@ export class Track {
   constructor(mapId = 'day') {
     this.id = MAPS[mapId] ? mapId : 'day';
     this.map = MAPS[this.id];
-    const TUNNEL = (this.tunnel = this.map.tunnel);
+    this.tunnels = this.map.tunnels;
+    this.ramps = this.map.ramps;
+    this.pads = this.map.pads || [];
+    this.half = this.map.half || 8;
+    this.wall = this.map.wall || 15;
+    this.grip = this.map.grip || 1;
+    this.laps = this.map.laps || 3;
     const pts = this.map.control.map(([x, y, z]) => new THREE.Vector3(x, y, z));
     this.curve = new THREE.CatmullRomCurve3(pts, true, 'centripetal');
     this.length = this.curve.getLength();
     const N = (this.N = Math.round(this.length / 1.5));
     this.seg = this.length / N;
     this.pts = this.curve.getSpacedPoints(N).slice(0, N);
-    if (TUNNEL.depth) for (let i = 0; i < N; i++) this.pts[i].y -= TUNNEL.depth * smoothstep(TUNNEL.a, TUNNEL.in + 8, i) * (1 - smoothstep(TUNNEL.out - 8, TUNNEL.b, i));
+    for (const T of this.tunnels) for (let i = T.a; i <= T.b; i++) this.pts[i].y -= T.depth * smoothstep(T.a, T.in + 8, i) * (1 - smoothstep(T.out - 8, T.b, i));
     this.tan = [];
     this.side = [];
     for (let i = 0; i < N; i++) {
@@ -100,7 +200,7 @@ export class Track {
 
   // высота трамплина под точкой трассы (0 — ровная дорога)
   rampAt(i, along, off) {
-    for (const r of this.map.ramps) {
+    for (const r of this.ramps) {
       const s = (i - r.i) * this.seg + along;
       if (s <= 0 || s >= r.len) continue;
       const side = r.w / 2 - Math.abs(off - r.off);
@@ -111,7 +211,23 @@ export class Track {
   }
   // под землёй ли эта точка трассы
   under(i) {
-    return i >= this.tunnel.in && i <= this.tunnel.out && this.tunnel.depth > 0;
+    return this.tunnels.find((t) => i >= t.in && i <= t.out);
+  }
+  // стена посередине чёрного хода: половина её толщины в точке i (0 — стены нет); нос клином, чтобы не биться в лоб
+  splitAt(i) {
+    const t = this.under(i);
+    return t && t.split ? 1 * Math.max(0, Math.min(1, (i - t.in - 10) / 9, (t.out - 10 - i) / 9)) : 0;
+  }
+  // скоро развилка: боты заранее выбирают сторону
+  splitAhead(i) {
+    return this.tunnels.some((t) => t.split && i > t.in - 45 && i < t.out - 6);
+  }
+  // полоса нитро
+  padAt(i, along, off) {
+    return this.pads.some((p) => {
+      const s = (i - p.i) * this.seg + along;
+      return s > 0 && s < p.len && Math.abs(off - p.off) < p.w / 2;
+    });
   }
 
   // Поребрик есть только в поворотах (на прямых — гладкая обочина)

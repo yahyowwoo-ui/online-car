@@ -8,7 +8,7 @@ const BASE = {
   skyTop: 0x0a6fe0, skyMid: 0x2f9cf4, skyLow: 0xa9dcf8, cloud: 0xffffff,
   road: 0x5c5f66, roadDark: 0x53565d, shoulder: 0x7b7c7e, apron: 0x84878c, pave: 0xd3d2cb, paveDark: 0xc2c2bd, line: 0xffffff, center: 0xffc61a, ink: 0x1c2230,
   red: 0xe0262e, white: 0xf7f4ec, rail: 0xc9d0d6, railDark: 0x8d97a0,
-  grass: 0x6fb23c, grassDark: 0x4f9632, grassDry: 0xa3bd4c, verge: 0x84c347, sand: 0xe6cf93, rock: 0x93826f, rockDark: 0x736658, snow: 0xfbfdff,
+  grass: 0x6fb23c, grassDark: 0x4f9632, grassDry: 0xa3bd4c, verge: 0x84c347, sand: 0xe6cf93, rock: 0x93826f, rockDark: 0x736658, snow: 0xfbfdff, mid: 0x7d9a4a, high: 0x8f97ad, pineTop: 0x348a50,
   water: 0x19c3c6, waterDeep: 0x0c9db4,
   poplar: 0x3f8f2f, poplarLight: 0x5cab35, trunk: 0x7a5233, pine: 0x2c7a45, bush: 0x57a136,
   wallA: 0xf3d58a, wallB: 0xf0b48c, wallC: 0xf6ead0, wallD: 0xe58f6c, roof: 0xb5523a, window: 0x2a7f97, frame: 0x44608c, door: 0x8a5230,
@@ -17,12 +17,46 @@ const BASE = {
 // Настроение карт: своя палитра, туман и солнце. Чего нет в списке — берётся из BASE.
 export const THEMES = {
   day: { fog: 0xa9dcf8, fogNear: 260, fogFar: 1500, sky: 0xdcecff, bounce: 0xb0ab94, hemi: 1.8, sun: 0xfff0d2, sunPower: 2.8 },
+  snow: {
+    fog: 0xdfeaf4, fogNear: 160, fogFar: 1250, sky: 0xeaf3ff, bounce: 0xb9c6d8, hemi: 1.95, sun: 0xfff3e0, sunPower: 2.3, air: { color: 0xffffff, size: 0.2, fall: 5, drift: 2 }, dust: 0xffffff,
+    pal: {
+      skyTop: 0x6fa3d8, skyMid: 0xa9c9e8, skyLow: 0xe6eff7, cloud: 0xf4f8fc,
+      road: 0x96a2af, roadDark: 0x8b97a5, shoulder: 0xb8c4d0, apron: 0xc3ced9, pave: 0xe6edf3, paveDark: 0xd5dfe8,
+      grass: 0xf1f6fb, grassDark: 0xdde8f2, grassDry: 0xe7eff6, verge: 0xf4f8fc, sand: 0xdce7f0, rock: 0x8d97a6, rockDark: 0x717c8d, snow: 0xffffff, mid: 0xb4c2d2, high: 0xdfe8f1,
+      water: 0x9fd4ea, waterDeep: 0x7dbfdc, poplar: 0x3f6f5c, poplarLight: 0xe9f1f7, pine: 0x2f6350, pineTop: 0xf3f8fc, bush: 0xe4edf4, trunk: 0x5d4638,
+      roof: 0xf3f8fc, wallA: 0xc9905e, wallB: 0xb06a45, wallC: 0xd8b48a, wallD: 0x9c5a3e,
+    },
+  },
+  drift: {
+    fog: 0xf6d3a6, fogNear: 200, fogFar: 1300, sky: 0xffeccd, bounce: 0xa88a62, hemi: 1.8, sun: 0xffdfae, sunPower: 2.8, air: { color: 0xf08a2c, size: 0.24, fall: 1.6, drift: 3 },
+    pal: {
+      skyTop: 0x4a8fd6, skyMid: 0x9cc4e4, skyLow: 0xfbe3bd, cloud: 0xfff4e2,
+      road: 0x55565e, roadDark: 0x4b4c55, grass: 0xb7a23e, grassDark: 0x94893a, grassDry: 0xd2ab48, verge: 0xc7ab46, rock: 0x8f7a68, rockDark: 0x725f50, mid: 0xb0803a, high: 0x9b8a80,
+      poplar: 0xe07a22, poplarLight: 0xf0a92e, pine: 0x5d7a35, pineTop: 0x7a8f3c, bush: 0xc9471f, trunk: 0x5d4030,
+    },
+  },
+  peak: {
+    fog: 0xc4dcef, fogNear: 240, fogFar: 1700, sky: 0xe0eeff, bounce: 0x9aa3a0, hemi: 1.8, sun: 0xfff2da, sunPower: 2.8,
+    pal: {
+      skyTop: 0x1f6fd0, skyMid: 0x5fabeb, skyLow: 0xcfe6f6,
+      grass: 0x7fa653, grassDark: 0x5f8745, grassDry: 0xa3a873, verge: 0x8cae5c, rock: 0x8b8f98, rockDark: 0x6d727d, mid: 0x7c8a78, high: 0xa7afbb,
+      poplar: 0x3a7a43, poplarLight: 0x4f9150, pine: 0x2c6b45, pineTop: 0x3f8657, bush: 0x5d8f45,
+    },
+  },
+  coast: {
+    fog: 0xbfe8f6, fogNear: 320, fogFar: 2600, sky: 0xe2f5ff, bounce: 0xc2b48e, hemi: 1.85, sun: 0xfff3d4, sunPower: 2.9,
+    pal: {
+      skyTop: 0x0f7fe0, skyMid: 0x46b4f4, skyLow: 0xc8eefa,
+      grass: 0x8dc04c, grassDark: 0x69a53e, grassDry: 0xd8cf7c, verge: 0xe3d196, sand: 0xf3dfa6, rock: 0xb09a7e, rockDark: 0x907b62, water: 0x18c5cf, waterDeep: 0x0b93bd, mid: 0x8aa85a, high: 0xa3aeb4,
+      wallA: 0xffffff, wallB: 0xffd9b8, wallC: 0xf7efe0, wallD: 0xf2a98c, roof: 0xe0734a,
+    },
+  },
   canyon: {
     fog: 0xffc58f, fogNear: 200, fogFar: 1300, sky: 0xffe3c8, bounce: 0xb8794e, hemi: 1.75, sun: 0xffd9a0, sunPower: 2.9,
     pal: {
       skyTop: 0x3f6fc4, skyMid: 0xf59a5b, skyLow: 0xffd9a0, cloud: 0xffe6cf,
       road: 0x62595a, roadDark: 0x594f51, shoulder: 0x8a7a70, apron: 0xa08a78, pave: 0xdcc3a2, paveDark: 0xccb08c,
-      grass: 0xdc9a56, grassDark: 0xc67f42, grassDry: 0xe8b26a, verge: 0xd99a5a, sand: 0xf0c98a, rock: 0xc4603a, rockDark: 0x9d472c, snow: 0xe28a56,
+      grass: 0xdc9a56, grassDark: 0xc67f42, grassDry: 0xe8b26a, verge: 0xd99a5a, sand: 0xf0c98a, rock: 0xc4603a, rockDark: 0x9d472c, snow: 0xe28a56, mid: 0xd97a48, high: 0x9d472c,
       poplar: 0x4f8a45, poplarLight: 0x6a9d4c, pine: 0x47804a, bush: 0x8d9a4a,
     },
   },
@@ -116,6 +150,11 @@ export class World {
     this.track = track;
     this.sunDir = sunDir;
     this.canyon = track.id === 'canyon';
+    this.home = track.id === 'day'; // долина с базаром и медресе; остальные карты — своя природа
+    // большим картам — больше земли, горы и небо дальше
+    const b = track.bounds, half = Math.max(b.maxX - b.minX, b.maxZ - b.minZ) / 2;
+    this.big = Math.max(1, (half + 87) / 372);
+    this.half = half;
     this.group = new THREE.Group(); // весь мир одним узлом: при смене карты убираем целиком
     Object.assign(PAL, BASE, THEMES[track.id].pal);
     this.rnd = seeded(20261218);
@@ -123,14 +162,15 @@ export class World {
     this.chunks = Array.from({ length: CHUNKS }, () => new Builder());
     this.shade = new Builder();
     this.groundY = Math.min(...track.pts.map((p) => p.y)) - 0.6;
-    this.lake = this.canyon ? { x: 1e5, z: 1e5, r: 1, y: this.groundY - 1.2 } : { x: -72, z: 2, r: 92, y: this.groundY - 1.2 };
+    this.lake = !this.home ? (track.id === 'coast' ? { x: 0, z: -1130, r: 690, y: this.groundY - 1.2 } : { x: 1e5, z: 1e5, r: 1, y: this.groundY - 1.2 }) : { x: -72, z: 2, r: 92, y: this.groundY - 1.2 };
     this.taken = []; // занятые места: [x, z, радиус]
 
     this.road();
     this.rails();
     this.signs();
     this.ramps();
-    this.tunnel();
+    this.pads();
+    for (const t of track.tunnels) this.tunnel(t);
     this.start();
     this.lamps();
     this.skidArt();
@@ -138,6 +178,10 @@ export class World {
       this.cliffs();
       this.arches();
       this.desert();
+    } else if (!this.home) {
+      this.hamlets();
+      this.boulders();
+      this.forest();
     } else {
       this.bazaar();
       this.village();
@@ -149,7 +193,7 @@ export class World {
     const near = [...this.chunks.map((b) => b.mesh(this.mat)), this.ground()];
     for (const m of near) m.receiveShadow = true;
     this.group.add(...near, this.mountains(), this.sky(), this.clouds());
-    if (!this.canyon) this.group.add(this.water());
+    if (this.lake.r > 1) this.group.add(this.water());
     // «запечённые» тени деревьев и домов: лежат на дороге, в реальном времени не считаются
     const sh = this.shade.mesh(
       new THREE.MeshBasicMaterial({
@@ -289,14 +333,13 @@ export class World {
   free(x, z, r, road = WALL + 3) {
     const near = this.track.nearestGlobal(x, z);
     if (Math.sqrt(near.bd) < road + r) return false;
-    const T = this.track.tunnel;
-    if (T.depth && near.best > T.in - 10 && near.best < T.out + 10 && near.bd < 62 * 62) return false; // над тоннелем — холм
+    for (const T of this.track.tunnels) if (near.best > T.in - 10 && near.best < T.out + 10 && near.bd < (WALL + 47) ** 2) return false; // над тоннелем — холм
     return this.taken.every(([a, b, q]) => (a - x) ** 2 + (b - z) ** 2 > (q + r) ** 2);
   }
   // город и крутые повороты: вместо травы у дороги — широкий асфальт и светлый тротуар
   paved(i) {
     const t = this.track, N = t.N, k = ((i % N) + N) % N;
-    if (k > N - 34 || k < (this.canyon ? 40 : 196)) return true;
+    if (k > N - 34 || k < (this.home ? 196 : 40)) return true;
     for (let d = -24; d <= 24; d += 8) if (t.corner[(k + d + N) % N] > 0.3) return true;
     return false;
   }
@@ -309,23 +352,24 @@ export class World {
   road() {
     const { N } = this.track, E = ROAD_HALF, K = ROAD_HALF + CURB_W;
     // границы полос поперёк дороги
-    const cols = [-27, -19.5, -WALL - 0.6, -12.2, -K, -E, -E + 0.35, -E + 0.7, -4.25, -4, -0.42, -0.16, 0.16, 0.42, 4, 4.25, E - 0.7, E - 0.35, E, K, 12.2, WALL + 0.6, 19.5, 27];
+    const A = WALL + 4.5, B = WALL + 12, S = K + 2.6, L = E / 2;
+    const cols = [-B, -A, -WALL - 0.6, -S, -K, -E, -E + 0.35, -E + 0.7, -L - 0.25, -L, -0.42, -0.16, 0.16, 0.42, L, L + 0.25, E - 0.7, E - 0.35, E, K, S, WALL + 0.6, A, B];
     const dy = (o, i) => {
       const a = Math.abs(o);
       if (a === K && this.curb(i)) return 0.1; // поребрик чуть приподнят наружу
-      return a > 26 ? -5.5 : a > 19 ? -0.5 : a > WALL ? -0.3 : a > K - 0.01 ? -0.02 : 0;
+      return a > B - 1 ? -5.5 : a > A - 0.5 ? -0.5 : a > WALL ? -0.3 : a > K - 0.01 ? -0.02 : 0;
     };
     const paint = (o, seg, i) => {
       const a = Math.abs(o);
-      if (a > K && this.track.under(i)) return [a < 12.2 ? PAL.apron : seg % 2 ? PAL.pave : PAL.paveDark, 1];
-      if (a > WALL) return [a > 19.5 ? PAL.grassDark : PAL.grass, 0.94 + hash2(seg, Math.sign(o) * 3) * 0.12];
-      if (a > K && this.paved(i)) return a < 12.2 ? [PAL.apron, 1] : [seg % 2 ? PAL.pave : PAL.paveDark, 1];
+      if (a > K && this.track.under(i)) return [a < S ? PAL.apron : seg % 2 ? PAL.pave : PAL.paveDark, 1];
+      if (a > WALL) return [a > A ? PAL.grassDark : PAL.grass, 0.94 + hash2(seg, Math.sign(o) * 3) * 0.12];
+      if (a > K && this.paved(i)) return a < S ? [PAL.apron, 1] : [seg % 2 ? PAL.pave : PAL.paveDark, 1];
       if (a > K) return [PAL.verge, 0.95 + hash2(seg, Math.sign(o)) * 0.1];
       if (a > E) return this.curb(i) ? [seg % 2 ? PAL.red : PAL.white, 1] : [PAL.shoulder, 1];
       if (a > E - 0.7 && a < E - 0.35) return [PAL.line, 1];
-      if (a > 4 && a < 4.25) return [seg % 4 < 2 ? PAL.line : PAL.road, 1];
+      if (a > L && a < L + 0.25) return [seg % 4 < 2 ? PAL.line : PAL.road, 1];
       if (a > 0.16 && a < 0.42) return [PAL.center, 1];
-      return [a > 1 && a < 3.9 ? PAL.road : PAL.roadDark, 1];
+      return [a > 1 && a < L - 0.1 ? PAL.road : PAL.roadDark, 1];
     };
     const M = Math.floor(N / STEP);
     for (let s = 0; s < M; s++) {
@@ -333,7 +377,7 @@ export class World {
       for (let c = 0; c < cols.length - 1; c++) {
         const o0 = cols[c], o1 = cols[c + 1], [hex, k0] = paint((o0 + o1) / 2, s, i0);
         if (under && Math.abs(o0 + o1) / 2 > WALL + 0.6) continue;
-        const k = under ? k0 * 0.5 : k0; // под землёй темнее
+        const k = under ? k0 * (under.dark ? 0.24 : 0.5) : k0; // под землёй темнее
         b.quad(this.v(i0, o0, dy(o0, i0)), this.v(i1, o0, dy(o0, i1)), this.v(i1, o1, dy(o1, i1)), this.v(i0, o1, dy(o1, i0)), hex, k);
       }
     }
@@ -362,7 +406,7 @@ export class World {
 
   // ---------- трамплины: полосатый въезд, борта и стрелки ----------
   ramps() {
-    for (const r of this.track.map.ramps) {
+    for (const r of this.track.ramps) {
       const t = this.track, b = this.chunk(r.i), n = 8;
       const P = (s, x, h) => {
         const q = r.i + s / t.seg, i = Math.floor(q), u = q - i, A = this.v(i, r.off + x, h), B = this.v(i + 1, r.off + x, h);
@@ -388,12 +432,12 @@ export class World {
   }
 
   // ---------- подземный тоннель: портал, бетонный свод, светящиеся полосы и холм сверху ----------
-  tunnel() {
-    const { in: A, out: B } = this.track.tunnel, W = WALL + 0.75, S = 3;
+  tunnel(T) {
+    const { in: A, out: B } = T, dim = T.dark ? 0.34 : 1, W = WALL + 0.75, S = 3;
     // свод изнутри: [смещение, высота]
     const arch = [[W, -0.6], [W, 4.2], [W * 0.86, 6.4], [W * 0.55, 7.8], [0, 8.4], [-W * 0.55, 7.8], [-W * 0.86, 6.4], [-W, 4.2], [-W, -0.6]];
     // холм снаружи: от земли у дороги до вершины над сводом
-    const hill = [[58, -9], [40, 0.5], [27, 6.5], [15, 10.6], [0, 11.8], [-15, 10.6], [-27, 6.5], [-40, 0.5], [-58, -9]];
+    const hill = [[WALL + 43, -9], [WALL + 25, 0.5], [WALL + 12, 6.5], [WALL, 10.6], [0, 11.8], [-WALL, 10.6], [-WALL - 12, 6.5], [-WALL - 25, 0.5], [-WALL - 43, -9]];
     const strip = (b, i, j, prof, k, hex, m, inside) => {
       const [o0, h0] = prof[k], [o1, h1] = prof[k + 1];
       const a = this.v(i, o0, h0), c = this.v(j, o0, h0), d = this.v(j, o1, h1), e = this.v(i, o1, h1);
@@ -402,20 +446,21 @@ export class World {
     };
     for (let i = A; i < B; i += S) {
       const j = Math.min(B, i + S), b = this.chunk(i), seg = (i - A) / S;
-      for (let k = 0; k < arch.length - 1; k++) strip(b, i, j, arch, k, seg % 4 === 0 ? 0x8d949f : 0x5d6675, k > 1 && k < 6 ? 0.75 : 0.9, true);
+      for (let k = 0; k < arch.length - 1; k++) strip(b, i, j, arch, k, seg % 4 === 0 ? 0x8d949f : 0x5d6675, (k > 1 && k < 6 ? 0.75 : 0.9) * dim, true);
       for (const s of [-1, 1]) {
         // неоновые полосы на стенах и лампы на потолке
         const glow = s > 0 ? 0xffc61a : 0x27d3ff;
         const p = [[s * (W - 0.08), 1.5], [s * (W - 0.08), 1.8]];
         if (s < 0) p.reverse();
         strip(b, i, j, p, 0, glow, 2.2, true);
-        if (seg % 2 === 0) {
+        if (!T.dark && seg % 2 === 0) {
           const q = [[s * 4.2 + 0.5, 7.85], [s * 4.2 - 0.5, 7.85]];
           strip(b, i, j, q, 0, PAL.white, 2.4, true);
         }
       }
-      for (let k = 0; k < hill.length - 1; k++) strip(b, i, j, hill, k, hash2(seg, k) > 0.5 ? PAL.grass : PAL.grassDark, 1, false);
+      for (let k = 0; k < hill.length - 1; k++) strip(b, i, j, hill, k, PAL.grass, 0.93 + hash2(seg, k) * 0.09, false);
     }
+    if (T.split) this.divider(T);
     // торцы: стена портала вокруг свода и склон холма до земли
     for (const [i, face] of [[A, false], [B, true]]) {
       const b = this.chunk(i === A ? A : B - 1);
@@ -431,7 +476,7 @@ export class World {
       };
       for (let k = 0; k < arch.length - 1; k++) if (arch[k][0] !== arch[k + 1][0]) wall(arch[k][0], arch[k][1], arch[k + 1][0], arch[k + 1][1], 0xb9aa95);
       for (const s of [-1, 1]) {
-        const e = [W, 21, 27, 40, 58].map((x) => x * s);
+        const e = [W, WALL + 6, WALL + 12, WALL + 25, WALL + 43].map((x) => x * s);
         for (let k = 0; k < e.length - 1; k++) {
           const [x, y] = s > 0 ? [e[k + 1], e[k]] : [e[k], e[k + 1]];
           wall(x, -14, y, -14, k ? PAL.rock : 0xb9aa95);
@@ -446,6 +491,76 @@ export class World {
         }
       }
     }
+  }
+
+  // стена посередине чёрного хода: два прохода, слева и справа, со светящимися полосами
+  divider(T) {
+    const S = 2, H = 7.9;
+    for (let i = T.in + 10; i < T.out - 10; i += S) {
+      const j = Math.min(T.out - 10, i + S), b = this.chunk(i), w0 = Math.max(0.05, this.track.splitAt(i)), w1 = Math.max(0.05, this.track.splitAt(j)), k = (i - T.in - 10) / S;
+      for (const s of [-1, 1]) {
+        const face = (y0, y1, hex, m, e = 0) => {
+          const q = [this.v(i, s * (w0 + e), y0), this.v(j, s * (w1 + e), y0), this.v(j, s * (w1 + e), y1), this.v(i, s * (w0 + e), y1)];
+          if (s > 0) q.reverse();
+          b.quad(...q, hex, m);
+        };
+        const nose = k < 5 || j > T.out - 20;
+        face(-0.2, H, nose ? (k % 2 ? PAL.center : PAL.ink) : 0x5d6675, nose ? 1.6 : 0.3);
+        face(1.3, 1.6, s > 0 ? 0xff4fa0 : 0x55f08a, 2.2, 0.04);
+      }
+    }
+  }
+
+  // ---------- полосы нитро: светящиеся шевроны на асфальте ----------
+  pads() {
+    for (const r of this.track.pads) {
+      const t = this.track, w = r.w / 2;
+      const P = (s, x) => {
+        const q = r.i + s / t.seg, i = Math.floor(q), u = q - i, A = this.v(i, r.off + x, 0.04), B = this.v(i + 1, r.off + x, 0.04);
+        return A.map((a, k) => a + (B[k] - a) * u);
+      };
+      for (let s = 0; s + 3 <= r.len; s += 3) {
+        const b = this.chunk(r.i + Math.floor(s / t.seg));
+        b.quad(P(s, 0), P(s + 1.5, 0), P(s, w), P(s - 1.5, w), 0x27d3ff, 1.7);
+        b.quad(P(s - 1.5, -w), P(s, -w), P(s + 1.5, 0), P(s, 0), 0x27d3ff, 1.7);
+      }
+    }
+  }
+
+  // ---------- природа больших карт ----------
+  // домики группами у прямых участков
+  hamlets() {
+    const r = this.rnd, { N, corner } = this.track, walls = [PAL.wallA, PAL.wallB, PAL.wallC, PAL.wallD];
+    for (let i = 50, n = 0; i < N - 60; i += 13 + Math.floor(r() * 5)) {
+      if (noise(i * 0.008, 7) < 0.55 || corner[i] > 0.4) continue;
+      const sd = n++ % 2 ? 1 : -1;
+      this.house(i, sd * (WALL + 13 + r() * 9), 8 + r() * 4, 7 + r() * 2, r() > 0.5 ? 2 : 1, walls[n % 4], { gable: r() > 0.2, turn: (r() - 0.5) * 0.4 });
+    }
+  }
+  boulders() {
+    const r = this.rnd, rocky = this.track.id === 'peak' ? 0.75 : 0.35;
+    for (let i = 0; i < this.track.N; i += 7)
+      for (const s of [-1, 1]) {
+        if (r() > rocky) continue;
+        const R = (this.track.id === 'peak' ? 2.5 : 1.4) + r() * r() * 7, p = this.v(i, s * (WALL + 5 + R + r() * 16)), x = p[0], z = p[2];
+        if (!this.free(x, z, R * 1.15, WALL + 1.5) || Math.hypot(x - this.lake.x, z - this.lake.z) < this.lake.r + 6) continue;
+        this.taken.push([x, z, R * 0.8]);
+        const y = this.height(x, z) - R * 0.2, q = r() * 9, h = R * (0.9 + r() * 1.1);
+        const g = (a, hh, e) => {
+          const k = 0.82 + noise(a * 0.9 + q, e * 0.9 + hh) * 0.4;
+          return [x + a * k, y + hh, z + e * k];
+        };
+        this.chunk(i).lathe(g, 7, [[R, -3], [R * 0.95, h * 0.35], [R * 0.7, h * 0.75], [R * 0.3, h], [0, h * 1.02]], (j, k) => (j > 1 ? PAL.grass : (j + k) % 2 ? PAL.rock : PAL.rockDark), 0.5);
+      }
+  }
+  forest() {
+    const r = this.rnd, id = this.track.id, N = this.track.N;
+    const kind = { snow: () => (r() < 0.86 ? 'pine' : 'bush'), drift: () => (r() < 0.45 ? 'round' : r() < 0.6 ? 'poplar' : r() < 0.5 ? 'pine' : 'bush'), peak: () => (r() < 0.8 ? 'pine' : 'bush'), coast: () => (r() < 0.62 ? 'palm' : r() < 0.4 ? 'round' : 'bush') }[id];
+    for (let i = 0; i < N; i += 4)
+      for (const s of [-1, 1]) {
+        if (r() > (id === 'coast' ? 0.45 : 0.62)) continue;
+        this.tree(i, s * (WALL + 3.6 + r() * r() * 62), kind(), 5.5 + r() * 6);
+      }
   }
 
   // ---------- большие щиты со стрелками перед крутыми поворотами ----------
@@ -762,7 +877,18 @@ export class World {
       b.lathe(f, 6, [[w * 0.45, h * 0.12], [w, h * 0.3], [w * 1.02, h * 0.52], [w * 0.7, h * 0.78], [0, h]], (j, k) => ((j + k) % 3 ? A : PAL.poplar), 0.5);
     } else if (kind === 'pine') {
       w = h * 0.24;
-      for (let k = 0; k < 3; k++) b.lathe(f, 6, [[0.1, h * (0.24 + k * 0.23)], [w * (1 - k * 0.26), h * (0.2 + k * 0.23)], [0, h * (0.56 + k * 0.22)]], k % 2 ? 0x348a50 : PAL.pine);
+      for (let k = 0; k < 3; k++) b.lathe(f, 6, [[0.1, h * (0.24 + k * 0.23)], [w * (1 - k * 0.26), h * (0.2 + k * 0.23)], [0, h * (0.56 + k * 0.22)]], k % 2 ? PAL.pineTop : PAL.pine);
+    } else if (kind === 'palm') {
+      // пальма: изогнутый ствол и веер листьев
+      w = 2.2;
+      const bend = 0.5 + r(), top = h * 0.85;
+      b.lathe((a, hh, e) => f(a + bend * (hh / h) ** 2 * 2, hh, e), 5, [[0.3, -1], [0.22, top * 0.5], [0.16, top]], 0xa07a4c);
+      for (let k = 0; k < 7; k++) {
+        const a = (k / 7) * 6.283, ca = Math.cos(a), sa = Math.sin(a), o = bend * 2 * 0.72;
+        const P = (d, y2, side) => f(o + ca * d - sa * side, top + y2, sa * d + ca * side);
+        const c0 = P(0, 0.1, 0), c1 = P(1.5, 0.55, 0), c2 = P(3.1, -0.7, 0), l = P(1.4, 0.2, 0.55), rr = P(1.4, 0.2, -0.55), g = k % 2 ? 0x3f9b3c : 0x57b545;
+        for (const [q1, q2, q3] of [[c0, c1, l], [c0, rr, c1], [l, c1, c2], [c1, rr, c2]]) b.tri(q1, q2, q3, g), b.tri(q3, q2, q1, g, 0.7);
+      }
     } else {
       w = h * 0.34;
       b.lathe(f, 7, [[w * 0.55, h * 0.28], [w, h * 0.5], [w * 0.85, h * 0.78], [w * 0.4, h * 0.97], [0, h]], (j, k) => ((j + k) % 2 ? PAL.bush : PAL.poplarLight), 0.5);
@@ -775,7 +901,7 @@ export class World {
   drop(x, z, h) {
     const s = this.sunDir, k = h / s.y, px = x - s.x * k, pz = z - s.z * k;
     const pr = this.track.project(px, pz), a = Math.abs(pr.off);
-    if (a > 19) return null;
+    if (a > WALL + 4) return null;
     const dip = a > ROAD_HALF + CURB_W ? Math.min(0.3, ((a - ROAD_HALF - CURB_W) / 6) * 0.28) : 0;
     return [px, pr.y - dip + 0.07, pz];
   }
@@ -828,17 +954,17 @@ export class World {
     const ld = Math.hypot(x - L.x, z - L.z) - (L.r + (noise(x * 0.03, z * 0.03) - 0.5) * 34);
     const sh = smoothstep(-6, 45, ld);
     far = far * sh + (L.y + 1.6) * (1 - sh) - (1 - smoothstep(-14, 8, ld)) * 6;
-    const k = smoothstep(WALL + 14, WALL + 62, d);
+    const k = smoothstep(WALL + 14, WALL + (this.home || this.canyon ? 62 : 48), d);
     return (this.track.pts[best].y - 3.2) * (1 - k) + far * k;
   }
   // высота, на которой стоят деревья: лента обочины у дороги или рельеф
   height(x, z) {
     const pr = this.track.project(x, z), a = Math.abs(pr.off);
-    const rib = a > 27 ? -99 : pr.y - (a < 19.5 ? 0.45 : 0.5 + ((a - 19.5) / 7.5) * 5);
+    const rib = a > WALL + 12 ? -99 : pr.y - (a < WALL + 4.5 ? 0.45 : 0.5 + ((a - WALL - 4.5) / 7.5) * 5);
     return Math.max(rib, this.terrain(x, z) - 0.5);
   }
   ground() {
-    const b = new Builder(), S = 18, X = 48, ox = this.track.cx - (X * S) / 2, oz = this.track.cz - (X * S) / 2, P = [], L = this.lake;
+    const b = new Builder(), X = this.big > 1.05 ? 64 : 48, S = Math.max(18, ((this.half + 200) * 2) / X), ox = this.track.cx - (X * S) / 2, oz = this.track.cz - (X * S) / 2, P = [], L = this.lake;
     for (let j = 0; j <= X; j++)
       for (let i = 0; i <= X; i++) {
         const x = ox + i * S + (hash2(i, j) - 0.5) * S * 0.5, z = oz + j * S + (hash2(j, i + 7) - 0.5) * S * 0.5;
@@ -849,7 +975,7 @@ export class World {
       const steep = Math.max(a[1], c[1], d[1]) - Math.min(a[1], c[1], d[1]), n = noise(x * 0.025 + 3, z * 0.025);
       let hex = n > 0.66 ? PAL.grassDry : n > 0.42 ? PAL.grass : PAL.grassDark;
       if (Math.hypot(x - L.x, z - L.z) < L.r + 40 && y < L.y + 2) hex = PAL.sand;
-      else if (steep > 13) hex = hash2(x, z) > 0.5 ? PAL.rock : PAL.rockDark;
+      else if (steep > (S * 13) / 18) hex = noise(x * 0.012, z * 0.012 + 9) > 0.5 ? PAL.rock : PAL.rockDark;
       b.tri(a, c, d, hex);
     };
     for (let j = 0; j < X; j++)
@@ -878,7 +1004,7 @@ export class World {
   // ---------- кольцо гор; главная вершина видна почти со всей трассы ----------
   mountains() {
     const b = new Builder(), n = 84, { cx, cz } = this.track;
-    const R = [372, 450, 550, 670, 820, 1000], base = [-60, 66, 132, 176, 96, -20], mul = [0, 0.22, 0.62, 1, 0.3, 0];
+    const R = [372, 450, 550, 670, 820, 1000].map((v) => v * this.big), base = [-60, 66, 132, 176, 96, -20], mul = [0, 0.22, 0.62, 1, 0.3, 0];
     // [угол, ширина, добавка высоты]; первая — главная вершина
     const peaks = [[-0.1, 0.24, 290], [0.9, 0.12, 120], [1.75, 0.16, 190], [2.6, 0.13, 130], [3.6, 0.17, 210], [4.5, 0.12, 120], [5.4, 0.14, 160]];
     const pt = (j, i) => {
@@ -889,7 +1015,7 @@ export class World {
     };
     const face = (a, c, d) => {
       const y = (a[1] + c[1] + d[1]) / 3 + (hash2(a[0], c[2]) - 0.5) * 44;
-      b.tri(a, c, d, y > 205 ? PAL.snow : y > 150 ? (this.canyon ? PAL.rockDark : 0x8f97ad) : y > 92 ? PAL.rock : y > 62 ? (this.canyon ? 0xd97a48 : 0x7d9a4a) : PAL.grassDark);
+      b.tri(a, c, d, y > 205 ? PAL.snow : y > 150 ? PAL.high : y > 92 ? PAL.rock : y > 62 ? PAL.mid : PAL.grassDark);
     };
     for (let j = 0; j < R.length - 1; j++)
       for (let i = 0; i < n; i++) {
@@ -901,10 +1027,10 @@ export class World {
   }
 
   sky() {
-    const g = new THREE.SphereGeometry(2400, 24, 14), p = g.attributes.position, c = [], q = new THREE.Color();
+    const g = new THREE.SphereGeometry(2700, 24, 14), p = g.attributes.position, c = [], q = new THREE.Color();
     const top = rgb(PAL.skyTop), mid = rgb(PAL.skyMid), low = rgb(PAL.skyLow);
     for (let i = 0; i < p.count; i++) {
-      const h = p.getY(i) / 2400;
+      const h = p.getY(i) / 2700;
       if (h < 0.25) q.copy(low).lerp(mid, smoothstep(0, 0.25, h));
       else q.copy(mid).lerp(top, smoothstep(0.25, 0.75, h));
       c.push(q.r, q.g, q.b);
@@ -919,7 +1045,7 @@ export class World {
   clouds() {
     const b = new Builder(), r = this.rnd, { cx, cz } = this.track;
     for (let k = 0; k < 15; k++) {
-      const a = (k / 15) * 6.2832 + r() * 0.3, d = 900 + r() * 500, x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d, y = 330 + r() * 260, W = 50 + r() * 60;
+      const a = (k / 15) * 6.2832 + r() * 0.3, d = (900 + r() * 500) * Math.min(1.7, this.big), x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d, y = 330 + r() * 260, W = 50 + r() * 60;
       for (let j = -1; j <= 1; j++) {
         const s = W * (j ? 0.62 : 1), ox = -Math.sin(a) * j * W * 1.05, oz = Math.cos(a) * j * W * 1.05, q = r() * 9;
         const f = (u, h, e) => {

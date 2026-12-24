@@ -63,7 +63,7 @@ export const airDrag = (v) => ENGINE.air * v * v;
 export const nitroAccel = (v) => ENGINE.nitro * Math.min(1, Math.max(0, (ENGINE.nitroTop - v) / 25));
 export const sideGrip = (v) => TYRES.side + TYRES.downforce * v;
 // с какой скоростью можно пройти поворот кривизны c (1/радиус) без сноса
-export const cornerSpeed = (c) => {
-  const k = Math.max(1e-4, Math.abs(c)), d = TYRES.downforce;
+export const cornerSpeed = (c, grip = 1) => {
+  const k = Math.max(1e-4, Math.abs(c)) / grip, d = TYRES.downforce;
   return (d + Math.sqrt(d * d + 4 * k * TYRES.side)) / (2 * k);
 };

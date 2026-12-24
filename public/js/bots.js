@@ -1,6 +1,5 @@
 // Соперники-боты для обычной гонки. Один и тот же код работает на сервере (онлайн) и в офлайн-версии.
 // Бот едет по линии трассы: тормозит перед поворотами, обгоняет, подстраивается под игроков.
-import { WALL } from './track.js';
 import { engineAccel, airDrag, cornerSpeed } from './drive.js';
 
 export const GRID = 6; // столько машин на старте: свободные места занимают боты
@@ -28,7 +27,7 @@ export function makeBots(n, nextId) {
 // допустимая скорость в каждой точке трассы: предел поворота + запас на торможение до него
 function speedLine(track) {
   if (track.botLine) return track.botLine;
-  const N = track.N, v = track.curv.map((c) => Math.min(68, cornerSpeed(c) * 1.06));
+  const N = track.N, v = track.curv.map((c) => Math.min(68, cornerSpeed(c, track.grip) * 1.06));
   for (let k = 2 * N; k > 0; k--) {
     const i = k % N, j = (i + 1) % N;
     v[i] = Math.min(v[i], Math.sqrt(v[j] * v[j] + 2 * 20 * track.seg));
@@ -78,7 +77,7 @@ export class BotField {
     for (const h of humans) {
       const pr = track.project(h.p[0], h.p[2], h.hint ?? -1);
       h.hint = pr.i;
-      if (Math.abs(pr.off) < WALL) all.push({ q: pr.i * track.seg + pr.along, off: pr.off, v: h.s, human: true });
+      if (Math.abs(pr.off) < track.wall) all.push({ q: pr.i * track.seg + pr.along, off: pr.off, v: h.s, human: true });
       if (!h.finished) lead = Math.max(lead, (h.prog >= N ? h.prog - N : h.prog) * track.seg);
     }
     for (const c of this.cars) {
@@ -108,6 +107,7 @@ export class BotField {
           if (d < 7 && Math.abs(side) < 2.2) vmax = Math.min(vmax, Math.max(3, o.v * 0.96));
         } else if (Math.abs(d) < 5.2 && Math.abs(side) < 3.1) want = o.off + (Math.sign(side) || 1) * 3.4; // едем рядом — держим дистанцию
       }
+      if (track.splitAhead(i)) want = (Math.sign(c.off) || 1) * Math.max(3.6, Math.abs(want)); // в чёрном ходе держимся своей стороны
       want = clamp(want, -6.6, 6.6);
       const a = c.v < vmax ? Math.max(1, engineAccel(c.v) * 0.95 - airDrag(c.v)) : -Math.min(30, (c.v - vmax) * 6);
       c.brake = a < -6 ? 1 : 0;

@@ -99,8 +99,16 @@ input[type=range] { height: 32px; padding: 0; background: none; accent-color: va
 .cars button { flex: 0 0 104px; width: 104px; min-height: 64px; padding: 4px; background: var(--navy2); box-shadow: none; border-radius: 8px; }
 .cars button.sel { background: var(--acc); }
 .cars img { display: block; width: 96px; height: 52px; pointer-events: none; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.chips button { width: auto; min-height: 44px; padding: 6px 12px; font-size: 14px; color: var(--white); background: var(--navy2); box-shadow: none; border-radius: 8px; }
+.chips button:active { transform: scale(.96); }
+.chips button.on { color: var(--navy); background: var(--acc); }
+#tuneRows { display: grid; gap: 14px; }
+#tuneReset { min-height: 48px; font-size: 16px; }
+#garTab { margin: 0; flex: none; }
+.swatch.own { background: linear-gradient(135deg, transparent 46%, #ff5a4d 46%, #ff5a4d 54%, transparent 54%), var(--navy2); }
 .swatches { display: grid; grid-template-columns: repeat(8, 1fr); gap: 8px; margin-top: 8px; }
-.swatch { width: 100%; min-height: 0; aspect-ratio: 1; padding: 0; border-radius: 8px; box-shadow: none; }
+.swatch { width: 100%; min-height: 0; aspect-ratio: 1; padding: 0; border-radius: 8px; box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .16); }
 .swatch.sel { outline: 4px solid var(--white); outline-offset: -1px; }
 .swatch:disabled { opacity: .25; }
 #settings .field { display: grid; grid-template-columns: 1fr 1.6fr; align-items: center; gap: 8px; }

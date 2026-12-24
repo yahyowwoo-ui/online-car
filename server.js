@@ -153,11 +153,12 @@ const server = http.createServer((req, res) => {
 // ---------- комнаты: друзья заходят по ID из 6 цифр ----------
 const MAX_CONN = 200;
 // боты и трасса — те же файлы, что в браузере (ES-модули)
-let Bots = null, tracks = null;
+let Bots = null, tracks = null, cleanTune = () => ({});
 let MAPS = ['day']; // список карт приходит из public/js/track.js
 const trackOf = (room) => tracks && tracks[room.map];
-Promise.all([import('./public/js/bots.js'), import('./public/js/track.js')])
-  .then(([b, t]) => {
+Promise.all([import('./public/js/bots.js'), import('./public/js/track.js'), import('./public/js/tune.js')])
+  .then(([b, t, u]) => {
+    cleanTune = u.cleanTune;
     MAPS = t.MAP_IDS;
     tracks = Object.fromEntries(MAPS.map((id) => [id, new t.Track(id)]));
     Bots = b;
@@ -206,7 +207,8 @@ function cleanLook(v) {
       reg: REGIONS.includes(p.reg) ? p.reg : '01',
     };
   }
-  return { paint, flag, plate };
+  const tune = cleanTune(l.tune);
+  return { tune, paint, flag, plate };
 }
 
 function getRoom(code) {
@@ -690,6 +692,7 @@ function handle(p, m) {
       if (!p.joined || room.phase !== 'lobby' || !ROLES.includes(m.value)) return;
       p.role = m.value;
       if (typeof m.model === 'string' && /^[a-z0-9-]{1,24}$/.test(m.model)) p.model = m.model; // полиция садится в свою машину
+      if (p.look) p.look.tune = cleanTune(m.tune);
       broadcast(room, lobbyInfo(room));
       break;
     }

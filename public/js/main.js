@@ -7,6 +7,7 @@ import {
   PAINTS, POLICE_MODELS, CAR_SPECS, DEFAULT_MODEL, DEFAULT_PAINT, paintHex,
 } from './car.js';
 import { gfx, setEnv, mapEnv, studioEnv, Studio } from './paint.js';
+import { TUNE, TUNE_KEYS, COLORS, tuneIds, cleanTune } from './tune.js';
 import { cleanPlate, randomPlate, cleanFlag, drawPlate, REGIONS } from './plates.js';
 import { Net } from './net.js';
 import { Hud, fmtTime } from './hud.js';
@@ -744,6 +745,13 @@ myLook = {
 };
 myColor = paintHex(myLook.paint); // точка на карте и в таблице — цвета машины
 const saveLook = () => localStorage.setItem('nr_look', JSON.stringify(myLook));
+// тюнинг свой у каждой машины
+let tunes = {};
+try {
+  const t = JSON.parse(localStorage.getItem('nr_tune')) || {};
+  for (const id of Object.keys(CAR_MODELS)) tunes[id] = cleanTune(t[id]);
+} catch {}
+const lookOf = (id) => ({ ...myLook, tune: tunes[id] || {} });
 
 // --- экраны: главный → друзья / гараж ---
 let menuScreen = 'home';
@@ -1003,13 +1011,15 @@ fillFlag();
 const MODEL_IDS = Object.keys(CAR_MODELS);
 let myModel = CAR_MODELS[localStorage.getItem('nr_model')] ? localStorage.getItem('nr_model') : DEFAULT_MODEL;
 let previewCar = null, previewLod = '';
+const COLOR_NAMES = { stock: 'Свой', white: 'Белый', silver: 'Серебро', black: 'Чёрный', gold: 'Золото', bronze: 'Бронза', red: 'Красный', orange: 'Оранжевый', yellow: 'Жёлтый', green: 'Зелёный', blue: 'Синий', cyan: 'Голубой', violet: 'Фиолетовый', pink: 'Розовый' };
 function showPreview() {
   if (!modelsLoaded() || !hasModel(myModel)) return; // гараж открыли раньше, чем загрузились машины: покажем их после загрузки
   if (previewCar) {
     scene.remove(previewCar.group);
     disposeCar(previewCar.group, previewCar);
   }
-  previewCar = createCar(myColor, myModel, myLook);
+  previewCar = createCar(myColor, myModel, lookOf(myModel));
+  previewCar.own = true;
   previewCar.parked = true;
   if (studioOn) previewCar.group.rotation.y = 0.35;
   else {
@@ -1025,7 +1035,75 @@ function showPreview() {
   renderStats();
   updatePaintName();
   markCar();
+  renderTune();
 }
+// ---------- раздел «Тюнинг» ----------
+$('garTab').onclick = (e) => {
+  const v = e.target.dataset?.v;
+  if (!v) return;
+  for (const b of $('garTab').children) b.classList.toggle('on', b.dataset.v === v);
+  $('garCar').hidden = v !== 'car';
+  $('garTune').hidden = v !== 'tune';
+  garageView.idle = 99;
+};
+// откуда лучше видно деталь: [поворот, наклон, расстояние]
+const VIEWS = { side: [1.32, 0.1, 5], front: [0.72, 0.2, 6.2], rear: [2.6, 0.2, 5.8] };
+const tuneRows = new Map();
+for (const k of TUNE_KEYS) {
+  const T = TUNE[k], row = document.createElement('div'), val = document.createElement('span'), box = document.createElement('div');
+  row.className = 'field';
+  val.className = 'val';
+  box.className = T.kind === 'color' ? 'swatches' : 'chips';
+  box.setAttribute('role', 'group');
+  box.setAttribute('aria-label', T.name);
+  for (const id of tuneIds(k)) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.v = id;
+    if (T.kind === 'color') {
+      b.className = 'swatch' + (id === 'stock' ? ' own' : '');
+      if (id !== 'stock') b.style.background = '#' + COLORS[id].toString(16).padStart(6, '0');
+      b.setAttribute('aria-label', COLOR_NAMES[id]);
+      b.title = COLOR_NAMES[id];
+    } else b.textContent = T.list[id];
+    b.onclick = () => {
+      const t = { ...tunes[myModel], [k]: id };
+      // цвет наклейки без наклейки не виден — включаем полосы
+      if (k === 'stCol' && !tunes[myModel]?.st) t.st = 'stripes';
+      setMyTune(t);
+      const [yaw, pitch, dist] = VIEWS[T.look];
+      garageView.want = { yaw, pitch, dist };
+      garageView.idle = -4;
+    };
+    box.append(b);
+  }
+  row.append(T.name + ' ', val, box);
+  $('tuneRows').append(row);
+  tuneRows.set(k, { val, box });
+}
+function setMyTune(t) {
+  tunes[myModel] = cleanTune(t);
+  localStorage.setItem('nr_tune', JSON.stringify(tunes));
+  if (previewCar) {
+    previewCar.setTune(tunes[myModel]);
+    previewLod = ''; // отражение в полу собираем заново
+  }
+  renderTune();
+}
+function renderTune() {
+  const t = tunes[myModel] || {};
+  for (const [k, { val, box }] of tuneRows) {
+    const on = t[k] || tuneIds(k)[0];
+    if (TUNE[k].kind === 'color') val.textContent = on === 'stock' ? (k === 'neon' ? 'Нет' : 'Свой') : COLOR_NAMES[on];
+    for (const b of box.children) {
+      b.classList.toggle(TUNE[k].kind === 'color' ? 'sel' : 'on', b.dataset.v === on);
+      b.setAttribute('aria-pressed', b.dataset.v === on);
+    }
+  }
+  $('tuneReset').disabled = !Object.keys(t).length;
+}
+$('tuneReset').onclick = () => setMyTune({});
+
 // ---------- монеты и прокачка: за гонки дают монеты, на них улучшают машину ----------
 const UP_MAX = 5, UP_STEP = 0.012; // каждая ступень +1,2%
 let coins = Math.max(0, Math.floor(Number(localStorage.getItem('nr_coins') ?? 500)) || 0);
@@ -1180,7 +1258,7 @@ async function enter(code, mode, quick) {
   } finally {
     clearInterval(tick);
   }
-  net.send({ type: 'join', name: myName, color: myColor, model: myModel, look: myLook, room: code || undefined, map: mapPick, create: !code, pass: roomPass, role: chaseMode });
+  net.send({ type: 'join', name: myName, color: myColor, model: myModel, look: lookOf(myModel), room: code || undefined, map: mapPick, create: !code, pass: roomPass, role: chaseMode });
 }
 $('playBtn').onclick = () => (needName() ? 0 : net.canOnline ? enter('MAIN', 'race', true) : $('offlineBtn').onclick());
 $('friendsGo').onclick = () => {
@@ -1512,7 +1590,8 @@ function buildMyCar() {
   }
   const model = chaseMode === 'cop' ? 'police' : myModel;
   phys.spec = specOf(model);
-  myCar = createCar(myColor, model, myLook);
+  myCar = createCar(myColor, model, lookOf(model));
+  myCar.own = true;
   scene.add(myCar.group);
 }
 $('roleSeg').onclick = (e) => {
@@ -1520,7 +1599,7 @@ $('roleSeg').onclick = (e) => {
   if (!v || v === chaseMode) return;
   chaseMode = v;
   buildMyCar();
-  net.send({ type: 'role', value: v, model: v === 'cop' ? 'police' : myModel });
+  net.send({ type: 'role', value: v, model: v === 'cop' ? 'police' : myModel, tune: tunes[v === 'cop' ? 'police' : myModel] });
 };
 $('botsBtn').onclick = () => net.send({ type: 'bots', value: !roomBots });
 
@@ -1643,7 +1722,7 @@ net.on('resumeFail', () => {
   hud.setStartLights(-1);
   hud.center('');
   phase = 'lobby';
-  net.send({ type: 'join', name: myName, color: myColor, model: myModel, look: myLook, room, create: /^\d{6}$/.test(room), pass: roomPass, role: chaseMode });
+  net.send({ type: 'join', name: myName, color: myColor, model: myModel, look: lookOf(myModel), room, create: /^\d{6}$/.test(room), pass: roomPass, role: chaseMode });
 });
 net.on('away', (m) => {
   if (m.id !== myId) hud.message(m.on ? `${nameOf(m.id)}: пропала связь, едет бот` : `${nameOf(m.id)} снова в игре`, 2500);
@@ -2342,6 +2421,14 @@ function updateMenuCamera(dt) {
   const v = garageView;
   v.idle += dt;
   if (v.idle > 4 && !v.drag) v.yaw += dt * 0.22;
+  if (v.want) {
+    // плавно поворачиваемся к детали, которую меняют
+    const q = 1 - Math.exp(-dt * 5), d = Math.atan2(Math.sin(v.want.yaw - v.yaw), Math.cos(v.want.yaw - v.yaw));
+    v.yaw += d * q;
+    v.pitch += (v.want.pitch - v.pitch) * q;
+    v.dist += (v.want.dist - v.dist) * q;
+    if (Math.abs(d) < 0.01 || v.drag) v.want = null;
+  }
   const portrait = innerWidth < innerHeight;
   const c = previewCar ? previewCar.group.position : world.startPos;
   const yaw0 = previewCar ? previewCar.group.rotation.y : 0;

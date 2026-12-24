@@ -4,7 +4,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ROAD_HALF, CURB_W } from './track.js';
 import { ENGINE, GEARS, cornerSpeed, engineAccel, airDrag, nitroAccel, sideGrip, PLAIN } from './drive.js';
-import { gfx, carMaterial, carUniforms, CLS } from './paint.js';
+import { gfx, carMaterial, carUniforms, rimUniforms, wingGeo, neonGeo, neonBar, neonMaterial, CLS } from './paint.js';
+import { COLORS, cleanTune } from './tune.js';
 import { attachLook, mountsFromBox, PLATE_SHARED } from './plates.js';
 
 export const MAX_SPEED = 68;   // м/с ≈ 245 км/ч (получается из drive.js: мотор против воздуха)
@@ -52,7 +53,7 @@ const beamGeo = (() => {
 })();
 beamMat.side = THREE.DoubleSide;
 const flameGeo = new THREE.ConeGeometry(0.15, 0.95, 5).rotateX(-Math.PI / 2).translate(0, 0, -0.45);
-const SHARED = new Set([flameMat, beamMat, beamGeo, sirenGeo, flameGeo, ...PLATE_SHARED]);
+const SHARED = new Set([flameMat, beamMat, beamGeo, sirenGeo, flameGeo, neonGeo, neonBar, ...PLATE_SHARED]);
 
 // id → { body, wheel, far, R, wheels, size, ranges … }; hi — подробная версия, грузится только когда понадобится
 const models = {}, hi = {}, hiWait = {};
@@ -128,8 +129,13 @@ const hiGeo = (id, mask, glass) => { const off = gone(mask); return cut(hi[id], 
 export function pieceOf(car, bit) {
   const M = models[car.model];
   const w = bit >= WHEEL_BIT ? Math.log2(bit / WHEEL_BIT) : -1;
-  if (w >= 0) return M.wheels[w] && { geo: M.wheel, mat: car.mat, at: M.wheels[w], c: [0, 0, 0], r: M.R };
+  if (w >= 0) return M.wheels[w] && { geo: models[car.rim].wheel, mat: car.wheelMat, at: M.wheels[w], c: [0, 0, 0], r: M.R };
   const k = PARTS[Math.log2(bit)], c = M.centers[k];
+  if (bit === 16 && car.noTop) {
+    if (!car.wing) return null; // спойлера нет — отрываться нечему
+    const p = car.wing.position.toArray();
+    return { geo: car.wing.geometry, mat: car.mat, at: p, c: [0, 0, 0], r: 0.12 };
+  }
   return c && { geo: cut(M, 'body', 'only' + k, (cl, p) => p === k && cl !== CLS.lens), mat: car.mat, at: c, c, r: 0.12 };
 }
 
@@ -159,6 +165,14 @@ function mounts(M, bb) {
   return m;
 }
 
+const tc = new THREE.Color(), STICK = ['stripes', 'wave', 'flame', 'check', 'atlas', 'two'], GUN = ['sport', 'police', 'jeep'], FIRES = {};
+const fireMat = (hex) => {
+  const m = new THREE.MeshBasicMaterial({ color: hex });
+  SHARED.add(m);
+  return m;
+};
+// куда ставить спойлер: высота, место по длине, ширина
+const WING_AT = { sport: [0.86, -2.0, 1.6], coupe: [0.945, -2.08, 1.42], hatch: [1.405, -1.62, 1.2], sedan: [0.945, -2.1, 1.4], police: [0.945, -2.1, 1.4], jeep: [1.78, -1.82, 1.34], bus: [1.88, -1.82, 1.36] };
 // Машина. Перед смотрит в +Z, колёса стоят на y = 0. Размер столкновений у всех моделей одинаковый.
 export function createCar(color, model, look = {}) {
   const police = model === 'police', id = models[model] ? model : DEFAULT_MODEL, M = models[id];
@@ -178,8 +192,9 @@ export function createCar(color, model, look = {}) {
   body.add(shell, detail);
   group.add(far);
 
-  const four = (geo) => {
-    const w = new THREE.InstancedMesh(geo, mat, 4); // 4 колеса — один вызов отрисовки
+  const Ur = rimUniforms(U), Uc = rimUniforms(U);
+  const four = (geo, m) => {
+    const w = new THREE.InstancedMesh(geo, m, 4); // 4 колеса — один вызов отрисовки
     w.castShadow = true;
     w.frustumCulled = false;
     group.add(w);
@@ -197,30 +212,38 @@ export function createCar(color, model, look = {}) {
   beams.visible = false;
   group.add(beams);
 
-  const car = { group, body, shell, far, detail, wheels: four(M.wheel), flames, beams, mat, U, wheelR: M.R, hubs: M.wheels, seatAt: [0.36, M.roof - 0.265, M.cab - 0.86], hood: M.roof, spin: 0, steerA: 0, model: id, lost: 0, low: gfx.low, lod: 'mid' };
+  const car = { group, body, shell, far, detail, wheelMat: carMaterial(Ur), calMat: null, wheels: null, flames, beams, mat, U, rim: id, ride: 0, wheelR: M.R, hubs: M.wheels, seatAt: [0.36, M.roof - 0.265, M.cab - 0.86], hood: M.roof, spin: 0, steerA: 0, model: id, lost: 0, low: gfx.low, lod: 'mid' };
+  car.wheels = four(M.wheel, car.wheelMat);
   const shape = () => {
     const h = car.lod === 'hi';
-    shell.geometry = h ? hiGeo(id, car.lost, false) : midGeo(id, car.lost);
-    if (car.glass) car.glass.geometry = hiGeo(id, car.lost, true);
+    const cut = car.lost | (car.noTop ? 16 : 0); // свой спойлер снят или заменён
+    shell.geometry = h ? hiGeo(id, cut, false) : midGeo(id, cut);
+    if (car.glass) car.glass.geometry = hiGeo(id, car.lost | (car.noTop ? 16 : 0), true);
+    if (car.wing) car.wing.visible = !(car.lost & 16);
   };
   // подробная версия: прозрачные стёкла, салон, руль, тормозные диски и суппорты
   car.setLod = (lod) => {
     if (lod === 'hi' && !hi[id]) (loadHi(id), (lod = 'mid'));
     if (car.low !== gfx.low) {
       car.low = gfx.low;
-      const old = car.mat;
-      car.mat = carMaterial(U);
-      group.traverse((o) => o.material === old && (o.material = car.mat));
-      old.dispose();
+      for (const [k, u] of [['mat', U], ['wheelMat', Ur], ['calMat', Uc]]) {
+        const old = car[k];
+        if (!old) continue;
+        car[k] = carMaterial(u);
+        group.traverse((o) => o.material === old && (o.material = car[k]));
+        old.dispose();
+      }
     }
-    if (lod === car.lod) return;
+    if (lod === 'hi' && car.rim !== id && !hi[car.rim] && car.own) loadHi(car.rim);
+    if (lod === car.lod) return lod === 'hi' && rims();
     const was = car.lod;
     car.lod = lod;
     if (lod === 'hi' && !car.glass) {
       const H = hi[id];
       car.glass = mk(hiGeo(id, 0, true), carMaterial(U, true), false);
       car.glass.renderOrder = 2;
-      car.calipers = four(H.caliper);
+      car.calMat = carMaterial(Uc);
+      car.calipers = four(H.caliper, car.calMat);
       car.steer = new THREE.Group();
       const sw = mk(cut(H, 'body', 'steer', (c, p) => p === 'steer'), car.mat, false);
       car.steer.position.set(...H.steer);
@@ -230,12 +253,68 @@ export function createCar(color, model, look = {}) {
     }
     if (lod === 'hi' || was === 'hi') {
       const h = lod === 'hi';
-      car.wheels.geometry = h ? hi[id].wheel : M.wheel;
       car.glass.visible = car.steer.visible = h;
       car.calipers.visible = h;
+      rims();
       shape();
       placeWheels(car);
     }
+  };
+  // чужие диски подгоняем под свой размер и ширину шины
+  car.fit = new THREE.Vector3(1, 1, 1);
+  function rims() {
+    const h = car.lod === 'hi', W = (h && hi[car.rim]) || models[car.rim], g = W.wheel;
+    if (car.wheels.geometry === g) return;
+    car.wheels.geometry = g;
+    const a = M.wheel.boundingBox, b = g.boundingBox, k = (a.max.y - a.min.y) / (b.max.y - b.min.y);
+    car.fit.set((a.max.x - a.min.x) / (b.max.x - b.min.x), k, k);
+    if (car.calipers && hi[car.rim]) car.calipers.geometry = hi[car.rim].caliper;
+    placeWheels(car);
+  }
+  // ---------- тюнинг (список — в tune.js) ----------
+  car.setTune = (v) => {
+    const t = cleanTune(v), c = (u, k, mode) => (k ? (tc.setHex(COLORS[k]), u.uRim.value.set(tc.r, tc.g, tc.b, mode)) : u.uRim.value.set(0, 0, 0, 0));
+    car.tune = t;
+    car.rim = t.rim && models[t.rim] ? t.rim : id;
+    c(Ur, t.rimCol, GUN.includes(car.rim) ? 2 : 1);
+    c(Uc, t.cal, 3);
+    U.uTint.value = { clear: 0.22, dark: 0.95 }[t.tint] ?? 0.62;
+    U.uMatte.value = t.fin === 'matte' ? 1 : 0;
+    U.uMetal.value = t.fin === 'metal' ? 1 : 0;
+    U.uPearl.value = t.fin === 'pearl' ? 1 : 0;
+    U.uChrome.value = t.fin === 'chrome' ? 1 : 0;
+    U.uStick.value = STICK.indexOf(t.st) + 1;
+    U.uStickC.value.setHex(COLORS[t.stCol || 'white']);
+    car.ride = { low: -0.04, high: 0.07 }[t.ride] || 0;
+    for (const f of flames) f.material = t.fire ? (FIRES[t.fire] ??= fireMat(COLORS[t.fire])) : flameMat;
+    // спойлер
+    car.noTop = !!t.sp;
+    if (car.wing) body.remove(car.wing), (car.wing = null);
+    if (t.sp && t.sp !== 'none') {
+      const [y, z, w] = WING_AT[id];
+      const g = wingGeo(t.sp, w);
+      SHARED.add(g);
+      car.wing = mk(g, car.mat, true);
+      car.wing.position.set(0, y, z);
+      body.add(car.wing);
+    }
+    // неон
+    if (car.neon) (group.remove(car.neon), car.neon.children[0].material.dispose(), car.neon.children[1].material.dispose(), (car.neon = null));
+    if (t.neon) {
+      const n = (car.neon = new THREE.Group()), glow = mk(neonGeo, neonMaterial(COLORS[t.neon]), false), bar = new THREE.MeshBasicMaterial({ color: new THREE.Color(COLORS[t.neon]).lerp(tc.setHex(0xffffff), 0.35) });
+      glow.position.y = 0.045;
+      glow.scale.set(M.size[0] / 2.05, 1, M.size[2] / 4.6);
+      n.add(glow);
+      for (const s of [-1, 1]) {
+        const b = mk(neonBar, bar, false);
+        b.position.set(s * M.size[0] * 0.4, M.R * 0.5, 0);
+        n.add(b);
+      }
+      group.add(n);
+    }
+    shape();
+    rims();
+    placeWheels(car);
   };
   car.setLost = (mask) => {
     if (mask === car.lost) return;
@@ -261,6 +340,7 @@ export function createCar(color, model, look = {}) {
       body.add(l);
       return l;
     });
+  car.setTune(look.tune);
   placeWheels(car);
   return car;
 }
@@ -270,6 +350,7 @@ export function setCarDetail(car, dist) {
   const far = dist > 60;
   car.far.visible = far;
   car.body.visible = car.wheels.visible = !far;
+  if (car.neon) car.neon.visible = dist < 45 && !(car.lost & BOOM);
   car.setLod(!gfx.low && dist < (car.lod === 'hi' ? gfx.near + 2 : gfx.near) ? 'hi' : 'mid');
   car.detail.visible = dist < 16;
   car.shell.castShadow = car.wheels.castShadow = dist < 35;
@@ -278,7 +359,7 @@ export function setCarDetail(car, dist) {
 const wm = new THREE.Matrix4(), wq = new THREE.Quaternion(), we = new THREE.Euler(0, 0, 0, 'YXZ'), wp = new THREE.Vector3(), ws = new THREE.Vector3(1, 1, 1);
 function placeWheels(car) {
   for (let i = 0; i < 4; i++) {
-    ws.setScalar(car.lost & (WHEEL_BIT << i) ? 0 : 1);
+    ws.copy(car.fit).multiplyScalar(car.lost & (WHEEL_BIT << i) ? 0 : 1);
     const h = car.hubs[i], right = i % 2 === 1; // FL, FR, BL, BR; правые колёса — то же колесо, развёрнутое наружу
     we.set(right ? -car.spin : car.spin, (i < 2 ? car.steerA : 0) + (right ? Math.PI : 0), 0);
     car.wheels.setMatrixAt(i, wm.compose(wp.set(h[0], h[1], h[2]), wq.setFromEuler(we), ws));
@@ -356,7 +437,7 @@ function suspension(car, dt, speed) {
   }
   car.body.rotation.x = st.p;
   car.body.rotation.z = st.r;
-  car.body.position.y = -Math.abs(st.p) * 0.6; // кузов чуть проседает на пружинах
+  car.body.position.y = car.ride - Math.abs(st.p) * 0.6; // кузов чуть проседает на пружинах
 }
 
 // Табличка с ником над машиной

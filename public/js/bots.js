@@ -1,5 +1,6 @@
 // Соперники-боты для обычной гонки. Один и тот же код работает на сервере (онлайн) и в офлайн-версии.
 // Бот едет по линии трассы: тормозит перед поворотами, обгоняет, подстраивается под игроков.
+import { tuneIds } from './tune.js';
 import { engineAccel, airDrag, cornerSpeed } from './drive.js';
 
 export const GRID = 6; // столько машин на старте: свободные места занимают боты
@@ -10,6 +11,13 @@ const PAINTS = [['blue', '#2464e0'], ['yellow', '#ffc91f'], ['green', '#2fa84f']
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const shuffle = (a) => a.map((v) => [Math.random(), v]).sort((x, y) => x[0] - y[0]).map((x) => x[1]);
 
+// у части ботов машины с тюнингом
+function botTune() {
+  if (Math.random() < 0.35) return {};
+  const t = {}, some = (k, p) => { if (Math.random() < p) { const l = tuneIds(k); t[k] = l[1 + Math.floor(Math.random() * (l.length - 1))]; } };
+  some('rim', 0.5), some('rimCol', 0.5), some('cal', 0.5), some('fin', 0.4), some('st', 0.45), some('stCol', 0.7), some('sp', 0.4), some('tint', 0.4), some('neon', 0.3);
+  return t;
+}
 // внешность ботов; nextId() выдаёт номера, которые не совпадут с игроками
 export function makeBots(n, nextId) {
   const names = shuffle(NAMES), paints = shuffle(PAINTS), models = shuffle(MODELS);
@@ -19,7 +27,7 @@ export function makeBots(n, nextId) {
     name: 'Бот ' + names[i % names.length],
     color: paints[i % paints.length][1],
     model: models[i % models.length],
-    look: { paint: paints[i % paints.length][0], flag: 'wave', plate: { style: 'tj', num: String(1000 + Math.floor(Math.random() * 9000)), ser: 'BT', reg: '0' + (1 + Math.floor(Math.random() * 9)) } },
+    look: { tune: botTune(), paint: paints[i % paints.length][0], flag: 'wave', plate: { style: 'tj', num: String(1000 + Math.floor(Math.random() * 9000)), ser: 'BT', reg: '0' + (1 + Math.floor(Math.random() * 9)) } },
     role: 'race', ready: true, racing: true, finished: false, place: 0, time: null,
   }));
 }

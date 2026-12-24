@@ -129,7 +129,9 @@
 
     <section class="screen card" data-screen="garage" hidden>
       <header><button type="button" class="icon back" aria-label="Назад"><svg><use href="#i-left"/></svg></button><h2>Гараж</h2><span id="coins" title="Монеты за гонки"></span></header>
-      <div class="body">
+      <div class="seg" id="garTab"><button type="button" data-v="car" class="on">Машина</button><button type="button" data-v="tune">Тюнинг</button></div>
+      <div class="body" id="garTune" hidden><div id="tuneRows"></div><button id="tuneReset" type="button">Вернуть заводской вид</button></div>
+      <div class="body" id="garCar">
         <div class="pick"><button id="carPrev" type="button" class="icon" aria-label="Предыдущая машина"><svg><use href="#i-left"/></svg></button>
           <div><b id="carName"></b><span id="carSpec"></span></div>
           <button id="carNext" type="button" class="icon" aria-label="Следующая машина"><svg><use href="#i-right"/></svg></button></div>

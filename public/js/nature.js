@@ -1,0 +1,395 @@
+// Реалистичная природа: текстуры земли, деревья, трава, небо и вода.
+// Всё рисуется кодом при загрузке карты — чужих картинок и лишних скачиваний нет.
+import * as THREE from 'three';
+
+const web = typeof document !== 'undefined'; // на сервере и в проверках картинок нет
+
+// из чего поверхность: по этому коду шейдер выбирает рисунок
+export const KIND = { plain: 0, asphalt: 1, grass: 2, rock: 3, sand: 4, snow: 5 };
+
+function rand(seed) {
+  let s = seed;
+  return () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+}
+
+// ---------- бесшовный шум: R — зерно, G — травинки, B — трещины и гребни, A — крупные пятна ----------
+let noiseTex = null;
+export function noiseTexture() {
+  if (noiseTex || !web) return noiseTex;
+  const S = 256, r = rand(77), grids = new Map();
+  const grid = (n, k) => {
+    const id = n * 100 + k;
+    if (!grids.has(id)) grids.set(id, Float32Array.from({ length: n * n }, r));
+    return grids.get(id);
+  };
+  const val = (x, y, n, k, sy = 1) => {
+    const g = grid(n, k), fx = (x / S) * n, fy = ((y / S) * n * sy) % n, x0 = Math.floor(fx) % n, y0 = Math.floor(fy) % n, x1 = (x0 + 1) % n, y1 = (y0 + 1) % n;
+    let u = fx - Math.floor(fx), v = fy - Math.floor(fy);
+    u = u * u * (3 - 2 * u);
+    v = v * v * (3 - 2 * v);
+    return (g[y0 * n + x0] * (1 - u) + g[y0 * n + x1] * u) * (1 - v) + (g[y1 * n + x0] * (1 - u) + g[y1 * n + x1] * u) * v;
+  };
+  const d = new Uint8Array(S * S * 4);
+  for (let y = 0; y < S; y++)
+    for (let x = 0; x < S; x++) {
+      const i = (y * S + x) * 4;
+      const fine = val(x, y, 128, 0) * 0.55 + val(x, y, 64, 1) * 0.3 + r() * 0.25;
+      const blade = val(x, y, 128, 2) * 0.6 + val(x, y, 64, 3) * 0.35 + val(x, y, 16, 4) * 0.15;
+      let ridge = 0, a = 0.5, n = 8;
+      for (let o = 0; o < 4; o++, n *= 2, a *= 0.55) ridge += (1 - Math.abs(val(x, y, n, 5 + o) * 2 - 1)) * a;
+      let big = 0;
+      for (let o = 0, w = 0.5, m = 4; o < 5; o++, m *= 2, w *= 0.5) big += val(x, y, m, 9 + o) * w;
+      d[i] = Math.min(255, fine * 250);
+      d[i + 1] = Math.min(255, blade * 240);
+      d[i + 2] = Math.min(255, ridge * 235);
+      d[i + 3] = Math.min(255, big * 262);
+    }
+  noiseTex = new THREE.DataTexture(d, S, S, THREE.RGBAFormat);
+  noiseTex.wrapS = noiseTex.wrapT = THREE.RepeatWrapping;
+  noiseTex.magFilter = THREE.LinearFilter;
+  noiseTex.minFilter = THREE.LinearMipmapLinearFilter;
+  noiseTex.generateMipmaps = true;
+  noiseTex.anisotropy = 4;
+  noiseTex.needsUpdate = true;
+  return noiseTex;
+}
+
+// ---------- земля, дорога, скалы ----------
+export function groundMaterial(sun) {
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const tex = noiseTexture();
+  if (!tex) return mat;
+  const lit = new THREE.Vector2(sun.x, sun.z).normalize();
+  mat.onBeforeCompile = (s) => {
+    s.uniforms.uN = { value: tex };
+    s.uniforms.uSun = { value: lit };
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aKind;\nvarying float vKind;\nvarying vec3 vP;\nvarying vec3 vN;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvKind = aKind;\nvP = position;\nvN = normal;');
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', `#include <common>
+uniform sampler2D uN;
+uniform vec2 uSun;
+varying float vKind;
+varying vec3 vP;
+varying vec3 vN;
+// рельеф: сравниваем рисунок с соседней точкой в сторону солнца — выступы светлее, ямки темнее
+float relief(vec2 uv, float e, vec4 ch) { return dot(texture2D(uN, uv) - texture2D(uN, uv + uSun * e), ch); }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+{
+  float k = floor(vKind + 0.5);
+  vec2 g = vP.xz;
+  vec3 c = diffuseColor.rgb;
+  float far = smoothstep(30.0, 190.0, length(vViewPosition));
+  if (k < 0.5) c *= 0.93 + 0.14 * texture2D(uN, vec2(g.x + g.y, vP.y) * 0.11).a;
+  else if (k < 1.5) {
+    // асфальт: зерно, заплаты, трещины
+    float grain = texture2D(uN, g * 0.42).r, patchy = texture2D(uN, g * 0.021).a, crack = texture2D(uN, g * 0.055 + 0.3).b;
+    c *= mix(0.8 + 0.48 * grain, 1.06, far) * (0.9 + 0.34 * patchy);
+    c *= 1.0 - 0.34 * smoothstep(0.8, 0.9, crack) * (1.0 - far);
+    c += relief(g * 0.42, 0.004, vec4(1.0, 0.0, 0.0, 0.0)) * 0.10 * (1.0 - far);
+  } else if (k < 2.5) {
+    // трава: травинки, сухие и сочные пятна
+    float blade = texture2D(uN, g * 0.27).g, tuft = mix(texture2D(uN, g * 0.06).a, texture2D(uN, g * 0.0117 + 0.7).a, smoothstep(90.0, 420.0, length(vViewPosition))), field = texture2D(uN, g * 0.0037).a;
+    c *= mix(0.55 + 0.9 * blade, 1.0, far * 0.8) * (0.72 + 0.56 * tuft);
+    c = mix(c, c * vec3(1.32, 1.12, 0.62), smoothstep(0.5, 0.74, field) * 0.65);
+    c = mix(c, vec3(0.20, 0.145, 0.085), smoothstep(0.66, 0.78, tuft) * (1.0 - smoothstep(0.35, 0.6, blade)) * 0.55 * (1.0 - far));
+    c *= 1.0 + relief(g * 0.27, 0.006, vec4(0.0, 1.0, 0.0, 0.0)) * 1.3 * (1.0 - far);
+  } else if (k < 3.5) {
+    // скала: слои и трещины; на крутых склонах рисунок идёт по стене
+    vec3 an = abs(vN);
+    vec2 w = an.y > 0.72 ? g : (an.x > an.z ? vec2(vP.z, vP.y) : vec2(vP.x, vP.y));
+    // вдали мелкий рисунок сливается в сетку — берём крупный
+    float away = smoothstep(120.0, 520.0, length(vViewPosition));
+    float ridge = mix(texture2D(uN, w * 0.045).b, texture2D(uN, w * 0.0061 + texture2D(uN, w * 0.0013).ra * 0.35).b, away), small = mix(texture2D(uN, w * 0.19).b, texture2D(uN, w * 0.0173 + 0.4).b, away), layer = texture2D(uN, vec2(w.x * 0.012, vP.y * 0.085)).a;
+    c *= (0.52 + 0.62 * ridge) * (0.74 + 0.38 * small) * (0.78 + 0.46 * layer) * 1.12;
+    c *= 1.0 + relief(w * mix(0.09, 0.0093, away), 0.012, vec4(0.0, 0.0, 1.0, 0.0)) * 1.1;
+  } else if (k < 4.5) {
+    // песок: рябь от ветра и зерно
+    float rip = texture2D(uN, vec2(g.x * 0.05 + g.y * 0.02, g.y * 0.16)).b, grain = texture2D(uN, g * 0.5).r, big = texture2D(uN, g * 0.012).a;
+    c *= (0.84 + 0.22 * rip) * mix(0.84 + 0.3 * grain, 1.0, far) * (0.84 + 0.32 * big);
+    c *= 1.0 + relief(vec2(g.x * 0.05 + g.y * 0.02, g.y * 0.16), 0.02, vec4(0.0, 0.0, 1.0, 0.0)) * 0.45 * (1.0 - far);
+  } else {
+    // снег: мягкие наносы, голубые тени, искры
+    float drift = mix(texture2D(uN, g * vec2(0.035, 0.06)).a, texture2D(uN, g * 0.0058).a, smoothstep(90.0, 420.0, length(vViewPosition))), grain = texture2D(uN, g * 0.6).r;
+    c *= 0.86 + 0.24 * drift;
+    c = mix(c, c * vec3(0.8, 0.9, 1.08), smoothstep(0.55, 0.3, drift) * 0.7);
+    c *= 1.0 + relief(g * vec2(0.035, 0.06), 0.02, vec4(0.0, 0.0, 0.0, 1.0)) * (1.0 - far);
+    c += smoothstep(0.93, 1.0, grain) * 0.22 * (1.0 - far);
+  }
+  diffuseColor.rgb = c;
+}`);
+  };
+  return mat;
+}
+
+// ---------- деревья и трава: картинки с прозрачностью, нарисованные из тысяч листьев ----------
+const css = (hex, k = 1, a = 1) => {
+  const c = new THREE.Color(hex).convertLinearToSRGB();
+  return `rgba(${Math.min(255, c.r * 255 * k) | 0},${Math.min(255, c.g * 255 * k) | 0},${Math.min(255, c.b * 255 * k) | 0},${a})`;
+};
+// ячейки атласа 1024×512: [x, y, ширина, высота]
+export const CELL = { round: [0, 0, 256, 320], pine: [256, 0, 192, 320], poplar: [448, 0, 128, 320], palm: [576, 0, 320, 320], bush: [0, 320, 256, 192], grass: [256, 320, 256, 128], dry: [512, 320, 256, 128], cactus: [896, 0, 128, 320] };
+export function foliageTexture(PAL, id) {
+  if (!web) return null;
+  const cv = document.createElement('canvas');
+  cv.width = 1024;
+  cv.height = 512;
+  const g = cv.getContext('2d'), r = rand(id.length * 991 + 5), snow = id === 'snow';
+  const leaf = (x, y, s, col) => {
+    g.fillStyle = col;
+    g.beginPath();
+    g.ellipse(x, y, s, s * (0.45 + r() * 0.3), r() * 3.14, 0, 6.3);
+    g.fill();
+  };
+  const trunk = (x, y0, y1, w0, w1) => {
+    for (let k = 0; k < 14; k++) {
+      const u = k / 13 - 0.5;
+      g.strokeStyle = css(PAL.trunk, 0.5 + (0.5 + u) * 0.8 * (0.8 + r() * 0.4));
+      g.lineWidth = w0 / 11;
+      g.beginPath();
+      g.moveTo(x + u * w0, y0);
+      g.lineTo(x + u * w1, y1);
+      g.stroke();
+    }
+  };
+  // крона из клубков: внизу и внутри темнее, сверху-слева светлее
+  const crown = (cx, cy, rx, ry, a, b, n, size) => {
+    const blobs = Array.from({ length: 26 }, () => {
+      const t = r() * 6.283, q = Math.sqrt(r()) * 0.74;
+      return [cx + Math.cos(t) * rx * q, cy + Math.sin(t) * ry * q, 0.26 + r() * 0.2];
+    }).sort((p, q) => q[1] - p[1]);
+    for (const layer of [0.42, 0.7, 1, 1.28])
+      for (let k = 0; k < n; k++) {
+        const [bx, by, br] = blobs[(r() * blobs.length) | 0], t = r() * 6.283, q = Math.sqrt(r()) * (layer > 1.1 ? 0.8 : 1.05);
+        const x = bx + Math.cos(t) * rx * br * q - (layer - 0.8) * rx * 0.13, y = by + Math.sin(t) * ry * br * q - (layer - 0.8) * ry * 0.18;
+        const h = 1 - (y - (cy - ry)) / (ry * 2);
+        leaf(x, y, size * (0.7 + r() * 0.7), css(r() > 0.5 ? a : b, layer * (0.55 + 0.5 * h) * (0.85 + r() * 0.3)));
+      }
+  };
+  const at = (name) => {
+    const [x, y, w, h] = CELL[name];
+    g.save();
+    g.beginPath();
+    g.rect(x + 1, y + 1, w - 2, h - 2);
+    g.clip();
+    g.translate(x, y);
+    return [w, h];
+  };
+  let [w, h] = at('round');
+  trunk(w / 2, h, h * 0.45, 20, 9);
+  for (const e of [-1, 1]) {
+    g.strokeStyle = css(PAL.trunk, 0.6);
+    g.lineWidth = 6;
+    g.beginPath();
+    g.moveTo(w / 2, h * 0.7);
+    g.lineTo(w / 2 + e * 50, h * 0.45);
+    g.stroke();
+  }
+  crown(w / 2, h * 0.4, w * 0.45, h * 0.37, PAL.poplar, PAL.poplarLight, 1500, 4.2);
+  g.restore();
+
+  [w, h] = at('pine');
+  trunk(w / 2, h, 20, 13, 2);
+  for (let y = h * 0.9; y > 12; y -= 5.5) {
+    const wide = (y / h) ** 0.92 * w * 0.47 * (0.86 + r() * 0.2);
+    for (let k = 0; k < 74; k++) {
+      const u = r() * 2 - 1, x = w / 2 + u * wide, dy = Math.abs(u) * wide * 0.34 + r() * 7;
+      g.strokeStyle = css(PAL.pine, (0.42 + r() * 0.75) * (1.05 - u * 0.2));
+      g.lineWidth = 1.3;
+      g.beginPath();
+      g.moveTo(x, y + dy - 6);
+      g.lineTo(x + u * 8 + (r() - 0.5) * 5, y + dy + 5 + r() * 5);
+      g.stroke();
+    }
+    if (snow)
+      for (let k = 0; k < 30; k++) {
+        const u = r() * 2 - 1;
+        leaf(w / 2 + u * wide * 0.94, y + Math.abs(u) * wide * 0.34 - 5 + r() * 3, 3.4, css(0xf6fafd, 0.86 + r() * 0.16));
+      }
+  }
+  g.restore();
+
+  [w, h] = at('poplar');
+  trunk(w / 2, h, h * 0.5, 11, 5);
+  crown(w / 2, h * 0.46, w * 0.4, h * 0.46, PAL.poplar, PAL.poplarLight, 1100, 3.4);
+  g.restore();
+
+  [w, h] = at('palm');
+  g.strokeStyle = css(0x8d6b48, 0.8);
+  for (let k = 0; k < 40; k++) {
+    const t = k / 39, x = w / 2 + 26 * (1 - t) * (1 - t) - 4;
+    g.strokeStyle = css(0x96734d, 0.62 + (k % 2) * 0.3);
+    g.lineWidth = 15 - t * 5;
+    g.beginPath();
+    g.moveTo(x, h - t * h * 0.66);
+    g.lineTo(x - 0.8, h - (t + 0.03) * h * 0.66);
+    g.stroke();
+  }
+  for (let k = 0; k < 17; k++) {
+    const a = -Math.PI * 0.5 + ((k / 16) * 2 - 1) * 2.15 + (r() - 0.5) * 0.12, L = w * (0.4 + r() * 0.08), x0 = w / 2 - 4, y0 = h * 0.33, lit = 0.62 + r() * 0.55;
+    for (let s = 0; s < 46; s++) {
+      const t = s / 45, x = x0 + Math.cos(a) * L * t, y = y0 + Math.sin(a) * L * t + t * t * L * 0.62, len = Math.sin(Math.min(1, t * 1.15 + 0.12) * 3.1) * 27;
+      for (const e of [-1, 1]) {
+        g.strokeStyle = css(0x4f9a3c, lit * (e < 0 ? 1.12 : 0.72) * (0.85 + r() * 0.3));
+        g.lineWidth = 2;
+        g.beginPath();
+        g.moveTo(x, y);
+        g.lineTo(x + Math.cos(a + e * 1.15) * len * 0.8, y + Math.abs(Math.sin(a + e)) * 5 + len * 0.55);
+        g.stroke();
+      }
+    }
+  }
+  g.restore();
+
+  [w, h] = at('bush');
+  crown(w / 2, h * 0.6, w * 0.46, h * 0.42, PAL.bush, snow ? 0xf2f7fb : PAL.poplar, 1100, 4);
+  g.restore();
+  for (const [name, col, dry] of [['grass', PAL.grass, 0.35], ['dry', PAL.grassDry, 0.8]]) {
+    [w, h] = at(name);
+    for (let k = 0; k < 330; k++) {
+      const x = w * (0.06 + r() * 0.88), H = h * (0.35 + r() * 0.62) * (1 - Math.abs(x / w - 0.5) * 0.8), b = (r() - 0.5) * 44;
+      g.strokeStyle = css(r() < dry ? 0xb59f58 : col, 0.5 + r() * 0.75);
+      g.lineWidth = 1.4 + r() * 1.4;
+      g.beginPath();
+      g.moveTo(x, h);
+      g.quadraticCurveTo(x + b * 0.2, h - H * 0.6, x + b, h - H);
+      g.stroke();
+    }
+    g.restore();
+  }
+  // под прозрачными местами — цвет листвы, чтобы по краям не было чёрной каймы
+  const im = g.getImageData(0, 0, 1024, 512), p = im.data, base = new THREE.Color(PAL.poplar).convertLinearToSRGB();
+  for (let i = 0; i < p.length; i += 4)
+    if (p[i + 3] < 8) {
+      p[i] = base.r * 200;
+      p[i + 1] = base.g * 200;
+      p[i + 2] = base.b * 200;
+      p[i + 3] = 0;
+    }
+  const t = new THREE.DataTexture(new Uint8Array(p.buffer.slice(0)), 1024, 512, THREE.RGBAFormat);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.anisotropy = 4;
+  t.needsUpdate = true;
+  return t;
+}
+
+// Копит крестовины из картинок: дерево — три плоскости, трава — две
+export class Leaves {
+  constructor() {
+    this.p = [];
+    this.n = [];
+    this.u = [];
+    this.c = [];
+    this.w = [];
+  }
+  add(cell, x, y, z, width, height, planes, turn, shade = 1) {
+    const [cx, cy, cw, ch] = CELL[cell], u0 = (cx + 2) / 1024, u1 = (cx + cw - 2) / 1024, v0 = (cy + 2) / 512, v1 = (cy + ch - 2) / 512;
+    for (let k = 0; k < planes; k++) {
+      const a = turn + (k / planes) * Math.PI, ca = (Math.cos(a) * width) / 2, sa = (Math.sin(a) * width) / 2;
+      const q = [[-1, 0], [1, 0], [1, 1], [-1, 0], [1, 1], [-1, 1]];
+      for (const [e, t] of q) {
+        this.p.push(x + ca * e, y + t * height, z + sa * e);
+        // нормали как у шара: крона освещается мягко, плоскостей не видно
+        const nx = Math.cos(a) * e * 0.6, nz = Math.sin(a) * e * 0.6, ny = 0.75 + t * 0.4, L = Math.hypot(nx, ny, nz);
+        this.n.push(nx / L, ny / L, nz / L);
+        this.u.push(e < 0 ? u0 : u1, t ? v0 : v1);
+        this.c.push(shade, shade, shade);
+        this.w.push(t * Math.min(1.4, height * 0.12));
+      }
+    }
+  }
+  mesh(mat) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.u, 2));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3));
+    g.setAttribute('aSway', new THREE.Float32BufferAttribute(this.w, 1));
+    g.computeBoundingSphere();
+    const m = new THREE.Mesh(g, mat);
+    m.matrixAutoUpdate = false;
+    return m;
+  }
+}
+export function leafMaterial(PAL, id, time) {
+  const mat = new THREE.MeshLambertMaterial({ map: foliageTexture(PAL, id), vertexColors: true, alphaTest: 0.42, side: THREE.DoubleSide });
+  mat.onBeforeCompile = (s) => {
+    s.uniforms.uT = time;
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uT;\nattribute float aSway;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nfloat ph = position.x * 0.13 + position.z * 0.17;\ntransformed.x += sin(uT * 1.5 + ph) * aSway * 0.13;\ntransformed.z += cos(uT * 1.2 + ph * 1.3) * aSway * 0.09;');
+    // обе стороны листа освещены одинаково
+    s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', 'float faceDirection = 1.0;\nvec3 normal = normalize(vNormal);\nvec3 nonPerturbedNormal = normal;');
+  };
+  return mat;
+}
+
+// ---------- небо: облака, солнце и дымка у горизонта ----------
+export function skyMaterial(PAL, sun, time, look = {}) {
+  const c = (h) => new THREE.Color(h);
+  return new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, fog: false,
+    uniforms: {
+      uN: { value: noiseTexture() }, uT: time, uTop: { value: c(PAL.skyTop) }, uMid: { value: c(PAL.skyMid) }, uLow: { value: c(PAL.skyLow) }, uCloud: { value: c(PAL.cloud) },
+      uSun: { value: sun.clone().normalize() }, uCover: { value: look.cover ?? 0.5 }, uWarm: { value: look.warm ?? 0 },
+    },
+    vertexShader: 'varying vec3 vD;\nvoid main() { vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `uniform sampler2D uN; uniform float uT, uCover, uWarm; uniform vec3 uTop, uMid, uLow, uCloud, uSun; varying vec3 vD;
+void main() {
+  vec3 d = normalize(vD);
+  float h = max(d.y, 0.0), s = max(dot(d, uSun), 0.0);
+  vec3 col = mix(mix(uLow, uMid, smoothstep(0.0, 0.2, h)), uTop, smoothstep(0.14, 0.72, h));
+  col += (vec3(1.0, 0.86, 0.62) * pow(s, 9.0) * 0.22 + vec3(1.0, 0.94, 0.82) * pow(s, 90.0) * 0.6 + vec3(1.0) * smoothstep(0.9993, 0.9997, s));
+  // два слоя облаков плывут с разной скоростью; снизу и к солнцу они светлее
+  vec2 p = d.xz / (h + 0.16);
+  float a = texture2D(uN, p * 0.055 + uT * 0.0007).a * 0.62 + texture2D(uN, p * 0.15 - uT * 0.0011).a * 0.27 + texture2D(uN, p * 0.42 + 0.2).a * 0.11;
+  float b = texture2D(uN, (p + uSun.xz * 0.55) * 0.055 + uT * 0.0007).a * 0.62 + texture2D(uN, (p + uSun.xz * 0.3) * 0.15 - uT * 0.0011).a * 0.38;
+  float edge = mix(0.55, 0.3, uCover), m = smoothstep(edge, edge + 0.13, a) * smoothstep(0.02, 0.16, h);
+  float lit = clamp(0.62 + (a - b) * 3.2, 0.0, 1.0);
+  vec3 cl = mix(uCloud * vec3(0.6, 0.66, 0.76), uCloud * vec3(1.04, 1.02, 0.99), lit) + vec3(1.0, 0.8, 0.5) * pow(s, 6.0) * (0.12 + uWarm * 0.3);
+  col = mix(col, cl, m * 0.93);
+  gl_FragColor = vec4(col, 1.0);
+  #include <colorspace_fragment>
+}`,
+  });
+}
+
+// ---------- вода: волны из двух бегущих карт, отражение неба, блики солнца ----------
+export function waterMaterial(PAL, sun, time) {
+  const c = (h) => new THREE.Color(h);
+  const fogU = THREE.UniformsUtils.clone(THREE.UniformsLib.fog);
+  return new THREE.ShaderMaterial({
+    fog: true,
+    uniforms: { ...fogU, uN: { value: noiseTexture() }, uT: time, uDeep: { value: c(PAL.waterDeep).multiplyScalar(0.55) }, uShal: { value: c(PAL.water).multiplyScalar(0.75) }, uSky: { value: c(PAL.skyMid) }, uLow: { value: c(PAL.skyLow) }, uSun: { value: sun.clone().normalize() } },
+    vertexShader: `#include <fog_pars_vertex>
+varying vec3 vW;
+void main() { vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vec4 mvPosition = viewMatrix * w; gl_Position = projectionMatrix * mvPosition;
+#include <fog_vertex>
+}`,
+    fragmentShader: `#include <fog_pars_fragment>
+uniform sampler2D uN; uniform float uT; uniform vec3 uDeep, uShal, uSky, uLow, uSun; varying vec3 vW;
+float wave(vec2 p) { return texture2D(uN, p * 0.018 + vec2(uT * 0.011, uT * 0.004)).a + texture2D(uN, p * 0.05 - vec2(uT * 0.013, uT * 0.018)).a * 0.6 + texture2D(uN, p * 0.17 + uT * 0.02).a * 0.22; }
+void main() {
+  vec3 V = normalize(cameraPosition - vW);
+  float dist = length(cameraPosition - vW), e = 0.7, h0 = wave(vW.xz), k = 1.5 / (1.0 + dist * 0.012);
+  vec3 n = normalize(vec3((h0 - wave(vW.xz + vec2(e, 0.0))) * k, e * 0.62, (h0 - wave(vW.xz + vec2(0.0, e))) * k));
+  float f = 0.03 + 0.97 * pow(1.0 - max(dot(n, V), 0.0), 5.0);
+  vec3 R = reflect(-V, n);
+  vec3 sky = mix(uLow, uSky, smoothstep(0.0, 0.45, abs(R.y)));
+  vec3 col = mix(mix(uDeep, uShal, smoothstep(0.75, 1.15, h0)), sky, clamp(f, 0.0, 0.85));
+  float s = max(dot(R, uSun), 0.0);
+  col += vec3(1.0, 0.93, 0.78) * (pow(s, 180.0) * 1.6 + pow(s, 22.0) * 0.12);
+  col += smoothstep(1.2, 1.36, h0) * 0.16;
+  gl_FragColor = vec4(col, 1.0);
+  #include <colorspace_fragment>
+  #include <fog_fragment>
+}`,
+  });
+}

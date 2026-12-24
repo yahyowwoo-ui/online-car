@@ -15,7 +15,7 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 const THREE_DIR = path.join(__dirname, 'node_modules', 'three');
 
 const lapsOf = (room) => (tracks ? tracks[room.map].laps : 3);
-const VOTE_MS = 12000, PICK_MS = 2800; // голосование за карту и показ победителя (игра в это время строит карту)
+const VOTE_MS = 12000, PICK_MS = 4000; // голосование за карту и показ победителя (игра в это время строит карту)
 const MAX_PLAYERS = 14;
 const COUNTDOWN_MS = 4000;
 const RESULTS_MS = 10000;

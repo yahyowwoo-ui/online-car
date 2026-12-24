@@ -2,6 +2,7 @@
 // Вся статика собирается в несколько больших сеток с цветом в вершинах: один материал, мало вызовов отрисовки.
 import * as THREE from 'three';
 import { ROAD_HALF, CURB_W, WALL, smoothstep } from './track.js';
+import { KIND, groundMaterial, Leaves, leafMaterial, skyMaterial, waterMaterial } from './nature.js';
 
 // Единая палитра мира. Меняйте цвета здесь.
 const BASE = {
@@ -83,6 +84,29 @@ function noise(x, y) {
   return (hash2(xi, yi) * (1 - a) + hash2(xi + 1, yi) * a) * (1 - b) + (hash2(xi, yi + 1) * (1 - a) + hash2(xi + 1, yi + 1) * a) * b;
 }
 
+// Цвет → из чего поверхность (асфальт, трава, скала…). Заполняется для каждой карты
+const kinds = new Map();
+const NATURAL = ['grass', 'grassDark', 'grassDry', 'verge', 'sand', 'rock', 'rockDark', 'mid', 'high', 'snow', 'road', 'roadDark', 'poplar', 'poplarLight', 'pine', 'pineTop', 'bush'];
+function setPalette(id) {
+  Object.assign(PAL, BASE, THEMES[id].pal);
+  // мультяшные цвета приглушаем: у природы они темнее и спокойнее
+  const c = new THREE.Color(), hsl = {}, [sat, lum] = id === 'snow' ? [0.8, 0.97] : id === 'canyon' ? [0.8, 0.88] : [0.66, 0.8];
+  for (const k of NATURAL) {
+    c.set(PAL[k]).getHSL(hsl, THREE.SRGBColorSpace);
+    PAL[k] = c.setHSL(hsl.h, hsl.s * sat, hsl.l * (hsl.l > 0.85 ? 0.97 : lum), THREE.SRGBColorSpace).getHex();
+  }
+  kinds.clear();
+  const soil = id === 'snow' ? KIND.snow : id === 'canyon' ? KIND.sand : KIND.grass, put = (kind, ...names) => names.forEach((n) => kinds.set(PAL[n], kind));
+  put(KIND.asphalt, 'road', 'roadDark', 'shoulder', 'apron');
+  put(soil, 'grass', 'grassDark', 'grassDry');
+  put(id === 'coast' ? KIND.sand : soil, 'verge');
+  put(KIND.sand, 'sand');
+  put(id === 'canyon' || id === 'snow' ? KIND.rock : KIND.grass, 'mid');
+  put(KIND.rock, 'rock', 'rockDark', 'high');
+  put(id === 'canyon' ? KIND.rock : KIND.snow, 'snow');
+  if (id === 'canyon') for (const h of [0xb9532f, 0xd97a48, 0xc4603a, 0xe89a62, 0xa8492b, 0xd06c40]) kinds.set(h, KIND.rock);
+}
+
 const colCache = new Map();
 function rgb(hex) {
   let c = colCache.get(hex);
@@ -96,15 +120,41 @@ class Builder {
   constructor() {
     this.p = [];
     this.c = [];
+    this.k = [];
   }
   tri(a, b, c, hex, k = 1) {
     const q = rgb(hex);
     this.p.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
     for (let i = 0; i < 3; i++) this.c.push(q.r * k, q.g * k, q.b * k);
+    const s = kinds.get(hex) || 0;
+    this.k.push(s, s, s);
   }
   quad(a, b, c, d, hex, k = 1) {
     this.tri(a, b, c, hex, k);
     this.tri(a, c, d, hex, k);
+  }
+  // природа — гладкая: у общих точек травы, скал и снега усредняем наклон и цвет; дома и дорога остаются чёткими
+  soften(g) {
+    const P = g.attributes.position.array, N = g.attributes.normal.array, C = g.attributes.color.array, K = this.k, n = K.length, near = new Map();
+    const key = (i) => (Math.round(P[i * 3] * 6) + 60000) * 137438953472 + (Math.round(P[i * 3 + 2] * 6) + 60000) * 262144 + Math.round(P[i * 3 + 1] * 6) + 60000;
+    const sum = [];
+    for (let i = 0; i < n; i++) {
+      if (K[i] < 2) continue;
+      const k = key(i), q = i * 3;
+      let s = near.get(k);
+      if (s === undefined) near.set(k, (s = sum.length / 7)), sum.push(0, 0, 0, 0, 0, 0, 0);
+      const o = s * 7;
+      for (let j = 0; j < 3; j++) (sum[o + j] += N[q + j]), (sum[o + 3 + j] += C[q + j]);
+      sum[o + 6]++;
+    }
+    const nn = N.slice();
+    for (let i = 0; i < n; i++) {
+      if (K[i] < 2) continue;
+      const q = i * 3, o = near.get(key(i)) * 7, L = Math.hypot(sum[o], sum[o + 1], sum[o + 2]) || 1, x = sum[o] / L, y = sum[o + 1] / L, z = sum[o + 2] / L;
+      if (x * N[q] + y * N[q + 1] + z * N[q + 2] > 0.45) (nn[q] = x), (nn[q + 1] = y), (nn[q + 2] = z);
+      for (let j = 0; j < 3; j++) C[q + j] = C[q + j] * 0.25 + (sum[o + 3 + j] / sum[o + 6]) * 0.75;
+    }
+    N.set(nn);
   }
   // коробка в местной системе координат f(x, y, z) → мир; дно не рисуем
   box(f, x0, x1, y0, y1, z0, z1, hex, top = hex) {
@@ -135,6 +185,8 @@ class Builder {
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3));
     g.computeVertexNormals(); // вершины не общие — нормали плоские
+    this.soften(g);
+    g.setAttribute('aKind', new THREE.Uint8BufferAttribute(this.k, 1));
     g.computeBoundingSphere();
     const m = new THREE.Mesh(g, mat);
     m.matrixAutoUpdate = false;
@@ -156,9 +208,11 @@ export class World {
     this.big = Math.max(1, (half + 87) / 372);
     this.half = half;
     this.group = new THREE.Group(); // весь мир одним узлом: при смене карты убираем целиком
-    Object.assign(PAL, BASE, THEMES[track.id].pal);
+    setPalette(track.id);
+    this.time = { value: 0 };
+    this.leaves = Array.from({ length: CHUNKS }, () => new Leaves());
     this.rnd = seeded(20261218);
-    this.mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+    this.mat = groundMaterial(sunDir);
     this.chunks = Array.from({ length: CHUNKS }, () => new Builder());
     this.shade = new Builder();
     this.groundY = Math.min(...track.pts.map((p) => p.y)) - 0.6;
@@ -192,7 +246,8 @@ export class World {
 
     const near = [...this.chunks.map((b) => b.mesh(this.mat)), this.ground()];
     for (const m of near) m.receiveShadow = true;
-    this.group.add(...near, this.mountains(), this.sky(), this.clouds());
+    this.group.add(...near, this.mountains(), this.sky());
+    this.meadow();
     if (this.lake.r > 1) this.group.add(this.water());
     this.group.add((this.sky2 = this.balloons()));
     // «запечённые» тени деревьев и домов: лежат на дороге, в реальном времени не считаются
@@ -212,9 +267,36 @@ export class World {
   // каждый кадр: волны и блики на воде, шары плавают в небе
   update(dt) {
     this.t = (this.t || 0) + dt;
-    if (this.waves) this.waves.value = this.t;
+    this.time.value = this.t;
     this.sky2.position.y = Math.sin(this.t * 0.35) * 5;
     this.sky2.updateMatrix();
+  }
+  // слабому устройству — без травы вдоль дороги
+  setDetail(high) {
+    this.turf.visible = high;
+  }
+  // трава и кустики на поле рядом с дорогой
+  meadow() {
+    const r = seeded(4242), { N } = this.track, id = this.track.id, turf = Array.from({ length: CHUNKS }, () => new Leaves());
+    const many = Math.min(1.6, (id === 'canyon' ? 1300 : id === 'snow' ? 1100 : 5200) / (2 * N));
+    for (let i = 0; i < N; i++)
+      for (const s of [-1, 1])
+        for (let q = many; q > 0; q--) {
+          if (r() > q || this.track.under(i)) continue;
+          const w = this.e(i, s), from = ROAD_HALF + CURB_W + 1.2;
+          if (this.paved(i) && w < WALL + 5) continue;
+          const off = s * (from + r() ** 1.7 * Math.min(34, w + 9 - from)), p = this.v(i, off), a = Math.abs(off);
+          if (a > w - 1.2 && a < w + 1.2) continue;
+          if (this.track.ramps.some((t) => i > t.i - 14 && i < t.i + 14 && Math.abs(off - t.off) < t.w / 2 + 1.5) || this.track.pads.some((t) => i > t.i - 3 && i < t.i + 28 && Math.abs(off - t.off) < t.w)) continue;
+          const y = p[1] - (a > w ? 0.5 + Math.max(0, (a - w - 4.5) / 7.5) * 5 : 0.06), h = 0.35 + r() * 0.55;
+          turf[Math.floor((i / N) * CHUNKS)].add(id === 'canyon' || id === 'snow' || r() < 0.3 ? 'dry' : 'grass', p[0], y, p[2], h * 2.6, h, 2, r() * 3.14, 0.8 + r() * 0.35);
+        }
+    const mat = leafMaterial(PAL, id, this.time);
+    this.turf = new THREE.Group();
+    for (const t of turf) if (t.p.length) this.turf.add(t.mesh(mat));
+    this.group.add(this.turf);
+    for (const t of this.leaves) if (t.p.length) this.group.add(t.mesh(mat));
+    this.leaves = null;
   }
   balloons() {
     const b = new Builder(), r = this.rnd, { cx, cz, N } = this.track, sets = [[0xe0262e, 0xf7f4ec], [0xffc61a, 0x2464e0], [0x12b5bd, 0xf7f4ec], [0xf08a1c, 0x7c2f7a], [0x2fa84f, 0xffc61a]];
@@ -400,7 +482,7 @@ export class World {
         if (out === 5) return [PAL.verge, 0.95 + hash2(seg, Math.sign(o)) * 0.1];
         // поле пятнами: трава, сухая трава, тропинки
         const n = noise(i * 0.045 + o * 0.03, o * 0.06 + 5);
-        return [n > 0.64 ? PAL.grassDry : n > 0.36 ? PAL.grass : PAL.verge, 0.93 + hash2(seg, c) * 0.1];
+        return [n > 0.64 ? PAL.grassDry : n > 0.36 || this.track.id === 'coast' ? PAL.grass : PAL.verge, 0.93 + hash2(seg, c) * 0.1];
       }
       if (a > E) return this.curb(i) ? [seg % 2 ? PAL.red : PAL.white, 1] : [PAL.shoulder, 1];
       if (a > E - 0.7 && a < E - 0.35) return [PAL.line, 1];
@@ -594,10 +676,12 @@ export class World {
   forest() {
     const r = this.rnd, id = this.track.id, N = this.track.N;
     const kind = { snow: () => (r() < 0.86 ? 'pine' : 'bush'), drift: () => (r() < 0.45 ? 'round' : r() < 0.6 ? 'poplar' : r() < 0.5 ? 'pine' : 'bush'), peak: () => (r() < 0.8 ? 'pine' : 'bush'), coast: () => (r() < 0.62 ? 'palm' : r() < 0.4 ? 'round' : 'bush') }[id];
-    for (let i = 0; i < N; i += 4)
+    // деревья рощами: где-то густой лес, где-то открытый вид
+    for (let i = 0; i < N; i += 2)
       for (const s of [-1, 1]) {
-        if (r() > (id === 'coast' ? 0.45 : 0.62)) continue;
-        this.tree(i, s * (this.e(i, s) + 3.6 + r() * r() * 62), kind(), 5.5 + r() * 6);
+        const grove = smoothstep(0.32, 0.62, noise(i * 0.016 + s * 7, 2.5));
+        if (r() > (id === 'coast' ? 0.12 + grove * 0.5 : 0.2 + grove * 0.75)) continue;
+        this.tree(i, s * (this.e(i, s) + 3.6 + r() * r() * 74), kind(), 6 + r() * 7);
       }
   }
 
@@ -905,37 +989,19 @@ export class World {
     if (!this.free(x, z, kind === 'bush' ? 0.8 : 1.1, 1.2)) return;
     if (Math.hypot(x - L.x, z - L.z) < L.r + 14) return;
     this.taken.push([x, z, 1]);
-    const y = this.height(x, z), b = this.chunk(i), q = r() * 6.28, cq = Math.cos(q), sq = Math.sin(q);
-    const f = (a, hh, e) => [x + a * cq - e * sq, y + hh, z + a * sq + e * cq];
+    const y = this.height(x, z), q = r() * 6.28;
+    const at = this.leaves[Math.floor(((((i % this.track.N) + this.track.N) % this.track.N) / this.track.N) * CHUNKS)], sh = 0.82 + r() * 0.3;
     if (kind === 'bush') {
-      const s = 0.9 + r() * 0.9;
-      b.lathe(f, 6, [[s, -0.3], [s * 1.15, s * 0.55], [s * 0.6, s * 1.25], [0, s * 1.4]], (j, k) => (k % 2 ? PAL.bush : PAL.grassDark), 0.5);
+      const s = 1.5 + r() * 1.8;
+      at.add('bush', x, y - 0.2, z, s * 1.7, s * 1.15, 2, q, sh);
       return;
     }
-    b.lathe(f, 5, [[0.34, -1], [0.26, h * 0.3]], PAL.trunk);
-    let w;
-    if (kind === 'poplar') {
-      const A = r() > 0.5 ? PAL.poplar : PAL.poplarLight;
-      w = h * 0.1;
-      b.lathe(f, 6, [[w * 0.45, h * 0.12], [w, h * 0.3], [w * 1.02, h * 0.52], [w * 0.7, h * 0.78], [0, h]], (j, k) => ((j + k) % 3 ? A : PAL.poplar), 0.5);
-    } else if (kind === 'pine') {
-      w = h * 0.24;
-      for (let k = 0; k < 3; k++) b.lathe(f, 6, [[0.1, h * (0.24 + k * 0.23)], [w * (1 - k * 0.26), h * (0.2 + k * 0.23)], [0, h * (0.56 + k * 0.22)]], k % 2 ? PAL.pineTop : PAL.pine);
-    } else if (kind === 'palm') {
-      // пальма: изогнутый ствол и веер листьев
-      w = 2.2;
-      const bend = 0.5 + r(), top = h * 0.85;
-      b.lathe((a, hh, e) => f(a + bend * (hh / h) ** 2 * 2, hh, e), 5, [[0.3, -1], [0.22, top * 0.5], [0.16, top]], 0xa07a4c);
-      for (let k = 0; k < 7; k++) {
-        const a = (k / 7) * 6.283, ca = Math.cos(a), sa = Math.sin(a), o = bend * 2 * 0.72;
-        const P = (d, y2, side) => f(o + ca * d - sa * side, top + y2, sa * d + ca * side);
-        const c0 = P(0, 0.1, 0), c1 = P(1.5, 0.55, 0), c2 = P(3.1, -0.7, 0), l = P(1.4, 0.2, 0.55), rr = P(1.4, 0.2, -0.55), g = k % 2 ? 0x3f9b3c : 0x57b545;
-        for (const [q1, q2, q3] of [[c0, c1, l], [c0, rr, c1], [l, c1, c2], [c1, rr, c2]]) b.tri(q1, q2, q3, g), b.tri(q3, q2, q1, g, 0.7);
-      }
-    } else {
-      w = h * 0.34;
-      b.lathe(f, 7, [[w * 0.55, h * 0.28], [w, h * 0.5], [w * 0.85, h * 0.78], [w * 0.4, h * 0.97], [0, h]], (j, k) => ((j + k) % 2 ? PAL.bush : PAL.poplarLight), 0.5);
-    }
+    // высота и ширина дерева; картинка — из атласа nature.js
+    const H = h * 1.25, [cell, k] = { poplar: ['poplar', 0.36], pine: ['pine', 0.56], palm: ['palm', 0.98], round: ['round', 0.8] }[kind];
+    const sink = Math.sqrt(this.track.nearestGlobal(x, z).bd) > this.e(i, off) + 11 ? 1.3 : 0.3; // на склоне корни глубже — дерево не висит
+    at.add(cell, x, y - sink, z, H * k * (0.9 + r() * 0.25), H + sink, 3, q, sh);
+    const w = H * k * 0.34;
+    h = H;
     this.shadowTree(x, z, w, h);
   }
 
@@ -996,6 +1062,8 @@ export class World {
     const ld = Math.hypot(x - L.x, z - L.z) - (L.r + (noise(x * 0.03, z * 0.03) - 0.5) * 34);
     const sh = smoothstep(-6, 45, ld);
     far = far * sh + (L.y + 1.6) * (1 - sh) - (1 - smoothstep(-14, 8, ld)) * 6;
+    // холмы и овраги помельче — чтобы склоны не были ровными
+    far += (noise(x * 0.045 + 9, z * 0.045) - 0.5) * 9 * sh + (noise(x * 0.11, z * 0.11 + 4) - 0.5) * 3.4 * sh;
     const w = this.e(best, this.track.project(x, z, best).off), k = smoothstep(w + 14, w + 50, d);
     return (this.track.pts[best].y - 3.2) * (1 - k) + far * k;
   }
@@ -1006,7 +1074,7 @@ export class World {
     return Math.max(rib, this.terrain(x, z) - 0.5);
   }
   ground() {
-    const b = new Builder(), X = this.big > 1.05 ? 64 : 48, S = Math.max(18, ((this.half + 200) * 2) / X), ox = this.track.cx - (X * S) / 2, oz = this.track.cz - (X * S) / 2, P = [], L = this.lake;
+    const b = new Builder(), X = this.big > 1.05 ? 96 : 76, S = Math.max(864 / X, ((this.half + 200) * 2) / X), ox = this.track.cx - (X * S) / 2, oz = this.track.cz - (X * S) / 2, P = [], L = this.lake;
     for (let j = 0; j <= X; j++)
       for (let i = 0; i <= X; i++) {
         const x = ox + i * S + (hash2(i, j) - 0.5) * S * 0.5, z = oz + j * S + (hash2(j, i + 7) - 0.5) * S * 0.5;
@@ -1032,7 +1100,7 @@ export class World {
     const b = new Builder(), L = this.lake, n = 26, rings = [0, 0.35, 0.62, 0.84, 1];
     const p = (j, i) => {
       const a = ((i % n) / n) * 6.2832 + (j % 2) * 0.12, r = rings[j] * (L.r + 26);
-      return [L.x + Math.cos(a) * r, L.y + (j && j < 4 ? (hash2(i % n, j) - 0.5) * 0.5 : 0), L.z + Math.sin(a) * r];
+      return [L.x + Math.cos(a) * r, L.y, L.z + Math.sin(a) * r];
     };
     for (let j = 0; j < rings.length - 1; j++)
       for (let i = 0; i < n; i++) {
@@ -1040,38 +1108,41 @@ export class World {
         b.tri(p(j, i), p(j + 1, i + 1), p(j + 1, i), c(0));
         if (j) b.tri(p(j, i), p(j, i + 1), p(j + 1, i + 1), c(1));
       }
-    // волны качают поверхность, солнце даёт бегущие блики
-    const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
-    this.waves = { value: 0 };
-    mat.onBeforeCompile = (h) => {
-      h.uniforms.uT = this.waves;
-      h.vertexShader = h.vertexShader.replace('#include <common>', '#include <common>\nuniform float uT;\nvarying vec2 vW;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = position.xz;\ntransformed.y += sin(position.x * 0.05 + uT * 1.1) * 0.35 + cos(position.z * 0.07 - uT * 0.9) * 0.3;');
-      h.fragmentShader = h.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uT;\nvarying vec2 vW;')
-        .replace('#include <opaque_fragment>', `float a = sin(vW.x * 0.42 + uT * 1.3 + sin(vW.y * 0.23 - uT) * 1.7) * sin(vW.y * 0.37 - uT * 1.1 + sin(vW.x * 0.19 + uT * 0.7) * 1.9);
-          outgoingLight += vec3(1.0, 0.98, 0.9) * smoothstep(0.86, 0.98, a) * 0.55 + vec3(0.1, 0.22, 0.24) * smoothstep(0.2, 0.9, a) * 0.35;
-          #include <opaque_fragment>`);
-    };
-    return b.mesh(mat);
+    const m = b.mesh(waterMaterial(PAL, this.sunDir, this.time));
+    m.renderOrder = -5;
+    return m;
   }
 
   // ---------- кольцо гор; главная вершина видна почти со всей трассы ----------
   mountains() {
-    const b = new Builder(), n = 84, { cx, cz } = this.track;
-    const R = [372, 450, 550, 670, 820, 1000].map((v) => v * this.big), base = [-60, 66, 132, 176, 96, -20], mul = [0, 0.22, 0.62, 1, 0.3, 0];
-    // [угол, ширина, добавка высоты]; первая — главная вершина
+    const b = new Builder(), n = 168, M = 15, { cx, cz } = this.track;
+    // профиль хребта от подножия до обратной стороны и гребни из шума
+    const R = [372, 450, 550, 670, 820, 1000], base = [-60, 66, 132, 176, 96, -20], mul = [0, 0.22, 0.62, 1, 0.3, 0];
     const peaks = [[-0.1, 0.24, 290], [0.9, 0.12, 120], [1.75, 0.16, 190], [2.6, 0.13, 130], [3.6, 0.17, 210], [4.5, 0.12, 120], [5.4, 0.14, 160]];
+    const along = (list, t) => {
+      const q = Math.min(4.999, t * 5), k = Math.floor(q), u = q - k;
+      return list[k] + (list[k + 1] - list[k]) * u;
+    };
+    const ridge = (x, y) => 1 - Math.abs(noise(x, y) * 2 - 1), W = 40;
     const pt = (j, i) => {
-      const k = i % n, a = ((k + (j % 2) * 0.5) / n) * 6.2832, r = R[j] * (0.96 + hash2(k, j) * 0.08);
-      let h = base[j] * (0.45 + noise(k * 0.55, j * 0.9 + 2) * 1.05);
-      for (const [pa, w, ph] of peaks) h += ph * mul[j] * Math.max(0, 1 - Math.abs(Math.atan2(Math.sin(a - pa), Math.cos(a - pa))) / w);
+      const t = j / M, k = i % n, a = ((k + (j % 2) * 0.5) / n) * 6.2832, r = along(R, t) * this.big * (0.985 + hash2(k, j) * 0.03), m = along(mul, t);
+      // шум по кругу без шва: берём его в точке на окружности
+      const u = Math.cos(a) * W + 90, v = Math.sin(a) * W + 90, f = r * 0.012;
+      let h = along(base, t) * (0.5 + noise(u * 0.32, v * 0.32 + t * 2) * 0.95);
+      for (const [pa, w, ph] of peaks) h += ph * m * Math.max(0, 1 - Math.abs(Math.atan2(Math.sin(a - pa), Math.cos(a - pa))) / w) ** 1.15;
+      const rough = Math.sin(Math.min(1, t * 1.25) * Math.PI) * (26 + h * 0.3);
+      h += (ridge(u * 0.55 + f, v * 0.55) - 0.6) * rough + (ridge(u * 1.3, v * 1.3 + f) - 0.55) * rough * 0.42;
       return [cx + Math.cos(a) * r, this.groundY + h, cz + Math.sin(a) * r];
     };
     const face = (a, c, d) => {
-      const y = (a[1] + c[1] + d[1]) / 3 + (hash2(a[0], c[2]) - 0.5) * 44;
-      b.tri(a, c, d, y > 205 ? PAL.snow : y > 150 ? PAL.high : y > 92 ? PAL.rock : y > 62 ? PAL.mid : PAL.grassDark);
+      const y = (a[1] + c[1] + d[1]) / 3 + (noise(a[0] * 0.02, c[2] * 0.02) - 0.5) * 70;
+      const ux = c[0] - a[0], uy = c[1] - a[1], uz = c[2] - a[2], vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2];
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, flat = Math.abs(ny) / (Math.hypot(nx, ny, nz) || 1);
+      // снег держится на пологих местах, крутые стены — голая скала, внизу лес и трава
+      const hex = y > 190 && flat > 0.42 ? PAL.snow : y > 150 || flat < 0.5 ? (y > 120 ? PAL.high : PAL.rock) : y > 95 ? PAL.rock : y > 55 ? PAL.mid : PAL.grassDark;
+      b.tri(a, c, d, hex);
     };
-    for (let j = 0; j < R.length - 1; j++)
+    for (let j = 0; j < M; j++)
       for (let i = 0; i < n; i++) {
         const a = pt(j, i), c = pt(j, i + 1), d = pt(j + 1, i + 1), e = pt(j + 1, i);
         if (j % 2) face(a, c, d), face(a, d, e);
@@ -1081,34 +1152,11 @@ export class World {
   }
 
   sky() {
-    const g = new THREE.SphereGeometry(2700, 24, 14), p = g.attributes.position, c = [], q = new THREE.Color();
-    const top = rgb(PAL.skyTop), mid = rgb(PAL.skyMid), low = rgb(PAL.skyLow);
-    for (let i = 0; i < p.count; i++) {
-      const h = p.getY(i) / 2700;
-      if (h < 0.25) q.copy(low).lerp(mid, smoothstep(0, 0.25, h));
-      else q.copy(mid).lerp(top, smoothstep(0.25, 0.75, h));
-      c.push(q.r, q.g, q.b);
-    }
-    g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3));
-    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false }));
+    const id = this.track.id;
+    const m = new THREE.Mesh(new THREE.SphereGeometry(2700, 32, 18), skyMaterial(PAL, this.sunDir, this.time, { cover: { day: 0.5, canyon: 0.42, snow: 0.72, drift: 0.55, peak: 0.6, coast: 0.45 }[id], warm: id === 'canyon' || id === 'drift' ? 1 : 0 }));
     m.position.set(this.track.cx, 0, this.track.cz);
     m.renderOrder = -10;
     m.frustumCulled = false;
     return m;
-  }
-  clouds() {
-    const b = new Builder(), r = this.rnd, { cx, cz } = this.track;
-    for (let k = 0; k < 15; k++) {
-      const a = (k / 15) * 6.2832 + r() * 0.3, d = (900 + r() * 500) * Math.min(1.7, this.big), x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d, y = 330 + r() * 260, W = 50 + r() * 60;
-      for (let j = -1; j <= 1; j++) {
-        const s = W * (j ? 0.62 : 1), ox = -Math.sin(a) * j * W * 1.05, oz = Math.cos(a) * j * W * 1.05, q = r() * 9;
-        const f = (u, h, e) => {
-          const n = 0.8 + noise(u * 0.05 + q, e * 0.05) * 0.5;
-          return [x + ox + u * n, y + h, z + oz + e * n];
-        };
-        b.lathe(f, 7, [[0, -s * 0.16], [s * 0.85, -s * 0.12], [s, s * 0.12], [s * 0.6, s * 0.46], [0, s * 0.58]], PAL.cloud, 0.5);
-      }
-    }
-    return b.mesh(new THREE.MeshLambertMaterial({ vertexColors: true, fog: false, emissive: 0xbfd0e0, emissiveIntensity: 0.75 }));
   }
 }

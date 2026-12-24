@@ -52,6 +52,7 @@ function applyQuality() {
   highQuality = quality !== 'low' && !(quality === 'auto' && autoLow);
   if (smoke) smoke.every = highQuality ? 2 : 5;
   sun.castShadow = highQuality;
+  if (world) world.setDetail(highQuality);
   const pr = (quality === 'low' ? 1 : Math.min(devicePixelRatio, 1.5)) * dynScale;
   renderer.setPixelRatio(pr);
   onResize();
@@ -91,6 +92,7 @@ function setMap(id) {
   track = new Track(id);
   useRoad(track);
   world = new World(track, scene, sunDir);
+  world.setDetail(highQuality);
   applyTheme();
   hud.initMap(track);
   chase.track = track;

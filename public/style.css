@@ -1,4 +1,4 @@
-/* NITRO RUSH — интерфейс. Три цвета: белый, тёмно-синий, жёлтый. Отступы кратны 8px, одно скругление, один шрифт. */
+/* NITRO RUSH — интерфейс. Три цвета: белый, графит, жёлтый. Отступы кратны 8px, одно скругление, один шрифт. */
 @font-face { font-family: "NR"; src: url(/fonts/montserrat-latin-800-normal.woff2) format("woff2"); font-weight: 800; font-display: swap;
   unicode-range: U+0000-00FF, U+2013-2014, U+2018-201E, U+2026, U+00D7; }
 @font-face { font-family: "NR"; src: url(/fonts/montserrat-cyrillic-800-normal.woff2) format("woff2"); font-weight: 800; font-display: swap;
@@ -14,15 +14,16 @@
   unicode-range: U+0460-048F, U+0492-04AF, U+04B2-052F; }
 
 :root {
-  --navy: #101b34; --navy2: #1d2c50; --white: #fff; --acc: #ffc61a; --acc2: #cf9600; --soft: #c9d3e8;
-  --glass: rgba(16, 27, 52, .78); --r: 12px;
+  --navy: #14161a; --navy2: #2a2e35; --white: #fff; --acc: #ffc61a; --acc2: #cf9600; --soft: #cdd1d8;
+  --glass: rgba(18, 20, 24, .74); --r: 12px;
   --sl: env(safe-area-inset-left, 0px); --sr: env(safe-area-inset-right, 0px); --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px);
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; touch-action: manipulation; background: #2f9cf4; color: var(--white);
+html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; touch-action: manipulation; background: #14161a; color: var(--white);
   font: 800 16px/1.3 "NR", "Arial Black", system-ui, sans-serif; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 .hidden, [hidden] { display: none !important; }
+.card:focus { outline: none; }
 :focus-visible { outline: 4px solid var(--white); outline-offset: 2px; }
 svg { width: 24px; height: 24px; fill: currentColor; flex: none; }
 h1, h2, h3, p, dl, dd, ul, table { margin: 0; padding: 0; }
@@ -30,7 +31,7 @@ h2 { font-size: 24px; font-style: italic; line-height: 1.2; }
 
 /* ---------- кнопки ---------- */
 button { display: inline-flex; align-items: center; justify-content: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 24px; border: 0; cursor: pointer;
-  font: inherit; font-size: 18px; color: var(--navy); background: var(--white); border-radius: var(--r); box-shadow: 0 4px 0 #aeb9d0; transition: transform .06s, box-shadow .06s; }
+  font: inherit; font-size: 18px; color: var(--navy); background: var(--white); border-radius: var(--r); box-shadow: 0 4px 0 #b4b8bf; transition: transform .06s, box-shadow .06s; }
 button:active { transform: translateY(4px); box-shadow: none; }
 button.main { background: var(--acc); box-shadow: 0 4px 0 var(--acc2); }
 button.main:active { box-shadow: none; }
@@ -45,7 +46,7 @@ button.icon { width: 56px; padding: 8px; flex: none; }
 /* ---------- экраны меню ---------- */
 .overlay { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
   padding: calc(16px + var(--st)) calc(16px + var(--sr)) calc(16px + var(--sb)) calc(16px + var(--sl)); }
-.overlay.dim { z-index: 30; background: rgba(16, 27, 52, .55); }
+.overlay.dim { z-index: 30; background: rgba(12, 13, 16, .6); }
 #menu { justify-content: flex-start; padding-left: calc(40px + var(--sl)); pointer-events: none; }
 #menu > * { pointer-events: auto; }
 .screen { width: 360px; max-width: 100%; display: flex; flex-direction: column; gap: 16px; }
@@ -61,7 +62,7 @@ button.icon { width: 56px; padding: 8px; flex: none; }
 .link:empty { display: none; }
 .nick { display: block; }
 .nick span { display: block; font-size: 16px; color: var(--white); text-shadow: 0 2px 0 var(--navy); }
-.nick input { margin-top: 4px; box-shadow: 0 4px 0 #aeb9d0; }
+.nick input { margin-top: 4px; box-shadow: 0 4px 0 #b4b8bf; }
 .nick input.need { outline: 4px solid var(--acc); }
 #menu h1 span { display: block; margin-left: 24px; color: var(--acc); }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
@@ -124,7 +125,16 @@ body:not(.ingame) #boostFx { display: none; }
 #minimap { position: absolute; top: calc(16px + var(--st)); right: calc(16px + var(--sr)); width: 192px; height: 192px; border-radius: 50%; background: var(--glass); }
 #setBtn { position: absolute; top: calc(216px + var(--st)); right: calc(16px + var(--sr)); width: 48px; min-height: 48px; padding: 8px; pointer-events: auto; color: var(--white); background: var(--glass); box-shadow: none; }
 #speedo { position: absolute; left: 50%; bottom: calc(16px + var(--sb)); transform: translateX(-50%); text-align: center; font-style: italic; line-height: 1; white-space: nowrap; }
-#speed { font-size: 72px; letter-spacing: -3px; }
+#speed { font-size: 72px; letter-spacing: -3px; display: inline-block; min-width: 2.05em; text-align: right; }
+#gear { display: inline-grid; place-items: center; width: 40px; height: 40px; margin-right: 4px; vertical-align: 12px; font-size: 26px; text-shadow: none; color: var(--navy); background: var(--acc); border-radius: 8px; }
+#tach { display: flex; gap: 3px; width: 220px; margin: 0 auto 2px; transform: skewX(-12deg); }
+#tach i { flex: 1; height: 10px; border-radius: 2px; background: rgba(16, 20, 28, .6); }
+#tach i.on { background: var(--white); }
+#tach i:nth-child(n+12).on { background: #ff3b30; }
+#ping { position: absolute; top: calc(224px + var(--st)); right: calc(76px + var(--sr)); padding: 6px 10px; font-size: 14px; color: var(--white); background: var(--glass); border-radius: 8px; }
+#ping.bad { color: #ff8f86; }
+#gfxSeg { flex-wrap: wrap; }
+#gfxSeg button { flex: 1 0 30%; min-height: 44px; }
 .unit { font-size: 20px; margin-left: 8px; }
 #nitroBar { width: 184px; height: 12px; margin: 4px auto 0; padding: 2px; background: var(--navy); border-radius: 6px; transform: skewX(-12deg); }
 #nitroFill { height: 100%; width: 100%; background: var(--acc); border-radius: 4px; transition: width .1s; }
@@ -186,7 +196,7 @@ kbd { min-width: 32px; padding: 4px 8px; font: inherit; text-align: center; colo
 .panel header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 #lobbyCount { color: var(--soft); }
 .panel:not(.room) :is(#roomCard, #roomSet, #leaveBtn) { display: none; }
-.panel.room { left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(720px, calc(100% - 32px - var(--sl) - var(--sr))); padding: 24px; gap: 16px; z-index: 12; box-shadow: 0 0 0 100vmax rgba(16, 27, 52, .55); }
+.panel.room { left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(720px, calc(100% - 32px - var(--sl) - var(--sr))); padding: 24px; gap: 16px; z-index: 12; box-shadow: 0 0 0 100vmax rgba(12, 13, 16, .6); }
 .panel.room h3 { font-size: 24px; }
 #roomCard { display: flex; align-items: center; gap: 24px; padding: 12px 16px; background: var(--navy2); border-radius: var(--r); }
 #roomCard div { min-width: 0; }
@@ -335,6 +345,8 @@ body.autogas.swapped #touch .tr { grid-template: "n ." auto "d br" auto / 112px 
 #wheel svg { width: 100%; height: 100%; display: block; }
 body.touch #help { display: none; }
 body.touch #speed { font-size: 56px; }
+body.touch #tach { width: 168px; }
+body.touch #gear { width: 32px; height: 32px; font-size: 20px; vertical-align: 8px; }
 body.touch #nitroBar { width: 136px; }
 body.wheelmode #touch .tl { display: none; }
 body.wheelmode #touch .rs { left: calc(208px + var(--sl)); bottom: calc(80px + var(--sb)); }

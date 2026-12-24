@@ -9,7 +9,7 @@ export function fmtTime(ms) {
   return `${m}:${String(s).padStart(2, '0')}.${String(r).padStart(3, '0')}`;
 }
 
-const YELLOW = '#ffc61a', NAVY = '#101b34', FONT = '"NR", "Arial Black", sans-serif';
+const YELLOW = '#ffc61a', NAVY = '#14161a', FONT = '"NR", "Arial Black", sans-serif';
 
 export class Hud {
   constructor() {
@@ -213,6 +213,24 @@ export class Hud {
       if (e.nitroBtn) e.nitroBtn.classList.toggle('lock', !!locked);
       L.lock = !!locked;
     }
+  }
+
+  // тахометр: 14 делений, последние три — красная зона
+  setEngine(k, gear) {
+    const L = this.last, n = Math.round(k * 14);
+    const bar = (this.tach ??= $('tach')), g = (this.gearEl ??= $('gear'));
+    if (L.tach !== n) {
+      L.tach = n;
+      [...bar.children].forEach((c, i) => c.classList.toggle('on', i < n));
+    }
+    if (L.gear !== gear) g.textContent = L.gear = gear;
+  }
+
+  setPing(ms) {
+    const e = (this.pingEl ??= $('ping'));
+    e.hidden = !ms;
+    e.textContent = `${Math.round(ms)} мс`;
+    e.classList.toggle('bad', ms > 180);
   }
 
   setRace(visible, pos, total, lap, laps, timeMs) {

@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ROAD_HALF, CURB_W } from './track.js';
 import { ENGINE, GEARS, cornerSpeed, engineAccel, airDrag, nitroAccel, sideGrip, PLAIN } from './drive.js';
+import { gfx, carMaterial, carUniforms, CLS } from './paint.js';
 import { attachLook, mountsFromBox, PLATE_SHARED } from './plates.js';
 
 export const MAX_SPEED = 68;   // м/с ≈ 245 км/ч (получается из drive.js: мотор против воздуха)
@@ -29,27 +30,9 @@ export const PAINTS = {
 export const DEFAULT_PAINT = 'red';
 export const paintHex = (id) => '#' + (PAINTS[id] || PAINTS[DEFAULT_PAINT]).hex.toString(16).padStart(6, '0');
 
-// ---------- общие материалы и мелкие детали ----------
-const carMat = new THREE.MeshLambertMaterial({ vertexColors: true });
-// Лаковый блеск: краска, стёкла и хром отражают небо и солнце. Считается формулой, без текстур — дёшево и на телефоне.
-// Сколько блестит — в альфе цвета вершины (GLOSS в scripts/make-cars.py).
-carMat.onBeforeCompile = (s) => {
-  s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', `
-    float gloss = vColor.a;
-    vec3 eyeD = normalize(vViewPosition), refl = reflect(-eyeD, normal);
-    float upR = dot(refl, normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz));
-    float edge = pow(1.0 - max(dot(normal, eyeD), 0.0), 3.0);
-    vec3 sky = mix(vec3(0.16, 0.17, 0.18), mix(vec3(0.72, 0.84, 0.95), vec3(0.22, 0.55, 0.95), smoothstep(0.1, 0.85, upR)), smoothstep(-0.04, 0.08, upR));
-    outgoingLight = mix(outgoingLight, sky, gloss * (0.05 + 0.5 * edge));
-    #if NUM_DIR_LIGHTS > 0
-      outgoingLight += gloss * pow(max(dot(refl, directionalLights[0].direction), 0.0), 70.0) * vec3(1.0, 0.95, 0.85);
-    #endif
-    #include <opaque_fragment>`);
-};
-const charMat = new THREE.MeshLambertMaterial({ vertexColors: true, color: 0x3a3532, flatShading: true });
-const brakeMat = new THREE.MeshBasicMaterial({ color: 0xff2a1c });
+// ---------- мелкие общие детали ----------
 const flameMat = new THREE.MeshBasicMaterial({ color: 0xffb52e });
-const unitBox = new THREE.BoxGeometry(1, 1, 1);
+const sirenGeo = new THREE.CapsuleGeometry(0.075, 0.36, 5, 16).rotateZ(Math.PI / 2).scale(1, 0.85, 1.5);
 // свет фар на дороге: веер, который тает вдаль и по краям; виден в тёмных тоннелях
 const beamMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: -0.5, polygonOffsetUnits: -2 });
 const beamGeo = (() => {
@@ -69,87 +52,79 @@ const beamGeo = (() => {
 })();
 beamMat.side = THREE.DoubleSide;
 const flameGeo = new THREE.ConeGeometry(0.15, 0.95, 5).rotateX(-Math.PI / 2).translate(0, 0, -0.45);
-const SHARED = new Set([carMat, charMat, brakeMat, flameMat, beamMat, beamGeo, unitBox, flameGeo, ...PLATE_SHARED]);
+const SHARED = new Set([flameMat, beamMat, beamGeo, sirenGeo, flameGeo, ...PLATE_SHARED]);
 
-const models = {}; // id → { body, wheel, far, R, wheels, size }
+// id → { body, wheel, far, R, wheels, size, ranges … }; hi — подробная версия, грузится только когда понадобится
+const models = {}, hi = {}, hiWait = {};
 let loaded = 0;
+const loader = new GLTFLoader();
+async function readModel(file, keys) {
+  const g = await loader.loadAsync(`/models/${file}.glb`), m = { ranges: {} };
+  g.scene.updateMatrixWorld();
+  for (const k of keys) {
+    const o = g.scene.getObjectByName(k), geo = o.geometry, src = geo.attributes.position, p = new Float32Array(src.count * 3), s = o.scale.x;
+    for (let i = 0; i < src.count; i++) (p[i * 3] = src.getX(i) * s), (p[i * 3 + 1] = src.getY(i) * s), (p[i * 3 + 2] = src.getZ(i) * s);
+    geo.setAttribute('position', new THREE.BufferAttribute(p, 3)); // в файле координаты сжаты до 16 бит
+    geo.computeBoundingBox();
+    geo.computeBoundingSphere();
+    m[k] = geo;
+    m.ranges[k] = o.userData.ranges;
+    if (k === 'body') Object.assign(m, { ...o.userData, ranges: m.ranges });
+    SHARED.add(geo);
+  }
+  return m;
+}
 export async function loadCarModels(onProgress) {
-  const loader = new GLTFLoader(), ids = Object.keys(CAR_MODELS);
+  const ids = Object.keys(CAR_MODELS);
   await Promise.all(
     ids.map(async (n) => {
-      const g = await loader.loadAsync(`/models/${n}.glb`);
-      const m = {};
-      for (const k of ['body', 'wheel', 'far']) {
-        const o = g.scene.getObjectByName(k);
-        m[k] = o.geometry;
-        if (k === 'body') Object.assign(m, o.userData);
-        o.geometry.computeBoundingBox();
-        SHARED.add(o.geometry);
-      }
-      models[n] = m;
+      models[n] = await readModel(n, ['body', 'wheel', 'far']);
       if (onProgress) onProgress(++loaded / ids.length);
     })
   );
+}
+export function loadHi(id) {
+  hiWait[id] ??= readModel(id + '-hi', ['body', 'wheel', 'caliper']).then((m) => (hi[id] = m), () => {}); // не загрузилась — ездим на средней
+  return hiWait[id];
 }
 
 // машины уже загружены? (до этого машину не создать)
 export const modelsLoaded = () => Object.keys(models).length > 0;
 
-// Перекрашенная геометрия: вершины общие, свой только цвет. Одинаковые машины одной краски делят её между собой.
-const painted = new Map();
-function paintGeo(id, part, paint) {
-  const key = id + part + paint;
-  let g = painted.get(key);
-  if (g) return g;
-  const src = models[id][part], col = src.attributes.color.clone(), shade = src.attributes._paint;
-  const c = new THREE.Color((PAINTS[paint] || PAINTS[DEFAULT_PAINT]).hex);
-  for (let i = 0; i < shade.count; i++) {
-    const k = shade.getX(i);
-    if (k > 0) col.setXYZ(i, c.r * k, c.g * k, c.b * k);
-  }
-  g = new THREE.BufferGeometry();
-  g.setIndex(src.index);
-  g.setAttribute('position', src.attributes.position);
-  g.setAttribute('normal', src.attributes.normal);
-  g.setAttribute('color', col);
-  g.boundingBox = src.boundingBox;
-  g.computeBoundingSphere();
-  painted.set(key, g);
-  SHARED.add(g);
-  return g;
-}
-
 // ---------- отрывные детали ----------
 // Что отлетело, хранит число-маска: детали кузова, колёса (ПЛ, ПП, ЗЛ, ЗП) и взрыв. Оно же идёт друзьям по сети.
 export const PARTS = ['front', 'rear', 'mirrorL', 'mirrorR', 'top'];
 export const WHEEL_BIT = 32, BOOM = 512;
-// кузов без отлетевших деталей: вершины общие, свой только список граней
-function brokenGeo(id, paint, mask) {
-  const P = models[id].parts || {}, off = PARTS.filter((k, i) => mask & (1 << i) && P[k]);
-  if (!off.length) return paintGeo(id, 'body', paint);
-  return subGeo(id, paint, 'no' + off.join(), (i) => !off.some((k) => i >= P[k][0] && i < P[k][0] + P[k][1]));
-}
-function subGeo(id, paint, key, keep) {
-  const full = `${id}body${paint}${key}`;
-  let g = painted.get(full);
+// Часть сетки: вершины общие, свой только список граней. keep(класс, деталь) — что оставить
+const cuts = new Map();
+function cut(M, part, key, keep) {
+  const full = `${M.uid ??= THREE.MathUtils.generateUUID()}${part}${key}`;
+  let g = cuts.get(full);
   if (g) return g;
-  const src = paintGeo(id, 'body', paint);
+  const src = M[part], idx = src.index.array, list = M.ranges[part].filter((r) => keep(r[0], r[1]));
+  const out = new idx.constructor(list.reduce((n, r) => n + r[3], 0));
+  let at = 0;
+  for (const r of list) out.set(idx.subarray(r[2], r[2] + r[3]), at), (at += r[3]);
   g = new THREE.BufferGeometry();
-  g.setIndex(new THREE.BufferAttribute(src.index.array.filter((_, i) => keep(i)), 1));
+  g.setIndex(new THREE.BufferAttribute(out, 1));
   for (const k in src.attributes) g.setAttribute(k, src.attributes[k]);
   g.boundingBox = src.boundingBox;
   g.boundingSphere = src.boundingSphere;
-  painted.set(full, g);
+  cuts.set(full, g);
   SHARED.add(g);
   return g;
 }
+const clear = (c) => c === CLS.glass || c === CLS.lens;
+const gone = (mask) => PARTS.filter((k, i) => mask & (1 << i));
+const midGeo = (id, mask) => { const off = gone(mask); return cut(models[id], 'body', 'mid' + off, (c, p) => c !== CLS.lens && !off.includes(p)); };
+const hiGeo = (id, mask, glass) => { const off = gone(mask); return cut(hi[id], 'body', (glass ? 'glass' : 'solid') + off, (c, p) => clear(c) === glass && p !== 'steer' && !off.includes(p)); };
 // отлетевший кусок: форма и его середина в координатах машины
 export function pieceOf(car, bit) {
   const M = models[car.model];
   const w = bit >= WHEEL_BIT ? Math.log2(bit / WHEEL_BIT) : -1;
-  if (w >= 0) return { geo: M.wheel, mat: carMat, at: M.wheels[w], c: [0, 0, 0], r: M.R };
-  const k = PARTS[Math.log2(bit)], p = M.parts && M.parts[k];
-  return p && { geo: subGeo(car.model, car.paint(), 'only' + k, (i) => i >= p[0] && i < p[0] + p[1]), mat: carMat, at: p.slice(2), c: p.slice(2), r: 0.12 };
+  if (w >= 0) return M.wheels[w] && { geo: M.wheel, mat: car.mat, at: M.wheels[w], c: [0, 0, 0], r: M.R };
+  const k = PARTS[Math.log2(bit)], c = M.centers[k];
+  return c && { geo: cut(M, 'body', 'only' + k, (cl, p) => p === k && cl !== CLS.lens), mat: car.mat, at: c, c, r: 0.12 };
 }
 
 // Освобождает память видеокарты от машины, которая ушла из игры
@@ -189,83 +164,108 @@ export function createCar(color, model, look = {}) {
     m.castShadow = shadow;
     return m;
   };
-  const shell = mk(paintGeo(id, 'body', paint), carMat, true);
-  const far = mk(paintGeo(id, 'far', paint), carMat, false);
+  const U = carUniforms(PAINTS[paint].hex);
+  const mat = carMaterial(U);
+  const shell = mk(midGeo(id, 0), mat, true);
+  const far = mk(M.far, mat, false);
   far.visible = false;
   body.add(shell, detail);
   group.add(far);
 
-  const wheels = new THREE.InstancedMesh(M.wheel, carMat, 4); // 4 колеса — один вызов отрисовки
-  wheels.castShadow = true;
-  wheels.frustumCulled = false;
-  group.add(wheels);
-
-  const bb = M.body.boundingBox, W = bb.max.x - bb.min.x, H = bb.max.y - bb.min.y;
-  // у своих машин (scripts/make-cars.py) места стоп-сигналов, выхлопа, номеров и флага записаны в модели
-  const bl = M.brake || [W * 0.29, bb.min.y + H * 0.5, bb.min.z - 0.01, W * 0.17, 0.08];
-  const ex = M.exhaust || [0.4, bb.min.y + 0.18, bb.min.z];
-  const brake = new THREE.Group();
-  for (const s of [-1, 1]) {
-    const b = mk(unitBox, brakeMat, false);
-    b.scale.set(bl[3] + 0.02, bl[4] + 0.02, 0.05);
-    b.position.set(s * bl[0], bl[1], bl[2]);
-    brake.add(b);
-  }
-  brake.visible = false;
+  const four = (geo) => {
+    const w = new THREE.InstancedMesh(geo, mat, 4); // 4 колеса — один вызов отрисовки
+    w.castShadow = true;
+    w.frustumCulled = false;
+    group.add(w);
+    return w;
+  };
+  const ex = M.exhaust;
   const flames = [-1, 1].map((s) => {
     const f = mk(flameGeo, flameMat, false);
     f.position.set(s * ex[0], ex[1], ex[2]);
     f.visible = false;
     return f;
   });
-  body.add(brake, ...flames);
+  body.add(...flames);
   const beams = mk(beamGeo, beamMat, false);
   beams.visible = false;
   group.add(beams);
 
-  const car = { group, body, shell, far, detail, wheels, brake, flames, beams, wheelR: M.R, hubs: M.wheels, spin: 0, steerA: 0, model: id, lost: 0, paint: () => paint };
+  const car = { group, body, shell, far, detail, wheels: four(M.wheel), flames, beams, mat, U, wheelR: M.R, hubs: M.wheels, seatAt: [0.36, M.roof - 0.265, M.cab - 0.86], hood: M.roof, spin: 0, steerA: 0, model: id, lost: 0, low: gfx.low, lod: 'mid' };
+  const shape = () => {
+    const h = car.lod === 'hi';
+    shell.geometry = h ? hiGeo(id, car.lost, false) : midGeo(id, car.lost);
+    if (car.glass) car.glass.geometry = hiGeo(id, car.lost, true);
+  };
+  // подробная версия: прозрачные стёкла, салон, руль, тормозные диски и суппорты
+  car.setLod = (lod) => {
+    if (lod === 'hi' && !hi[id]) (loadHi(id), (lod = 'mid'));
+    if (car.low !== gfx.low) {
+      car.low = gfx.low;
+      const old = car.mat;
+      car.mat = carMaterial(U);
+      group.traverse((o) => o.material === old && (o.material = car.mat));
+      old.dispose();
+    }
+    if (lod === car.lod) return;
+    const was = car.lod;
+    car.lod = lod;
+    if (lod === 'hi' && !car.glass) {
+      const H = hi[id];
+      car.glass = mk(hiGeo(id, 0, true), carMaterial(U, true), false);
+      car.glass.renderOrder = 2;
+      car.calipers = four(H.caliper);
+      car.steer = new THREE.Group();
+      const sw = mk(cut(H, 'body', 'steer', (c, p) => p === 'steer'), car.mat, false);
+      car.steer.position.set(...H.steer);
+      sw.position.set(...H.steer).negate();
+      car.steer.add(sw);
+      body.add(car.glass, car.steer);
+    }
+    if (lod === 'hi' || was === 'hi') {
+      const h = lod === 'hi';
+      car.wheels.geometry = h ? hi[id].wheel : M.wheel;
+      car.glass.visible = car.steer.visible = h;
+      car.calipers.visible = h;
+      shape();
+      placeWheels(car);
+    }
+  };
   car.setLost = (mask) => {
     if (mask === car.lost) return;
     car.lost = mask;
-    shell.geometry = brokenGeo(id, paint, mask);
+    shape();
     detail.scale.setScalar(mask & 3 ? 1e-4 : 1); // номера улетают вместе с бампером
-    shell.material = mask & BOOM ? charMat : carMat; // после взрыва — обгоревший кузов
+    U.uChar.value = mask & BOOM ? 1 : 0; // после взрыва — обгоревший кузов
     placeWheels(car);
   };
-  const look2 = attachLook({ body: detail }, look, mounts(M, bb));
+  const look2 = attachLook({ body: detail }, look, mounts(M, M.body.boundingBox));
   car.flag = look2.flag;
   car.setPlate = look2.setPlate;
   car.setPaint = (p) => {
     if (police || !PAINTS[p]) return;
     paint = p;
-    shell.geometry = paintGeo(id, 'body', p);
-    far.geometry = paintGeo(id, 'far', p);
+    U.uPaint.value.setHex(PAINTS[p].hex);
   };
-  if (police) {
-    // мигалка поверх маячков модели: ищем, где у крыши самая высокая точка
-    const P = M.body.attributes.position;
-    let z = 0, n = 0;
-    for (let i = 0; i < P.count; i++) if (P.getY(i) > bb.max.y - 0.04) (z += P.getZ(i)), n++;
-    z /= n || 1;
-    car.siren = [0xff2a2a, 0x2a6bff].map((hex, i) => {
-      const l = mk(unitBox, new THREE.MeshBasicMaterial({ color: hex }), false);
-      l.scale.set(0.46, 0.15, 0.34);
-      l.position.set(i ? 0.25 : -0.25, bb.max.y - 0.03, z);
-      l.userData = { on: new THREE.Color(hex), off: new THREE.Color(hex).multiplyScalar(0.25) };
+  if (police)
+    car.siren = [0xff2020, 0x1f5cff].map((hex, i) => {
+      const l = mk(sirenGeo, new THREE.MeshPhongMaterial({ color: hex, shininess: 90 }), false);
+      l.position.set(i ? 0.27 : -0.27, M.roof + 0.09, -0.2);
+      l.userData = { on: new THREE.Color(hex), off: new THREE.Color(hex).multiplyScalar(0.06) };
       body.add(l);
       return l;
     });
-  }
   placeWheels(car);
   return car;
 }
 
-// Чем дальше машина, тем она проще: рядом — всё, дальше — без номера и флага, вдали — одна упрощённая сетка
+// Чем дальше машина, тем она проще: рядом — подробная с салоном, дальше — средняя без номера и флага, вдали — одна упрощённая сетка
 export function setCarDetail(car, dist) {
-  const far = dist > 55;
+  const far = dist > 60;
   car.far.visible = far;
   car.body.visible = car.wheels.visible = !far;
-  car.detail.visible = dist < 13;
+  car.setLod(!gfx.low && dist < (car.lod === 'hi' ? gfx.near + 2 : gfx.near) ? 'hi' : 'mid');
+  car.detail.visible = dist < 16;
   car.shell.castShadow = car.wheels.castShadow = dist < 35;
 }
 
@@ -276,10 +276,15 @@ function placeWheels(car) {
     const h = car.hubs[i], right = i % 2 === 1; // FL, FR, BL, BR; правые колёса — то же колесо, развёрнутое наружу
     we.set(right ? -car.spin : car.spin, (i < 2 ? car.steerA : 0) + (right ? Math.PI : 0), 0);
     car.wheels.setMatrixAt(i, wm.compose(wp.set(h[0], h[1], h[2]), wq.setFromEuler(we), ws));
+    if (!car.calipers) continue;
+    we.x = 0; // суппорт поворачивает вместе с колесом, но не крутится
+    car.calipers.setMatrixAt(i, wm.compose(wp, wq.setFromEuler(we), ws));
   }
   car.wheels.instanceMatrix.needsUpdate = true;
+  if (car.calipers) car.calipers.instanceMatrix.needsUpdate = true;
 }
 
+const STEER_AXIS = new THREE.Vector3(0, 0.36, 0.93).normalize();
 // Анимация общих деталей (колёса, огонь нитро, стоп-сигналы)
 // speed — м/с со знаком; угол поворота колеса = путь / радиус
 export function animateCar(car, dt, speed, steerAngle, boosting, braking) {
@@ -293,12 +298,15 @@ export function animateCar(car, dt, speed, steerAngle, boosting, braking) {
       f.visible = boosting;
       if (boosting) f.scale.set(1, 1, 0.7 + Math.random() * 0.7);
     }
-    car.brake.visible = !!braking && !(car.lost & BOOM);
+    // фары, стоп-сигналы и белый задний ход — свечением самих ламп
+    const night = car.beams.visible;
+    car.U.uLight.value.set(night ? 1 : 0.4, braking ? 1 : night ? 0.35 : 0.08, speed < -0.6 && !car.parked ? 1 : 0);
+    if (car.steer) car.steer.quaternion.setFromAxisAngle(STEER_AXIS, -car.steerA * 3.2);
   }
   suspension(car, dt, speed);
   if (car.siren) {
     const on = (performance.now() / 1000) % 0.5 < 0.25 ? 0 : 1;
-    car.siren.forEach((l, i) => l.material.color.copy(i === on ? l.userData.on : l.userData.off));
+    car.siren.forEach((l, i) => l.material.emissive.copy(i === on ? l.userData.on : l.userData.off));
   }
 }
 

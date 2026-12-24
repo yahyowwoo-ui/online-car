@@ -16,3 +16,4 @@ models-archive/
 # своя версия игры для правок (внутри машины из models-local)
 moya-igra.html
 *.blend1
+__pycache__/

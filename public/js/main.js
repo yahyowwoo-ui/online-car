@@ -6,6 +6,7 @@ import {
   createCar, modelsLoaded, animateCar, setCarDetail, makeLabel, disposeCar, CarPhysics, rideHeight, seat, flightPitch, pieceOf, PARTS, WHEEL_BIT, BOOM, MAX_SPEED, CAR_MODELS, loadCarModels,
   PAINTS, POLICE_MODELS, CAR_SPECS, DEFAULT_MODEL, DEFAULT_PAINT, paintHex,
 } from './car.js';
+import { gfx, setEnv, mapEnv, studioEnv, Studio } from './paint.js';
 import { cleanPlate, randomPlate, cleanFlag, drawPlate, REGIONS } from './plates.js';
 import { Net } from './net.js';
 import { Hud, fmtTime } from './hud.js';
@@ -17,7 +18,17 @@ const $ = (id) => document.getElementById(id);
 
 // ================= Графика =================
 const canvas = $('game');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true, powerPreference: 'high-performance' });
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true, powerPreference: 'high-performance' });
+} catch (e) {
+  window.__nrBootFail?.('3D-графика (WebGL) не запустилась. Включи аппаратное ускорение в настройках браузера или открой игру в другом браузере.');
+  throw e;
+}
+// видеокарта «отвалилась» (память телефона, драйвер): игра продолжится сама, когда графика вернётся
+let glLost = false;
+canvas.addEventListener('webglcontextlost', () => (glLost = true));
+canvas.addEventListener('webglcontextrestored', () => { glLost = false; envs.clear(); });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.setSize(innerWidth, innerHeight);
 renderer.debug.checkShaderErrors = false; // проверка шейдеров нужна только при разработке и тормозит старт
@@ -35,7 +46,8 @@ const hemi = new THREE.HemisphereLight(0xdcecff, 0xb0ab94, 1.8);
 scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff0d2, 2.8);
 sun.castShadow = true;
-const SHADOW_R = 34, SHADOW_PX = 1024;
+const SHADOW_R = 34;
+let SHADOW_PX = 1024;
 sun.shadow.mapSize.set(SHADOW_PX, SHADOW_PX);
 Object.assign(sun.shadow.camera, { left: -SHADOW_R, right: SHADOW_R, top: SHADOW_R, bottom: -SHADOW_R, near: 1, far: 260 });
 sun.shadow.bias = -0.0006;
@@ -44,7 +56,9 @@ scene.add(sun, sun.target);
 
 // Графика одинаковая на ПК, Android и iPhone: те же эффекты, тени, свечение и дождь.
 // Если устройство не тянет, снижается только чёткость (разрешение), а не эффекты — картинка та же.
-let quality = ['low', 'high'].includes(localStorage.getItem('nr_gfx')) ? localStorage.getItem('nr_gfx') : 'auto';
+// Средняя: подробная только своя машина. Высокая: и соперники рядом. Ультра: ещё чётче картинка и тени.
+const LEVELS = { low: { pr: 1, near: 0, px: 1024 }, mid: { pr: 1.25, near: 1, px: 1024 }, high: { pr: 1.5, near: 13, px: 1024 }, ultra: { pr: 2, near: 26, px: 2048 } };
+let quality = LEVELS[localStorage.getItem('nr_gfx')] ? localStorage.getItem('nr_gfx') : 'auto';
 let autoLow = false; // «Авто» само выключило тени и часть дыма: устройство не тянет
 let highQuality = quality !== 'low';
 let dynScale = 1;
@@ -53,7 +67,16 @@ function applyQuality() {
   if (smoke) smoke.every = highQuality ? 2 : 5;
   sun.castShadow = highQuality;
   if (world) world.setDetail(highQuality);
-  const pr = (quality === 'low' ? 1 : Math.min(devicePixelRatio, 1.5)) * dynScale;
+  const L = quality === 'auto' ? { ...LEVELS.high, near: matchMedia('(pointer: coarse)').matches ? 1 : 13 } : LEVELS[quality];
+  gfx.low = !highQuality;
+  gfx.near = L.near;
+  if (SHADOW_PX !== L.px) {
+    SHADOW_PX = L.px;
+    sun.shadow.mapSize.set(L.px, L.px);
+    sun.shadow.map?.dispose();
+    sun.shadow.map = null;
+  }
+  const pr = Math.min(devicePixelRatio, L.pr) * dynScale;
   renderer.setPixelRatio(pr);
   onResize();
 }
@@ -83,6 +106,33 @@ function applyTheme() {
   sun.intensity = t.sunPower;
   air.set(t.air);
 }
+// отражения на машинах: небо и земля каждой карты, в гараже — лампы студии
+const studio = new Studio(scene), envs = new Map();
+let studioOn = false;
+function updateEnv() {
+  const id = studioOn ? 'studio' : track.id;
+  if (!envs.has(id)) {
+    const s = studioOn ? null : world.sky(), t = THEMES[track.id];
+    s?.position.set(0, 0, 0);
+    envs.set(id, (studioOn ? studioEnv(renderer) : mapEnv(renderer, s, new THREE.Color(t.bounce).multiplyScalar(0.55), new THREE.Color(track.id === 'snow' ? 0x51606e : track.id === 'canyon' ? 0x6b4a33 : 0x2f4a30))).texture);
+  }
+  setEnv(envs.get(id));
+}
+function setStudio(on) {
+  if (on === studioOn) return;
+  studioOn = on;
+  studio.group.visible = on;
+  world.group.visible = !on;
+  if (on) {
+    hemi.color.set(0xffffff);
+    hemi.groundColor.set(0x30343a);
+    hemi.intensity = 1.25;
+    sun.color.set(0xffffff);
+    sun.intensity = 1.9;
+  } else applyTheme();
+  updateEnv();
+  if (previewCar) showPreview();
+}
 const air = new Air(scene); // снег и листья
 applyTheme();
 // Смена карты: старый мир убираем, новый строим на его месте
@@ -93,7 +143,8 @@ function setMap(id) {
   useRoad(track);
   world = new World(track, scene, sunDir);
   world.setDetail(highQuality);
-  applyTheme();
+  world.group.visible = !studioOn;
+  if (!studioOn) applyTheme(), updateEnv();
   hud.initMap(track);
   chase.track = track;
   skids.clear();
@@ -132,16 +183,14 @@ let skidDist = 0, smokeAcc = 0, sparkAcc = 0;
 
 // ---- призрак лучшего круга ----
 let ghostRec = [], ghostBest = null, ghostCar = null, ghostAcc = 0;
+const ghostMat = new THREE.MeshLambertMaterial({ color: 0xbfe4ff, transparent: true, opacity: 0.28, depthWrite: false });
 function makeGhost() {
   if (ghostCar) scene.remove(ghostCar.group);
   ghostCar = createCar('#ffffff', myModel, { plate: myLook.plate, flag: 'none' });
   ghostCar.group.traverse((o) => {
     if (!o.isMesh) return;
     o.castShadow = false;
-    o.material = o.material.clone();
-    o.material.transparent = true;
-    o.material.opacity = 0.3;
-    o.material.depthWrite = false;
+    o.material = ghostMat;
   });
   ghostCar.group.visible = false;
   scene.add(ghostCar.group);
@@ -247,7 +296,14 @@ let myName = '', myColor = '#e3262e';
 let racing = false, startAt = 0, lap = 0, lastIdx = 0, halfway = false, finished = false;
 let myPlace = 0, lapStart = 0, bestLap = Infinity, finishTime = 0, myProg = 0, ready = false;
 let lobbyPlayers = [];
-let lastNum = "", timerAt = 0, stuckT = 0, camMode = 0, camYaw = 0, shake = 0, wrongWayT = 0, sendAcc = 0, boardAcc = 0, lastCountdown = '';
+// камеры: сзади, сзади подальше, с капота, из салона (салон есть только у подробной машины)
+const CAMS = ['Камера сзади', 'Камера подальше', 'Камера с капота', 'Камера из салона'];
+function nextCam() {
+  camMode = (camMode + 1) % (gfx.low ? 3 : 4);
+  localStorage.setItem('nr_cam', camMode);
+  hud.message(CAMS[camMode], 1100);
+}
+let lastNum = "", timerAt = 0, stuckT = 0, camMode = Math.min(3, Math.max(0, Number(localStorage.getItem('nr_cam')) | 0)), camYaw = 0, shake = 0, wrongWayT = 0, sendAcc = 0, boardAcc = 0, lastCountdown = '';
 const remotes = new Map();
 const phys = new CarPhysics();
 let myCar = null;
@@ -263,7 +319,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Enter' && chase.active && !chase.online && chase.state === 'done') chase.restart();
   if (e.code === 'Escape') openSettings($('settings').classList.contains('hidden')); // выход — кнопкой, чтобы не потерять гонку случайно
   if (e.code === 'KeyR') respawn();
-  if (e.code === 'KeyC') camMode ^= 1;
+  if (e.code === 'KeyC') nextCam();
   if (e.code === 'KeyF') toggleFullscreen();
   if (e.code === 'KeyM') hud.message(engine.toggleMute() ? 'Звук выключен' : 'Звук включён', 1500);
   if (e.code === 'KeyQ') {
@@ -315,7 +371,7 @@ const isPhone = isTouch && matchMedia('(pointer: coarse)').matches;
       keys[k] = true;
       b.classList.add('on');
       if (k === 'KeyR' && joined) respawn();
-      if (k === 'KeyC' && joined) camMode ^= 1;
+      if (k === 'KeyC' && joined) nextCam();
     };
     const off = (e) => {
       e.preventDefault();
@@ -946,7 +1002,7 @@ fillFlag();
 // --- модель и режим ---
 const MODEL_IDS = Object.keys(CAR_MODELS);
 let myModel = CAR_MODELS[localStorage.getItem('nr_model')] ? localStorage.getItem('nr_model') : DEFAULT_MODEL;
-let previewCar = null;
+let previewCar = null, previewLod = '';
 function showPreview() {
   if (!modelsLoaded()) return; // гараж открыли раньше, чем загрузились машины: покажем их после загрузки
   if (previewCar) {
@@ -954,10 +1010,15 @@ function showPreview() {
     disposeCar(previewCar.group, previewCar);
   }
   previewCar = createCar(myColor, myModel, myLook);
-  const g = track.gridPose(0);
-  previewCar.group.position.copy(g.pos);
-  previewCar.group.rotation.y = g.yaw;
+  previewCar.parked = true;
+  if (studioOn) previewCar.group.rotation.y = 0.35;
+  else {
+    const g = track.gridPose(0);
+    previewCar.group.position.copy(g.pos);
+    previewCar.group.rotation.y = g.yaw;
+  }
   scene.add(previewCar.group);
+  previewLod = '';
   $('carName').textContent = CAR_MODELS[myModel];
   $('carSpec').textContent = CAR_SPECS[myModel] || '';
   $('garageCar').textContent = CAR_MODELS[myModel];
@@ -1201,6 +1262,7 @@ net.on('pong', (m) => {
   const now = Date.now();
   const rtt = now - m.c;
   if (rtt < 0 || rtt > 5000) return;
+  hud.setPing(net.offline ? 0 : rtt);
   const off = m.s + rtt / 2 - now;
   // точнее те замеры, где задержка меньше; плавно подстраиваемся
   if (rtt <= bestRtt * 1.5) timeOffset += (off - timeOffset) * 0.3;
@@ -1781,6 +1843,7 @@ function updateLocal(dt, now) {
   g.position.copy(phys.pos);
   g.rotation.set(phys.pitch, phys.yaw, 0, 'YXZ');
   // крен, клевок и приседание считает подвеска в animateCar (car.js → SUSPENSION)
+  setCarDetail(myCar, 0);
   animateCar(myCar, dt, phys.fwd, phys.steer * 0.45, phys.boosting, phys.braking || locked);
 
   // дым и пыль
@@ -1924,6 +1987,7 @@ function updateLocal(dt, now) {
 
   // интерфейс
   hud.setSpeed(v * 3.6, phys.nitro, phys.boosting, phys.nitroLock);
+  hud.setEngine((rpm - 0.25) / 0.75, phys.fwd < -0.6 ? 'R' : gear);
   const raceVisible = racing && game === 'race';
   const timeMs = finished ? finishTime : Math.max(0, now - startAt);
   boardAcc += dt;
@@ -2195,12 +2259,14 @@ function updateCamera(dt) {
   camYaw += dy * (1 - Math.exp(-dt * 5));
   const sp = Math.min(1.3, Math.abs(phys.fwd) / MAX_SPEED);
   const hx = Math.sin(phys.yaw), hz = Math.cos(phys.yaw);
-  if (camMode === 0) {
+  const inside = camMode === 3 && myCar.lod === 'hi' && dmg.boomT <= 0;
+  if (camera.near !== (inside ? 0.09 : 0.3)) camera.near = inside ? 0.09 : 0.3;
+  if (camMode < 2 || dmg.boomT > 0) {
     // разгон и нитро — машина чуть убегает от камеры, торможение — камера наезжает
     const acc = dt > 0 ? THREE.MathUtils.clamp((phys.fwd - camSpd) / dt, -40, 32) : 0;
     camSpd = phys.fwd;
     camPull += (acc * (acc > 0 ? 0.034 : 0.022) - camPull) * (1 - Math.exp(-dt * 3.5));
-    const dist = 5.5 + sp * 0.9 + camPull, height = 1.9 + sp * 0.12;
+    const dist = (camMode ? 8.4 : 5.5) + sp * 0.9 + camPull, height = (camMode ? 2.9 : 1.9) + sp * 0.12;
     tmpV.set(p.x - Math.sin(camYaw) * dist, p.y + height, p.z - Math.cos(camYaw) * dist);
     // камера не уходит за отбойник и не проваливается под дорогу
     const pc = track.project(tmpV.x, tmpV.z, phys.hint);
@@ -2225,8 +2291,16 @@ function updateCamera(dt) {
     camRoll += (THREE.MathUtils.clamp(-phys.yawV * phys.fwd * 0.0008, -0.035, 0.035) - camRoll) * (1 - Math.exp(-dt * 4));
     camera.rotateZ(camRoll);
   } else {
-    camera.position.set(p.x + hx * 0.4, p.y + 1.45, p.z + hz * 0.4);
-    camera.lookAt(p.x + hx * 20, p.y + 1.0, p.z + hz * 20);
+    // камера закреплена на кузове: кренится и клюёт вместе с ним
+    myCar.group.updateMatrixWorld();
+    const s = myCar.seatAt;
+    if (inside) tmpV.set(...s);
+    else tmpV.set(0, myCar.hood * 0.87, s[2] + 1.15);
+    myCar.body.localToWorld(tmpV);
+    camera.position.copy(tmpV);
+    tmpV.set(inside ? s[0] * 0.6 : 0, (inside ? s[1] : myCar.hood * 0.87) - 1.2, s[2] + 21);
+    camera.lookAt(myCar.body.localToWorld(tmpV));
+    camera.rotateZ(-myCar.body.rotation.z * 0.6);
   }
   if (shake > 0.01) {
     // тряска по времени, а не по кадрам: одинаковая при 30 и 144 FPS
@@ -2236,7 +2310,7 @@ function updateCamera(dt) {
     shake *= Math.exp(-dt * 7);
   } else shake = 0;
   const boostK = (boostFx += ((phys.boosting ? 1 : 0) - boostFx) * Math.min(1, dt * 5));
-  const fov = camMode ? Math.min(80, 72 + sp * 6 + boostK * 4) : 62 + sp * sp * 13 + boostK * 9;
+  const fov = camMode > 1 ? Math.min(82, 70 + sp * 6 + boostK * 4) : 62 + sp * sp * 13 + boostK * 9;
   camera.fov += (fov - camera.fov) * Math.min(1, dt * 4);
   camera.updateProjectionMatrix();
   snapShadow(p);
@@ -2256,6 +2330,14 @@ function snapShadow(p) {
 }
 
 function updateMenuCamera(dt) {
+  setStudio(menuScreen !== 'maps'); // при выборе карты видна сама карта, в остальных меню — гараж
+  if (previewCar) {
+    setCarDetail(previewCar, 0);
+    if (previewLod !== previewCar.lod + studioOn + gfx.low) {
+      previewLod = previewCar.lod + studioOn + gfx.low;
+      studio.mirror(studioOn && highQuality ? previewCar : null);
+    }
+  }
   // гараж: камера облетает машину сама, пока игрок не тянет её мышью/пальцем
   const v = garageView;
   v.idle += dt;
@@ -2327,6 +2409,46 @@ function adaptResolution(dt) {
   }
 }
 
+// ================= Окна: фокус =================
+// Открылось окно — фокус в нём и Tab ходит только по его кнопкам; закрылось — возвращается туда, где был.
+// Фокус ставим на само окно, а не на кнопку: зажатый Пробел или Enter ничего случайно не нажмёт.
+{
+  const wins = [...document.querySelectorAll('.overlay.dim')], back = new Map();
+  const top = () => wins.filter((w) => !w.classList.contains('hidden')).pop();
+  for (const w of wins) {
+    const card = w.querySelector('.card'), title = card.querySelector('h2');
+    card.tabIndex = -1;
+    card.setAttribute('role', 'dialog');
+    card.setAttribute('aria-modal', 'true');
+    if (title) card.setAttribute('aria-label', title.textContent);
+    let was = !w.classList.contains('hidden');
+    new MutationObserver(() => {
+      const on = !w.classList.contains('hidden');
+      if (on === was) return;
+      was = on;
+      if (on) {
+        back.set(w, document.activeElement);
+        card.focus({ preventScroll: true });
+      } else {
+        const b = back.get(w);
+        if (b && b.isConnected && b.offsetParent && b !== document.body) b.focus({ preventScroll: true });
+        else if (w.contains(document.activeElement)) document.activeElement.blur();
+      }
+    }).observe(w, { attributes: true, attributeFilter: ['class'] });
+  }
+  addEventListener('keydown', (e) => {
+    const w = e.code === 'Tab' && top();
+    if (!w) return;
+    const list = [...w.querySelectorAll('button, input, select, a[href]')].filter((x) => !x.disabled && x.offsetParent);
+    if (!list.length) return e.preventDefault();
+    const i = list.indexOf(document.activeElement);
+    if (i < 0 || (e.shiftKey ? i === 0 : i === list.length - 1)) {
+      e.preventDefault();
+      list[e.shiftKey ? list.length - 1 : 0].focus();
+    }
+  });
+}
+
 const blobList = [];
 const clock = new THREE.Clock();
 function frame() {
@@ -2337,7 +2459,9 @@ function frame() {
   updateWheel(dt);
   const now = serverNow();
   const ts = chase.active ? chase.timeScale : 1;
+  if (glLost) return;
   if (joined && myCar) {
+    setStudio(false);
     updateLocal(dt * ts, now);
     chase.update(dt, phys);
     updateCamera(dt);
@@ -2349,7 +2473,7 @@ function frame() {
   sparks.update(dt * ts);
   debris.update(dt * ts);
   world.update(dt * ts);
-  air.pts.visible = !!air.cfg && !(joined && phys.proj && track.under(phys.proj.i)); // под землёй ни снега, ни листьев
+  air.pts.visible = !!air.cfg && !studioOn && !(joined && phys.proj && track.under(phys.proj.i)); // под землёй ни снега, ни листьев
   air.update(dt * ts, camera.position, !highQuality);
   fire.update(dt * ts);
   confetti.update(dt);

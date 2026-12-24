@@ -108,7 +108,16 @@ export class BotField {
         } else if (Math.abs(d) < 5.2 && Math.abs(side) < 3.1) want = o.off + (Math.sign(side) || 1) * 3.4; // едем рядом — держим дистанцию
       }
       if (track.splitAhead(i)) want = (Math.sign(c.off) || 1) * Math.max(3.6, Math.abs(want)); // в чёрном ходе держимся своей стороны
-      want = clamp(want, -6.6, 6.6);
+      // трамплин впереди: либо ровно на него, либо мимо — но не боком сквозь него
+      for (const r of track.ramps) {
+        const ahead = (r.i - i) * track.seg;
+        if (ahead > 120 || ahead < -r.len - 3) continue;
+        if (track.ramps.some((q) => q !== r && q.i < r.i && (q.i - i) * track.seg > -q.len - 3 && q.i > i - 20)) continue; // сначала ближний
+        const d = c.off - r.off;
+        want = Math.abs(d) < r.w / 2 - 0.4 ? r.off : r.off + Math.sign(d) * Math.max(r.w / 2 + 1.8, Math.abs(want - r.off));
+        if (Math.abs(want) > 6.6 && Math.abs(r.off + Math.sign(d) * (r.w / 2 + 1.8)) > track.wall - 4) want = r.off;
+      }
+      want = clamp(want, -Math.max(6.6, track.half - 1), Math.max(6.6, track.half - 1));
       const a = c.v < vmax ? Math.max(1, engineAccel(c.v) * 0.95 - airDrag(c.v)) : -Math.min(30, (c.v - vmax) * 6);
       c.brake = a < -6 ? 1 : 0;
       c.v = Math.max(0, c.v + a * dt);

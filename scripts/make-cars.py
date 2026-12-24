@@ -229,14 +229,16 @@ def boolean_cut(p, cutter):
 
 
 # накладка над колесом
-def arch(p, x, y, z, r0, r1, x0, x1, mat, a0=-0.12, seg=16):
+def arch(p, x, y, z, r0, r1, x0, x1, mat, a0=0.02, seg=16):
     for sg in (1, -1):
         bm = bmesh.new()
         rows = []
         for i in range(seg + 1):
             a = lerp(a0, math.pi - a0, i / seg)
             cs, sn = math.cos(a), math.sin(a)
-            rows.append([bm.verts.new(B(sg * X, y + r * sn, z + r * cs)) for r, X in ((r0, x0), (r0, x1), (r1, x1 - 0.03), (r1 + 0.02, x0))])
+            f = min(1, 0.35 + 1.3 * max(0, sn))  # к низу накладка прижимается к кузову
+            X1 = lerp(x0 + 0.06, x1, f)
+            rows.append([bm.verts.new(B(sg * X, y + r * sn, z + r * cs)) for r, X in ((r0, x0), (r0, X1), (lerp(r0 + 0.02, r1, f), X1 - 0.03 * f), (lerp(r0 + 0.03, r1 + 0.02, f), x0))])
         for a, b in zip(rows, rows[1:]):
             for k in range(4):
                 bm.faces.new((a[k], b[k], b[(k + 1) % 4], a[(k + 1) % 4]))
@@ -313,7 +315,7 @@ def d_sport(p):
     p.box((0.63, 0.445, 2.215), (0.48, 0.03, 0.09), 'line', mirror=True)
     p.box((0.45, 0.812, 1.55), (0.3, 0.03, 0.26), 'line', rx=0.29, mirror=True)   # жабры на капоте
     p.box((0.985, 0.55, -0.62), (0.07, 0.27, 0.4), 'black', 0.02, tz=0.6, mirror=True)  # воздухозаборники
-    p.box((0.995, 0.24, -0.02), (0.08, 0.1, 1.5), 'dark', 0.02, mirror=True)
+    p.box((0.915, 0.215, -0.02), (0.12, 0.11, 1.72), 'dark', 0.02, mirror=True)
     for z in (-1.2, -1.42, -1.64):
         p.box((0, 0.93 - (abs(z) - 1.2) * 0.16, z), (0.86, 0.03, 0.12), 'line', rx=-0.25)
     p.box((0, 0.67, -2.2), (1.72, 0.13, 0.06), 'line')
@@ -340,8 +342,7 @@ def d_coupe(p):
     p.box((0.62, 0.36, 2.325), (0.16, 0.05, 0.02), 'amber', mirror=True)
     p.box((0, 0.93, 1.15), (0.6, 0.09, 0.6), 'paint', 0.03, tx=0.85, tz=0.8)      # воздухозаборник на капоте
     p.box((0, 0.935, 1.44), (0.42, 0.045, 0.06), 'black')
-    p.box((0.955, 0.7, -0.95), (0.05, 0.16, 0.26), 'line', 0.01, tz=0.6, mirror=True)
-    p.box((0.955, 0.25, 0.02), (0.05, 0.07, 1.4), 'chrome', mirror=True)
+    p.box((0.875, 0.235, 0.04), (0.08, 0.08, 1.72), 'chrome', 0.015, mirror=True)
     p.box((0, 0.66, -2.225), (1.6, 0.2, 0.06), 'line')
     for x in (0.4, 0.55, 0.7):
         p.box((x, 0.66, -2.255), (0.11, 0.15, 0.05), 'tail', 0.012, mirror=True)
@@ -352,8 +353,8 @@ def d_coupe(p):
     mirrors(p, 0.8, 0.93, 0.5)
     handles(p, 0.96, 0.75, (-0.5,), 'chrome')
 
-    p.box((0, 1.33, -0.19), (0.34, 0.03, 0.4), 'stripe', rx=0.1)
-    p.box((0, 1.33, -0.7), (0.34, 0.03, 0.5), 'stripe', rx=-0.09)
+    p.box((0, 1.329, -0.185), (0.34, 0.016, 0.475), 'stripe', rx=0.104)
+    p.box((0, 1.329, -0.69), (0.34, 0.016, 0.545), 'stripe', rx=-0.089)
     p.box((0, 0.976, 1.15), (0.34, 0.012, 0.42), 'stripe')
 
 def d_hatch(p):
@@ -366,8 +367,9 @@ def d_hatch(p):
     p.box((0.62, 0.62, 2.07), (0.14, 0.1, 0.04), 'lamp', 0.02, mirror=True)
     p.box((0.77, 0.62, 2.065), (0.1, 0.1, 0.04), 'lamp', 0.02, mirror=True)
     p.box((0.68, 0.34, 2.105), (0.14, 0.07, 0.03), 'lamp', mirror=True)
-    p.box((0.95, 0.21, 0.02), (0.07, 0.09, 1.5), 'dark', 0.02, mirror=True)
-    p.box((0, 1.475, -1.62), (1.22, 0.05, 0.42), 'black', 0.015, rx=0.1)          # спойлер на крыше
+    p.box((0.875, 0.205, 0.01), (0.1, 0.1, 1.6), 'dark', 0.02, mirror=True)
+    p.box((0, 1.468, -1.66), (1.2, 0.045, 0.44), 'black', 0.015, rx=0.1)           # спойлер на крыше
+    p.box((0.42, 1.43, -1.55), (0.06, 0.1, 0.24), 'black', 0.01, mirror=True)       # и его опоры
     p.box((0.7, 0.8, -2.0), (0.24, 0.3, 0.08), 'line', 0.03, mirror=True)
     p.box((0.7, 0.8, -2.03), (0.17, 0.22, 0.06), 'tail', 0.03, mirror=True)
     p.box((0.7, 0.8, -2.055), (0.17, 0.05, 0.03), 'white', mirror=True)
@@ -387,7 +389,7 @@ def d_sedan(p, police=False):
     p.box((0.68, 0.62, 2.245), (0.42, 0.15, 0.08), 'line', 0.02, mirror=True)
     p.box((0.66, 0.62, 2.28), (0.3, 0.09, 0.04), 'lamp', 0.015, mirror=True)
     p.box((0.85, 0.62, 2.27), (0.06, 0.09, 0.04), 'amber', mirror=True)
-    p.box((0.96, 0.26, 0.0), (0.05, 0.08, 1.5), 'chrome' if not police else 'dark', 0.01, mirror=True)
+    p.box((0.892, 0.235, 0.02), (0.08, 0.08, 1.84), 'chrome' if not police else 'dark', 0.015, mirror=True)
     p.box((0.62, 0.74, -2.255), (0.5, 0.14, 0.07), 'line', 0.02, mirror=True)
     p.box((0.62, 0.74, -2.28), (0.42, 0.085, 0.05), 'tail', 0.015, mirror=True)
     p.box((0, 0.74, -2.262), (0.78, 0.03, 0.05), 'chrome')
@@ -402,7 +404,6 @@ def d_sedan(p, police=False):
         p.box((0, 0.45, 2.41), (0.9, 0.05, 0.05), 'black', 0.01)
         p.box((0, 1.5, -0.12), (1.06, 0.05, 0.34), 'black', 0.015)                  # основание мигалки
         p.box((0, 1.575, -0.12), (0.05, 0.1, 0.3), 'chrome')
-        p.cyl((0.84, 1.0, 0.86), 0.06, 0.1, 'chrome', 8, cap='lamp')
 
 def d_jeep(p):
     p.box((0, 0.5, 2.2), (1.86, 0.2, 0.22), 'dark', 0.04)
@@ -414,20 +415,24 @@ def d_jeep(p):
     p.cyl((0.62, 0.84, 2.14), 0.13, 0.06, 'chrome', 12, mirror=True)
     p.cyl((0.62, 0.84, 2.17), 0.105, 0.05, 'lamp', 12, r2=0.09, mirror=True)
     p.box((0.8, 0.64, 2.14), (0.13, 0.05, 0.05), 'amber', mirror=True)
-    p.box((0, 1.105, 1.3), (0.7, 0.05, 0.9), 'paint2', 0.015)
-    p.box((0.98, 0.4, 0.05), (0.18, 0.05, 1.35), 'dark', 0.015, mirror=True)       # подножки
+    p.box((0, 1.128, 1.36), (0.74, 0.05, 0.86), 'paint2', 0.018, rx=0.05)
+    p.box((0.2, 1.156, 1.4), (0.16, 0.012, 0.34), 'line', rx=0.05, mirror=True)
+    p.box((0.99, 0.4, 0.05), (0.24, 0.05, 1.45), 'dark', 0.015, mirror=True)       # подножки
+    for z in (0.55, -0.45):
+        p.box((0.9, 0.42, z), (0.14, 0.09, 0.08), 'black', mirror=True)            # их крепления
     # багажник на крыше
     for z in (0.35, -0.3, -0.95, -1.6):
         p.box((0, 1.86, z), (1.34, 0.03, 0.05), 'black')
     p.box((0.68, 1.88, -0.62), (0.045, 0.05, 2.1), 'black', mirror=True)
-    p.box((0.68, 1.83, 0.3), (0.05, 0.08, 0.06), 'black', mirror=True)
-    p.box((0.68, 1.83, -1.55), (0.05, 0.08, 0.06), 'black', mirror=True)
+    p.box((0.68, 1.8, 0.3), (0.05, 0.16, 0.06), 'black', mirror=True)
+    p.box((0.68, 1.8, -1.55), (0.05, 0.16, 0.06), 'black', mirror=True)
     p.box((-0.25, 1.95, -1.15), (0.62, 0.15, 0.62), 'case', 0.03)
     p.box((0.36, 1.93, -1.2), (0.34, 0.12, 0.5), 'dark', 0.02)
     for x in (0.18, 0.5):
         p.cyl((x, 1.91, 0.46), 0.075, 0.07, 'black', 10, mirror=True, cap='lamp')
     # запаска
-    p.cyl((0, 1.02, -2.13), 0.37, 0.2, 'tire', 16)
+    p.cyl((0, 1.02, -2.13), 0.37, 0.2, 'tire', 20)
+    p.box((0, 1.02, -2.02), (0.2, 0.2, 0.1), 'black')                             # крепление запаски
     p.cyl((0, 1.02, -2.2), 0.24, 0.1, 'rimd', 12, r2=0.17)
     p.box((0.8, 0.92, -2.03), (0.14, 0.3, 0.06), 'line', 0.01, mirror=True)
     p.box((0.8, 0.98, -2.05), (0.1, 0.15, 0.05), 'tail', 0.01, mirror=True)
@@ -448,7 +453,7 @@ def d_bus(p):
     p.cyl((0, 0.8, 2.275), 0.17, 0.05, 'white', 16)
     p.cyl((0, 0.8, 2.3), 0.12, 0.03, 'amber', 5)
     p.box((0, 0.56, 2.27), (0.62, 0.09, 0.03), 'line', 0.01)
-    p.box((0.995, 1.045, -0.05), (0.03, 0.035, 4.2), 'chrome', mirror=True)
+    p.box((0.985, 1.045, -0.25), (0.04, 0.035, 3.3), 'chrome', mirror=True)
     p.box((0.76, 0.75, -2.275), (0.13, 0.3, 0.05), 'tail', 0.02, mirror=True)
     p.box((0.76, 0.66, -2.285), (0.13, 0.08, 0.05), 'amber', 0.01, mirror=True)
     p.box((0, 0.88, -2.27), (0.7, 0.03, 0.03), 'line')
@@ -458,8 +463,8 @@ def d_bus(p):
     for z in (0.75, 0.05, -0.65, -1.35):
         p.box((0, 2.05, z), (1.36, 0.03, 0.05), 'chrome')
     p.box((0.68, 2.08, -0.3), (0.035, 0.05, 2.3), 'chrome', mirror=True)
-    p.box((0.68, 2.02, 0.7), (0.04, 0.09, 0.05), 'chrome', mirror=True)
-    p.box((0.68, 2.02, -1.3), (0.04, 0.09, 0.05), 'chrome', mirror=True)
+    p.box((0.66, 1.98, 0.7), (0.04, 0.2, 0.05), 'chrome', mirror=True)
+    p.box((0.66, 1.98, -1.3), (0.04, 0.2, 0.05), 'chrome', mirror=True)
     p.box((0.3, 2.17, -0.85), (0.5, 0.2, 0.7), 'case', 0.03)
     p.box((0.3, 2.175, -0.85), (0.52, 0.205, 0.07), 'wood')
     p.box((0.32, 2.14, -0.1), (0.42, 0.15, 0.52), 'dark', 0.03)
@@ -474,7 +479,7 @@ def d_bus(p):
         bm.faces.new((up[i], up[(i + 1) % len(o)], dn[(i + 1) % len(o)], dn[i])).material_index = MI['white']
     outward(bm)
     p.add(bm)
-    mirrors(p, 0.93, 1.25, 1.62, 'chrome')
+    mirrors(p, 0.88, 1.2, 1.9, 'chrome')
     handles(p, 0.995, 0.93, (0.72, -0.38), 'chrome')
 
 SEDAN = dict(
@@ -585,11 +590,17 @@ def build(name, C):
     D = Part()
     C['details'](D)
     parts = split(D, C, body)
-    if name != 'bus':  # дворники лежат на нижней кромке лобового стекла
-        K = C['cabin']
-        y0 = K['yb'][0] if isinstance(K['yb'], (list, tuple)) else K['yb']
-        for x in (0.42, -0.12):
-            body.box((x, y0 + 0.045, K['bot'][0] - 0.03), (0.44, 0.012, 0.02), 'black', rx=-0.5)
+    # дворники лежат на стекле, чуть выше капота
+    K = C['cabin']
+    y0 = K['yb'][0] if isinstance(K['yb'], (list, tuple)) else K['yb']
+    y1 = K['yr'][0] if isinstance(K['yr'], (list, tuple)) else K['yr']
+    t = 0.05
+    while t < 0.4 and lerp(y0, y1, t) < at(C['body'], min(C['body'][0][0], lerp(K['bot'][0], K['top'][0], t)))[2] + 0.055:
+        t += 0.01
+    lean = math.atan2(K['bot'][0] - K['top'][0], y1 - y0)
+    for x in (0.3, -0.3):
+        body.box((x, lerp(y0, y1, t), lerp(K['bot'][0], K['top'][0], t) + 0.012), (0.5, 0.022, 0.012), 'line', rx=-lean)
+        body.box((x + 0.2, lerp(y0, y1, t) - 0.03, lerp(K['bot'][0], K['top'][0], t) + 0.02), (0.03, 0.05, 0.02), 'line', rx=-lean)
     w = wheel(R, W, C['rim'])
     far = Part()
     hull(far, C, True)

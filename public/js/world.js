@@ -194,6 +194,7 @@ export class World {
     for (const m of near) m.receiveShadow = true;
     this.group.add(...near, this.mountains(), this.sky(), this.clouds());
     if (this.lake.r > 1) this.group.add(this.water());
+    this.group.add((this.sky2 = this.balloons()));
     // «запечённые» тени деревьев и домов: лежат на дороге, в реальном времени не считаются
     const sh = this.shade.mesh(
       new THREE.MeshBasicMaterial({
@@ -207,6 +208,24 @@ export class World {
     this.group.add(sh);
     scene.add(this.group);
     this.chunks = this.shade = null;
+  }
+  // каждый кадр: волны и блики на воде, шары плавают в небе
+  update(dt) {
+    this.t = (this.t || 0) + dt;
+    if (this.waves) this.waves.value = this.t;
+    this.sky2.position.y = Math.sin(this.t * 0.35) * 5;
+    this.sky2.updateMatrix();
+  }
+  balloons() {
+    const b = new Builder(), r = this.rnd, { cx, cz, N } = this.track, sets = [[0xe0262e, 0xf7f4ec], [0xffc61a, 0x2464e0], [0x12b5bd, 0xf7f4ec], [0xf08a1c, 0x7c2f7a], [0x2fa84f, 0xffc61a]];
+    for (let k = 0; k < 7; k++) {
+      const p = this.v(Math.floor((k / 7) * N), (r() > 0.5 ? 1 : -1) * (70 + r() * 90)), y = p[1] + 48 + r() * 55, R = 8 + r() * 5, [a, c] = sets[k % 5];
+      const f = (x, h, z) => [p[0] + x, y + h, p[2] + z];
+      b.lathe(f, 12, [[R * 0.22, -R * 1.25], [R * 0.6, -R * 0.75], [R * 0.95, -R * 0.1], [R, R * 0.35], [R * 0.78, R * 0.85], [R * 0.35, R * 1.12], [0, R * 1.18]], (j, i) => (i % 2 ? a : c));
+      b.box(f, -1.1, 1.1, -R * 1.25 - 4.4, -R * 1.25 - 2.6, -1.1, 1.1, 0x8a5c30, 0x5d4030);
+      for (const x of [-1, 1]) for (const z of [-1, 1]) b.box(f, x - 0.05, x + 0.05, -R * 1.25 - 2.6, -R * 1.25, z - 0.05, z + 0.05, 0x5d4030);
+    }
+    return b.mesh(this.mat);
   }
   // смена карты: убираем мир и освобождаем память видеокарты
   dispose() {
@@ -998,7 +1017,19 @@ export class World {
         b.tri(p(j, i), p(j + 1, i + 1), p(j + 1, i), c(0));
         if (j) b.tri(p(j, i), p(j, i + 1), p(j + 1, i + 1), c(1));
       }
-    return b.mesh(this.mat);
+    // волны качают поверхность, солнце даёт бегущие блики
+    const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+    this.waves = { value: 0 };
+    mat.onBeforeCompile = (h) => {
+      h.uniforms.uT = this.waves;
+      h.vertexShader = h.vertexShader.replace('#include <common>', '#include <common>\nuniform float uT;\nvarying vec2 vW;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = position.xz;\ntransformed.y += sin(position.x * 0.05 + uT * 1.1) * 0.35 + cos(position.z * 0.07 - uT * 0.9) * 0.3;');
+      h.fragmentShader = h.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uT;\nvarying vec2 vW;')
+        .replace('#include <opaque_fragment>', `float a = sin(vW.x * 0.42 + uT * 1.3 + sin(vW.y * 0.23 - uT) * 1.7) * sin(vW.y * 0.37 - uT * 1.1 + sin(vW.x * 0.19 + uT * 0.7) * 1.9);
+          outgoingLight += vec3(1.0, 0.98, 0.9) * smoothstep(0.86, 0.98, a) * 0.55 + vec3(0.1, 0.22, 0.24) * smoothstep(0.2, 0.9, a) * 0.35;
+          #include <opaque_fragment>`);
+    };
+    return b.mesh(mat);
   }
 
   // ---------- кольцо гор; главная вершина видна почти со всей трассы ----------

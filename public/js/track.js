@@ -198,16 +198,22 @@ export class Track {
   }
 
 
-  // высота трамплина под точкой трассы (0 — ровная дорога)
-  rampAt(i, along, off) {
+  // Трамплин рядом с точкой: r — сам трамплин, s — сколько метров от его начала, d — насколько в стороне от его середины
+  rampNear(i, along, off, before = 0, after = 0, side = 0) {
     for (const r of this.ramps) {
       const s = (i - r.i) * this.seg + along;
-      if (s <= 0 || s >= r.len) continue;
-      const side = r.w / 2 - Math.abs(off - r.off);
-      if (side <= 0) continue;
-      return r.h * (s / r.len) ** 1.25 * Math.min(1, side / 0.5);
+      if (s > -before && s < r.len + after && Math.abs(off - r.off) < r.w / 2 + side) return { r, s, d: off - r.off };
     }
-    return 0;
+    return null;
+  }
+  // высота его поверхности; за краем продолжаем наклон — пока задние колёса ещё на трамплине
+  rampH(r, s) {
+    if (s <= 0) return 0;
+    return s <= r.len ? r.h * (s / r.len) ** 1.25 : r.h * (1 + (1.25 * (s - r.len)) / r.len);
+  }
+  rampAt(i, along, off) {
+    const n = this.rampNear(i, along, off);
+    return n ? this.rampH(n.r, n.s) : 0;
   }
   // под землёй ли эта точка трассы
   under(i) {

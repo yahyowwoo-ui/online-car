@@ -3,7 +3,7 @@ import { Track, MAPS, MAP_IDS, useRoad, WALL, ROAD_HALF, CURB_W, smoothstep } fr
 import { World, THEMES } from './world.js';
 import { GEARS, carContact, CAR_STATS, PLAIN } from './drive.js';
 import {
-  createCar, modelsLoaded, animateCar, setCarDetail, makeLabel, disposeCar, CarPhysics, rideHeight, pieceOf, PARTS, WHEEL_BIT, BOOM, MAX_SPEED, CAR_MODELS, loadCarModels,
+  createCar, modelsLoaded, animateCar, setCarDetail, makeLabel, disposeCar, CarPhysics, rideHeight, seat, flightPitch, pieceOf, PARTS, WHEEL_BIT, BOOM, MAX_SPEED, CAR_MODELS, loadCarModels,
   PAINTS, POLICE_MODELS, CAR_SPECS, DEFAULT_MODEL, DEFAULT_PAINT, paintHex,
 } from './car.js';
 import { cleanPlate, randomPlate, cleanFlag, drawPlate, REGIONS } from './plates.js';
@@ -1702,6 +1702,11 @@ setInterval(() => goAt && phase === 'lobby' && lobbyHint(), 250);
 // ================= Игровой цикл =================
 const NO_INPUT = { handbrake: true };
 const PHYS_DT = 1 / 120;
+function rampFire(x, y, z, yaw) {
+  const s = Math.cos(yaw) * 3, c = -Math.sin(yaw) * 3;
+  for (const e of [-1, 1]) for (let k = 0; k < 7; k++) fire.emit(x + s * e, y - 0.6 + k * 0.5, z + c * e, 0, 0, 1, 0.75);
+}
+let wasAir = false, sprayAcc = 0;
 let physAcc = 0, airT = 0, paidFor = 0;
 const tmpV = new THREE.Vector3();
 
@@ -1730,6 +1735,21 @@ function updateLocal(dt, now) {
     hurt(phys.wallHit, dx / d, dz / d);
   }
   updateDamage(dt);
+  // оторвались от трамплина: огонь с двух сторон
+  if (phys.ride.air > 0 && !wasAir && phys.ride.vy > 2) rampFire(phys.pos.x, phys.pos.y, phys.pos.z, phys.yaw);
+  wasAir = phys.ride.air > 0;
+  const dark = track.under(phys.proj.i)?.dark;
+  myCar.beams.visible = !!dark && dmg.boomT <= 0;
+  // на снегу из-под колёс летит снежная пыль, на полосе нитро — голубые искры
+  if (track.id === 'snow' && !dark && phys.ride.air <= 0 && Math.abs(phys.fwd) > 14) {
+    sprayAcc += dt * Math.min(16, Math.abs(phys.fwd) * 0.3);
+    while (sprayAcc >= 1) {
+      sprayAcc -= 1;
+      const s = Math.random() > 0.5 ? 0.9 : -0.9, h = phys.yaw;
+      smoke.emit(phys.pos.x - Math.sin(h) * 1.7 + Math.cos(h) * s, phys.pos.y, phys.pos.z - Math.cos(h) * 1.7 - Math.sin(h) * s, phys.vx * 0.7, phys.vz * 0.7, 0xffffff);
+    }
+  }
+  if (track.padAt(phys.proj.i, phys.proj.along, phys.proj.off) && phys.ride.air <= 0) sparks.emit(phys.pos.x, phys.pos.y - 0.3, phys.pos.z, phys.vx, phys.vz, 1);
   // приземлились после прыжка
   if (land > 3 && airT > 0.25) {
     const m = Math.round(airT * Math.hypot(phys.vx, phys.vz));
@@ -2097,24 +2117,26 @@ function updateRemotes(dt, now) {
     s.r = r.yaw;
     const pr = track.project(s.x, s.z, r.hint);
     r.hint = pr.i;
-    const slope = -Math.atan(pr.slope * (Math.sin(s.r) * pr.t.x + Math.cos(s.r) * pr.t.z));
-    const jump = r.ride && (r.ride.air > 0 || r.ride.ramp > 0) ? -Math.atan2(r.ride.vy, Math.max(10, Math.abs(s.s))) : slope;
-    const pitch = (r.pitch = (r.pitch ?? slope) + (jump - (r.pitch ?? slope)) * Math.min(1, dt * 9));
+    r.ride ??= {};
+    const st = seat(track, s.x, s.z, s.r, r.hint, pr);
+    rideHeight(r.ride, st.ground + st.ramp, st.ramp, Math.min(dt, 0.05));
+    const fly = r.ride.air > 0, tilt = fly ? -Math.atan2(r.ride.vy, Math.max(10, Math.abs(s.s))) : st.pitch;
+    const pitch = (r.pitch = (r.pitch ?? tilt) + (tilt - (r.pitch ?? tilt)) * (fly ? Math.min(1, dt * 5) : st.ramp > 0 ? 1 : Math.min(1, dt * 25)));
+    if (fly) r.pitch = flightPitch(r.pitch, r.ride.y - st.ground);
     r.bx = (r.bx || 0) * Math.exp(-dt * 4);
     r.bz = (r.bz || 0) * Math.exp(-dt * 4);
-    // высота — с дороги прямо под машиной: колёса не уходят в землю и не висят
-    s.y = pr.y - 0.3 * smoothstep(ROAD_HALF + CURB_W, ROAD_HALF + CURB_W + 1.5, Math.abs(pr.off));
-    const ramp = track.rampAt(pr.i, pr.along, pr.off);
-    r.ride ??= {};
-    rideHeight(r.ride, s.y + ramp, ramp, Math.min(dt, 0.05));
-    r.ground = s.y;
+    // высота — с дороги прямо под колёсами: машина не уходит в землю и не висит
+    r.ground = st.ground;
     s.y = r.ride.y;
     r.car.group.position.set(s.x + r.bx, s.y, s.z + r.bz);
-    r.car.group.rotation.set(pitch, s.r, 0, 'YXZ');
+    r.car.group.rotation.set(fly ? r.pitch : pitch, s.r, 0, 'YXZ');
     const camD = Math.hypot(s.x - camera.position.x, s.z - camera.position.z);
     setCarDetail(r.car, camD * (highQuality ? 1 : 2.2));
     if (r.car.tag) r.car.tag.visible = camD > 11 && camD < 140; // вплотную ник закрывал бы полэкрана
     animateCar(r.car, dt, s.s, 0, !!s.n, !!s.b);
+    r.car.beams.visible = camD < 90 && !!track.under(pr.i)?.dark;
+    if (fly && !r.wasFly && r.ride.vy > 2 && camD < 90) rampFire(s.x, s.y, s.z, s.r);
+    r.wasFly = fly;
     if (r.botLost && now > r.fixAt) r.botLost = 0;
     const lost = last.d || r.botLost || 0;
     if (lost !== r.car.lost) applyLost(r.car, lost, s.x, s.y, s.z, r.vx, r.vz);
@@ -2175,7 +2197,14 @@ function updateCamera(dt) {
       tmpV.x -= pc.s.x * k;
       tmpV.z -= pc.s.z * k;
     }
-    tmpV.y = Math.max(tmpV.y, pc.y + 1.2);
+    // и не проходит сквозь стену развилки
+    const half = track.splitAt(pc.i), side = Math.sign(phys.proj?.off) || 1;
+    if (half > 0 && pc.off * side < half + 0.6) {
+      const k = side * (half + 0.6) - pc.off;
+      tmpV.x += pc.s.x * k;
+      tmpV.z += pc.s.z * k;
+    }
+    tmpV.y = Math.max(tmpV.y, pc.y + track.rampAt(pc.i, pc.along, pc.off) + 1.2);
     camera.position.lerp(tmpV, 1 - Math.exp(-dt * 17));
     const lx = Math.sin(phys.yaw + slide * 0.5), lz = Math.cos(phys.yaw + slide * 0.5);
     camera.lookAt(p.x + lx * 5, p.y + 1.1, p.z + lz * 5);
@@ -2306,6 +2335,7 @@ function frame() {
   smoke.update(dt * ts);
   sparks.update(dt * ts);
   debris.update(dt * ts);
+  world.update(dt * ts);
   air.pts.visible = !!air.cfg && !(joined && phys.proj && track.under(phys.proj.i)); // под землёй ни снега, ни листьев
   air.update(dt * ts, camera.position, !highQuality);
   fire.update(dt * ts);

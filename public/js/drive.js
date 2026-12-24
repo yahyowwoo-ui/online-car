@@ -15,11 +15,11 @@ export const GEARS = [0, 13, 24, 36, 48, 59, 90];
 
 // ---------- касание двух машин ----------
 // Машина — капсула: отрезок вдоль кузова с радиусом. Борта гладкие, поэтому машины скользят друг вдоль друга, а не цепляются.
-const HALF = 1.2, RADIUS = 1.02;
+const HALF = 1.34, RADIUS = 1.02;
 // a, b: { x, z, yaw }. Возвращает глубину касания и направление (nx, nz) от b к a, либо null
 export function carContact(a, b) {
   const dx = a.x - b.x, dz = a.z - b.z;
-  if (dx * dx + dz * dz > 21) return null;
+  if (dx * dx + dz * dz > 24) return null;
   const ux = Math.sin(a.yaw), uz = Math.cos(a.yaw), wx = Math.sin(b.yaw), wz = Math.cos(b.yaw);
   const lim = (t) => Math.min(HALF, Math.max(-HALF, t));
   let best = null;

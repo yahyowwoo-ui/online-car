@@ -50,8 +50,26 @@ const charMat = new THREE.MeshLambertMaterial({ vertexColors: true, color: 0x3a3
 const brakeMat = new THREE.MeshBasicMaterial({ color: 0xff2a1c });
 const flameMat = new THREE.MeshBasicMaterial({ color: 0xffb52e });
 const unitBox = new THREE.BoxGeometry(1, 1, 1);
+// свет фар на дороге: веер, который тает вдаль и по краям; виден в тёмных тоннелях
+const beamMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: -0.5, polygonOffsetUnits: -2 });
+const beamGeo = (() => {
+  const g = new THREE.BufferGeometry(), p = [], c = [], rows = [[2.3, 0.4, 0.1], [6, 1.6, 0.42], [14, 3.2, 0.24], [27, 5.4, 0]];
+  for (const s of [-0.62, 0.62])
+    for (let i = 0; i < rows.length - 1; i++) {
+      const [z0, w0, k0] = rows[i], [z1, w1, k1] = rows[i + 1];
+      for (const e of [-1, 1]) {
+        const q = [[s, z0, k0], [s + e * w0, z0, 0], [s + e * w1, z1, 0], [s, z0, k0], [s + e * w1, z1, 0], [s, z1, k1]];
+        if (e > 0) q.reverse();
+        for (const [x, z, k] of q) p.push(x, 0.07, z), c.push(k, k * 0.93, k * 0.72);
+      }
+    }
+  g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3));
+  return g;
+})();
+beamMat.side = THREE.DoubleSide;
 const flameGeo = new THREE.ConeGeometry(0.15, 0.95, 5).rotateX(-Math.PI / 2).translate(0, 0, -0.45);
-const SHARED = new Set([carMat, charMat, brakeMat, flameMat, unitBox, flameGeo, ...PLATE_SHARED]);
+const SHARED = new Set([carMat, charMat, brakeMat, flameMat, beamMat, beamGeo, unitBox, flameGeo, ...PLATE_SHARED]);
 
 const models = {}; // id → { body, wheel, far, R, wheels, size }
 let loaded = 0;
@@ -201,8 +219,11 @@ export function createCar(color, model, look = {}) {
     return f;
   });
   body.add(brake, ...flames);
+  const beams = mk(beamGeo, beamMat, false);
+  beams.visible = false;
+  group.add(beams);
 
-  const car = { group, body, shell, far, detail, wheels, brake, flames, wheelR: M.R, hubs: M.wheels, spin: 0, steerA: 0, model: id, lost: 0, paint: () => paint };
+  const car = { group, body, shell, far, detail, wheels, brake, flames, beams, wheelR: M.R, hubs: M.wheels, spin: 0, steerA: 0, model: id, lost: 0, paint: () => paint };
   car.setLost = (mask) => {
     if (mask === car.lost) return;
     car.lost = mask;
@@ -414,6 +435,32 @@ export function rideHeight(o, ground, ramp, dt) {
   o.ramp = ramp;
   return land;
 }
+
+// Как машина стоит на дороге: высота и наклон — по передним и задним колёсам, поэтому они не проваливаются в трамплин
+const AXLE = 1.4;
+export function seat(track, x, z, yaw, hint, pr) {
+  const sn = Math.sin(yaw), cs = Math.cos(yaw);
+  const low = (p) => p.y - 0.3 * smoothstep(ROAD_HALF + CURB_W, ROAD_HALF + CURB_W + 1.5, Math.abs(p.off));
+  const F = track.project(x + sn * AXLE, z + cs * AXLE, hint), B = track.project(x - sn * AXLE, z - cs * AXLE, hint);
+  let hf = low(F), hb = low(B), ramp = 0;
+  const n = track.rampNear(pr.i, pr.along, pr.off, AXLE, AXLE);
+  if (n) {
+    const at = (p) => (p.i - n.r.i) * track.seg + p.along, a = at(F), b = at(B);
+    if (Math.min(a, b) < n.r.len) {
+      const up = track.rampH(n.r, a), dn = track.rampH(n.r, b);
+      hf += up;
+      hb += dn;
+      ramp = (up + dn) / 2;
+    }
+  }
+  return { ground: (hf + hb) / 2 - ramp, ramp, pitch: -Math.atan2(hf - hb, AXLE * 2) };
+}
+
+// у самой земли нос не опускаем ниже колёс
+export const flightPitch = (p, h) => {
+  const lim = Math.asin(Math.min(0.5, Math.max(0, h / AXLE)));
+  return Math.max(-lim, Math.min(lim, p));
+};
 
 export class CarPhysics {
   constructor() {
@@ -652,26 +699,7 @@ export class CarPhysics {
     }
 
     // нос и корма: машина длинная, её нельзя считать точкой
-    for (const k of [1.6, -1.6]) {
-      const ex = this.pos.x + Math.sin(this.yaw) * k, ez = this.pos.z + Math.cos(this.yaw) * k;
-      const pe = track.project(ex, ez, this.hint);
-      const lim2 = WALL - 0.55;
-      if (Math.abs(pe.off) <= lim2) continue;
-      const sgn = Math.sign(pe.off);
-      const nx = pe.s.x * sgn, nz = pe.s.z * sgn;
-      const push = Math.abs(pe.off) - lim2;
-      this.pos.x -= nx * push;
-      this.pos.z -= nz * push;
-      const vn = this.vx * nx + this.vz * nz;
-      if (vn > 0) {
-        // скользим вдоль стены, а не прилипаем: гасим только нормальную составляющую
-        this.vx -= nx * vn * 1.2;
-        this.vz -= nz * vn * 1.2;
-        this.wallHit = Math.max(this.wallHit, vn);
-      }
-      if (!this.scrape) this.scrape = { x: ex + nx * 0.4, z: ez + nz * 0.4, y: pe.y };
-    }
-
+    this.sides(track);
     if (this.wallHit > 3) this.charge = this.miniT = 0; // удар в стену срывает дрифт
     if (this.scrape && this.fwd > 0.5) {
       // трёмся о стену: теряем немного скорости, нос отводит вдоль дороги — машина не прилипает
@@ -683,15 +711,69 @@ export class CarPhysics {
     }
 
     // высота и наклон по рельефу дороги
-    const ramp = track.rampAt(pr.i, pr.along, pr.off);
-    this.ground = pr.y - 0.3 * smoothstep(ROAD_HALF + CURB_W, ROAD_HALF + CURB_W + 1.5, Math.abs(pr.off));
-    this.land = rideHeight(this.ride, this.ground + ramp, ramp, dt);
+    const pr2 = track.project(this.pos.x, this.pos.z, this.hint), st = seat(track, this.pos.x, this.pos.z, this.yaw, this.hint, pr2);
+    this.ground = st.ground;
+    this.land = rideHeight(this.ride, st.ground + st.ramp, st.ramp, dt);
     this.pos.y = this.ride.y;
-    const hdot = Math.sin(this.yaw) * pr.t.x + Math.cos(this.yaw) * pr.t.z;
-    const slope = -Math.atan(pr.slope * hdot);
-    // на трамплине и в полёте нос поднимается и опускается вслед за движением
-    const tilt = ramp > 0 || flying ? -Math.atan2(this.ride.vy, Math.max(10, Math.abs(this.fwd))) : slope;
-    this.pitch += (tilt - this.pitch) * Math.min(1, dt * (ramp > 0 ? 18 : flying ? 5 : 14));
-    this.proj = pr;
+    // на земле нос точно по дороге, в полёте — вслед за движением
+    const air = this.ride.air > 0, tilt = air ? -Math.atan2(this.ride.vy, Math.max(10, Math.abs(this.fwd))) : st.pitch;
+    this.pitch += (tilt - this.pitch) * (air ? Math.min(1, dt * 5) : st.ramp > 0 ? 1 : Math.min(1, dt * 30));
+    if (air) this.pitch = flightPitch(this.pitch, this.pos.y - st.ground);
+    this.proj = pr2;
+  }
+
+  // удар о твёрдое: n — куда нельзя, push — на сколько выйти; скользим вдоль, а не прилипаем
+  block(nx, nz, push, x, y, z) {
+    this.pos.x -= nx * push;
+    this.pos.z -= nz * push;
+    const vn = this.vx * nx + this.vz * nz;
+    if (vn > 0) {
+      this.vx -= nx * vn * 1.2;
+      this.vz -= nz * vn * 1.2;
+      this.wallHit = Math.max(this.wallHit, vn);
+    }
+    this.scrape ||= { x, y, z };
+  }
+  // Твёрдые края по четырём углам кузова: отбойники, стена развилки, бока и задняя стенка трамплинов
+  sides(track) {
+    for (let round = 0; round < 2; round++) {
+      const sn = Math.sin(this.yaw), cs = Math.cos(this.yaw), me = track.project(this.pos.x, this.pos.z, this.hint), sg = Math.sign(me.off) || 1;
+      let wall = null, mid = null;
+      for (const a of [2.32, -2.32])
+        for (const b of [0.97, -0.97]) {
+          const x = this.pos.x + sn * a + cs * b, z = this.pos.z + cs * a - sn * b, p = track.project(x, z, this.hint);
+          const over = Math.abs(p.off) - (WALL - 0.08);
+          if (over > 0 && (!wall || over > wall.over)) wall = { over, p, x, z };
+          const half = track.splitAt(p.i), into = half + 0.06 - sg * p.off;
+          if (half > 0 && into > 0 && (!mid || into > mid.over)) mid = { over: into, p, x, z };
+        }
+      if (wall) {
+        const s = Math.sign(wall.p.off);
+        this.block(wall.p.s.x * s, wall.p.s.z * s, wall.over, wall.x, wall.p.y, wall.z);
+      }
+      if (mid) this.block(-mid.p.s.x * sg, -mid.p.s.z * sg, Math.min(mid.over, 0.6), mid.x, mid.p.y, mid.z);
+      if (!wall && !mid) break;
+    }
+    if (this.ride.air > 0) return;
+    const p = track.project(this.pos.x, this.pos.z, this.hint), n = track.rampNear(p.i, p.along, p.off, 2.3, 2.4, 1.05);
+    if (!n) return;
+    const { r, s, d } = n, onIt = this.ride.ramp > 0.02, edge = r.w / 2;
+    // самое высокое место трамплина под кузовом
+    const h = track.rampH(r, Math.min(r.len, s + 2.3)), k = Math.sign(d) || 1;
+    if (!onIt && s > r.len - 0.5 && Math.abs(d) < edge + 0.9) {
+      // подъехали с обратной стороны — там стенка
+      const push = r.len + 2.4 - s;
+      if (push > 0) this.block(-p.t.x, -p.t.z, Math.min(push, 0.8), this.pos.x, p.y, this.pos.z);
+    } else if (h > 0.1 && s < r.len + 2) {
+      if (Math.abs(d) > edge - (onIt ? 0 : 0.3)) {
+        const push = edge + 1.05 - Math.abs(d);
+        if (push > 0) this.block(-p.s.x * k, -p.s.z * k, push, this.pos.x - p.s.x * k, p.y, this.pos.z - p.s.z * k);
+      } else if (Math.abs(d) > edge - 0.98) {
+        // едем по краю — колёса держим на трамплине
+        const push = Math.abs(d) - (edge - 0.98);
+        this.pos.x -= p.s.x * k * push;
+        this.pos.z -= p.s.z * k * push;
+      }
+    }
   }
 }

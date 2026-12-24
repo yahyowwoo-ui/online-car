@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { Track, MAPS, MAP_IDS, useRoad } from './track.js';
 import { World, THEMES } from './world.js';
+import { OpenTrack } from './open.js';
+import { OpenWorld } from './openworld.js';
+import { Free } from './free.js';
 import { GEARS, carContact, CAR_STATS, PLAIN } from './drive.js';
 import {
   createCar, modelsLoaded, animateCar, setCarDetail, makeLabel, disposeCar, CarPhysics, rideHeight, seat, flightPitch, pieceOf, PARTS, WHEEL_BIT, BOOM, MAX_SPEED, CAR_MODELS, loadCarModels, hasModel,
@@ -12,7 +15,7 @@ import { cleanPlate, randomPlate, cleanFlag, drawPlate, REGIONS } from './plates
 import { Net } from './net.js';
 import { Hud, fmtTime } from './hud.js';
 import { EngineAudio } from './audio.js';
-import { Smoke, SkidMarks, Sparks, SpeedLines, SpeedBlur, ContactShadows, Confetti, Debris, Fire, Air } from './effects.js';
+import { Smoke, SkidMarks, Sparks, SpeedLines, SpeedBlur, ContactShadows, Confetti, Debris, Fire, Air, Rain } from './effects.js';
 import { Chase } from './chase.js';
 
 const $ = (id) => document.getElementById(id);
@@ -47,7 +50,17 @@ const hemi = new THREE.HemisphereLight(0xdcecff, 0xb0ab94, 1.8);
 scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff0d2, 2.8);
 sun.castShadow = true;
-const SHADOW_R = 34;
+const SUN0 = sunDir.clone();
+let SHADOW_R = 34;
+function shadowSize(r) {
+  SHADOW_R = r;
+  Object.assign(sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r });
+  sun.shadow.camera.updateProjectionMatrix();
+}
+// ближний свет: настоящий прожектор только в открытом мире (на трассах всегда день)
+const headLamp = new THREE.SpotLight(0xfff1d6, 0, 110, 0.5, 0.85, 0.55);
+headLamp.visible = false;
+scene.add(headLamp, headLamp.target);
 let SHADOW_PX = 1024;
 sun.shadow.mapSize.set(SHADOW_PX, SHADOW_PX);
 Object.assign(sun.shadow.camera, { left: -SHADOW_R, right: SHADOW_R, top: SHADOW_R, bottom: -SHADOW_R, near: 1, far: 260 });
@@ -92,9 +105,12 @@ addEventListener('resize', onResize);
 
 // ================= Мир =================
 let mapPick = MAPS[localStorage.getItem('nr_map')] ? localStorage.getItem('nr_map') : 'day'; // карта для офлайна и своей комнаты
+const isMap = (id) => id === 'bay' || !!MAPS[id];
+const makeTrack = (id) => (id === 'bay' ? new OpenTrack() : new Track(id));
+const makeWorld = (t) => (t.free ? new OpenWorld(t, scene, sunDir) : new World(t, scene, sunDir));
 let track = new Track(mapPick);
 useRoad(track);
-let world = new World(track, scene, sunDir);
+let world = makeWorld(track);
 function applyTheme() {
   const t = THEMES[track.id];
   scene.fog.color.set(t.fog);
@@ -111,7 +127,8 @@ function applyTheme() {
 const studio = new Studio(scene), envs = new Map();
 let studioOn = false;
 function updateEnv() {
-  const id = studioOn ? 'studio' : track.id;
+  // в открытом мире небо меняется — отражения обновляем каждый игровой час
+  const id = studioOn ? 'studio' : track.free ? 'bay' + Math.floor((free.hour || 12) * 1.5) + (free.rain > 0.4 ? 'r' : '') : track.id;
   if (!envs.has(id)) {
     const s = studioOn ? null : world.sky(), t = THEMES[track.id];
     s?.position.set(0, 0, 0);
@@ -134,15 +151,23 @@ function setStudio(on) {
   updateEnv();
   if (previewCar) showPreview();
 }
+const rain = new Rain(scene);
 const air = new Air(scene); // снег и листья
 applyTheme();
 // Смена карты: старый мир убираем, новый строим на его месте
 function setMap(id) {
-  if (!MAPS[id] || id === track.id) return;
+  if (!isMap(id) || id === track.id) return;
+  free.stop();
+  for (const [k, t] of envs) if (k.startsWith('bay')) (t.dispose(), envs.delete(k));
   world.dispose();
-  track = new Track(id);
+  sunDir.copy(SUN0);
+  setSunAxes();
+  track = makeTrack(id);
   useRoad(track);
-  world = new World(track, scene, sunDir);
+  world = makeWorld(track);
+  headLamp.visible = !!track.free;
+  rain.mesh.visible = false;
+  shadowSize(track.free ? 62 : 34);
   world.setDetail(highQuality);
   world.group.visible = !studioOn;
   if (!studioOn) applyTheme(), updateEnv();
@@ -318,11 +343,16 @@ addEventListener('keydown', (e) => {
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
   if (e.repeat || !joined) return;
   if (e.code === 'Enter' && chase.active && !chase.online && chase.state === 'done') chase.restart();
+  if (e.code === 'Escape' && free.view) return free.showMap(false);
+  if (e.code === 'Escape' && shopOpen) return closeShop();
   if (e.code === 'Escape') openSettings($('settings').classList.contains('hidden')); // выход — кнопкой, чтобы не потерять гонку случайно
   if (e.code === 'KeyR') respawn();
   if (e.code === 'KeyC') nextCam();
   if (e.code === 'KeyF') toggleFullscreen();
-  if (e.code === 'KeyM') hud.message(engine.toggleMute() ? 'Звук выключен' : 'Звук включён', 1500);
+  if (e.code === 'KeyE' && free.on) free.use();
+  if (e.code === 'KeyH') hud.message(['Фары: сами', 'Фары включены', 'Фары выключены'][(lampMode = (lampMode + 1) % 3)], 1300);
+  if (e.code === 'KeyM' && free.on) free.showMap($('worldMap').classList.contains('hidden'));
+  else if (e.code === 'KeyM') hud.message(engine.toggleMute() ? 'Звук выключен' : 'Звук включён', 1500);
   if (e.code === 'KeyQ') {
     setQuality(quality === 'low' ? 'high' : 'low');
     hud.message(quality !== 'low' ? 'Графика: высокая' : 'Графика: низкая (быстрее)', 1500);
@@ -706,8 +736,17 @@ function updateDamage(dt) {
 }
 
 // Возврат на трассу: не во время отсчёта, и не в чужую машину (ищем свободное место назад по трассе)
+function respawnAt(x, z, text) {
+  const g = track.roadPose(x, z, phys.yaw), nitro = phys.nitro;
+  phys.reset(g.pos, g.yaw);
+  phys.nitro = nitro;
+  camYaw = g.yaw;
+  driftPts = 0;
+  if (text) hud.message(text, 1800);
+}
 function respawn() {
   if ((racing && serverNow() < startAt) || dmg.boomT > 0) return;
+  if (track.free) return free.locked || respawnAt(phys.pos.x, phys.pos.z);
   const pr = phys.proj || track.project(phys.pos.x, phys.pos.z);
   const N = track.N;
   let i = pr.i;
@@ -756,6 +795,7 @@ const lookOf = (id) => ({ ...myLook, tune: tunes[id] || {} });
 // --- экраны: главный → друзья / гараж ---
 let menuScreen = 'home';
 function showScreen(n) {
+  if (shopOpen && n === 'home') return closeShop();
   menuScreen = n;
   for (const s of document.querySelectorAll('#menu .screen')) s.hidden = s.dataset.screen !== n;
   if (n === 'friends') {
@@ -765,6 +805,74 @@ function showScreen(n) {
   if (previewCar) showPreview();
 }
 for (const b of document.querySelectorAll('#menu .back')) b.onclick = () => showScreen('home');
+// ---------- открытый мир ----------
+let shopOpen = false, lampMode = 0;
+const free = new Free({
+  scene, hud, phys, addCoins, coins: () => coins, now: () => serverNow(), openShop, inShop: () => shopOpen, respawnAt,
+  drift: () => driftPts, camera: (yaw) => (camYaw = yaw),
+  cars: () => [...[...remotes.values()].filter((r) => r.shown).map((r) => ({ x: r.x, z: r.z, color: r.color, name: r.name })), { me: true, x: phys.pos.x, z: phys.pos.z, yaw: phys.yaw }],
+});
+function startFree() {
+  free.start(track, world);
+  hud.message('Свободная езда. Карта — клавиша M или мини-карта', 4500);
+}
+let moodT = 0;
+function freeMood(live) {
+  free.world = world;
+  const L = free.mood(live ? serverNow() : Date.now(), studioOn);
+  if (studioOn) return;
+  sun.color.copy(L.sun);
+  sun.intensity = L.power;
+  hemi.color.copy(L.sky);
+  hemi.groundColor.copy(L.ground);
+  hemi.intensity = L.hemi;
+  scene.fog.color.copy(L.fog);
+  scene.fog.near = L.near;
+  scene.fog.far = L.far;
+  track.grip = 1 - 0.14 * free.rain; // мокрый асфальт скользит
+  if (++moodT % 30 === 0 || moodT === 1) {
+    // тени и отражения не дёргаем каждый кадр
+    sunDir.copy(free.sun);
+    setSunAxes();
+    updateEnv();
+  }
+}
+// тюнинг прямо в гараже на карте
+function openShop() {
+  shopOpen = true;
+  repair();
+  phys.vx = phys.vz = 0;
+  Object.assign(garageView, { yaw: 0.75, pitch: 0.2, dist: 6.4, idle: 0, want: null });
+  $('menu').classList.remove('hidden');
+  document.body.classList.add('shop');
+  showScreen('garage');
+  $('garTab').querySelector('[data-v=tune]').click();
+  hud.message('Машина отремонтирована', 1800);
+}
+function closeShop(quiet) {
+  shopOpen = false;
+  document.body.classList.remove('shop');
+  $('menu').classList.add('hidden');
+  if (!quiet) for (const s of document.querySelectorAll('#menu .screen')) s.hidden = s.dataset.screen !== 'home';
+  menuScreen = 'home';
+  phys.spec = specOf(myModel);
+  camYaw = phys.yaw;
+  if (free.on) free.coinsText();
+  if (!quiet) net.send({ type: 'look', model: myModel, color: myColor, look: lookOf(myModel) });
+}
+// выбрали другую машину или флаг, не выходя из гаража
+function shopCar() {
+  if (!myCar) return;
+  buildMyCar();
+  $('carName').textContent = $('garageCar').textContent = CAR_MODELS[myModel];
+  $('carSpec').textContent = CAR_SPECS[myModel] || '';
+  renderStats();
+  updatePaintName();
+  markCar();
+  renderTune();
+}
+$('worldBtn').onclick = () => needName() || enter('FREE', 'race', false);
+$('minimap').addEventListener('click', () => free.on && free.showMap(true));
 $('friendsBtn').onclick = () => showScreen('friends');
 $('offlineBtn').onclick = () => needName() || showScreen('maps');
 $('soloGo').onclick = () => {
@@ -860,10 +968,17 @@ function roomTab(v) {
   $('roomForm').hidden = $('friendsGo').hidden = v === 'list';
   if (v === 'list') askRooms();
   $('idRow').hidden = !join;
+  $('kindRow').hidden = join;
   $('passInput').placeholder = join ? 'Если есть' : 'Можно без пароля';
   $('friendsGo').textContent = join ? 'Войти' : 'Создать комнату';
   $('roomErr').textContent = '';
 }
+let roomKind = 'race'; // комната друзей: гонки или открытый мир
+$('kindSeg').onclick = (e) => {
+  if (!e.target.dataset.v) return;
+  roomKind = e.target.dataset.v;
+  for (const b of $('kindSeg').children) b.classList.toggle('on', b.dataset.v === roomKind);
+};
 $('roomSeg').onclick = (e) => e.target.dataset.v && roomTab(e.target.dataset.v);
 // список открытых комнат: обновляется сам, пока экран открыт
 let roomsBusy = false;
@@ -892,7 +1007,7 @@ net.on('rooms', (m) => {
       const li = document.createElement('li'), b = document.createElement('button'), id = document.createElement('b'), who = document.createElement('span'), n = document.createElement('i');
       b.type = 'button';
       id.textContent = niceId(r.id);
-      who.textContent = r.host + (r.race ? ' · едут' : '') + (r.lock ? ' · пароль' : '');
+      who.textContent = r.host + (r.free ? ' · открытый мир' : r.race ? ' · едут' : '') + (r.lock ? ' · пароль' : '');
       n.textContent = `${r.n}/${m.max}`;
       b.append(id, n, who);
       b.disabled = r.n >= m.max;
@@ -941,6 +1056,7 @@ for (const [id, p] of Object.entries(PAINTS)) {
     myColor = paintHex(id);
     saveLook();
     for (const s of paintsEl.children) s.classList.toggle('sel', s === b);
+    if (joined && myCar) myCar.setPaint(id);
     if (previewCar && previewCar.setPaint) previewCar.setPaint(id);
     updatePaintName();
   };
@@ -978,6 +1094,7 @@ function readPlate() {
   );
   saveLook();
   drawPlate(plateCanvas, myLook.plate);
+  if (joined && myCar) myCar.setPlate(myLook.plate);
   if (previewCar && previewCar.setPlate) previewCar.setPlate(myLook.plate);
 }
 for (const id of ['plNum', 'plSer', 'plText']) $(id).addEventListener('input', readPlate);
@@ -1013,6 +1130,7 @@ let myModel = CAR_MODELS[localStorage.getItem('nr_model')] ? localStorage.getIte
 let previewCar = null, previewLod = '';
 const COLOR_NAMES = { stock: 'Свой', white: 'Белый', silver: 'Серебро', black: 'Чёрный', gold: 'Золото', bronze: 'Бронза', red: 'Красный', orange: 'Оранжевый', yellow: 'Жёлтый', green: 'Зелёный', blue: 'Синий', cyan: 'Голубой', violet: 'Фиолетовый', pink: 'Розовый' };
 function showPreview() {
+  if (joined) return shopCar();
   if (!modelsLoaded() || !hasModel(myModel)) return; // гараж открыли раньше, чем загрузились машины: покажем их после загрузки
   if (previewCar) {
     scene.remove(previewCar.group);
@@ -1084,6 +1202,7 @@ for (const k of TUNE_KEYS) {
 function setMyTune(t) {
   tunes[myModel] = cleanTune(t);
   localStorage.setItem('nr_tune', JSON.stringify(tunes));
+  if (joined && myCar) myCar.setTune(tunes[myModel]);
   if (previewCar) {
     previewCar.setTune(tunes[myModel]);
     previewLod = ''; // отражение в полу собираем заново
@@ -1189,7 +1308,7 @@ showScreen('home');
 // --- осмотр машины в гараже: перетаскивание и приближение ---
 const garageView = { yaw: 0.7, pitch: 0.16, dist: 6.9, idle: 99, drag: null };
 canvas.addEventListener('pointerdown', (e) => {
-  if (joined) return;
+  if (joined && !shopOpen) return;
   garageView.drag = { x: e.clientX, y: e.clientY, id: e.pointerId };
   canvas.setPointerCapture(e.pointerId);
 });
@@ -1208,7 +1327,7 @@ canvas.addEventListener('pointercancel', endDrag);
 canvas.addEventListener(
   'wheel',
   (e) => {
-    if (joined) return;
+    if (joined && !shopOpen) return;
     e.preventDefault();
     garageView.dist = Math.max(4.2, Math.min(13, garageView.dist * (1 + Math.sign(e.deltaY) * 0.1)));
     garageView.idle = 0;
@@ -1252,13 +1371,19 @@ async function enter(code, mode, quick) {
   try {
     if (!net.open) await net.connect();
   } catch {
+    if (code === 'FREE') {
+      // нет интернета — в открытый мир можно и одному
+      net.use('offline');
+      net.send({ type: 'join', name: myName, color: myColor, model: myModel, look: lookOf(myModel), room: 'FREE' });
+      return;
+    }
     $('menuErr').textContent = 'Нет связи с сервером. Проверь интернет и нажми ещё раз.';
     menuBusy(false);
     return;
   } finally {
     clearInterval(tick);
   }
-  net.send({ type: 'join', name: myName, color: myColor, model: myModel, look: lookOf(myModel), room: code || undefined, map: mapPick, create: !code, pass: roomPass, role: chaseMode });
+  net.send({ type: 'join', name: myName, color: myColor, model: myModel, look: lookOf(myModel), room: code || undefined, map: !code && roomKind === 'free' ? 'bay' : mapPick, create: !code, pass: roomPass, role: chaseMode });
 }
 $('playBtn').onclick = () => (needName() ? 0 : net.canOnline ? enter('MAIN', 'race', true) : $('offlineBtn').onclick());
 $('friendsGo').onclick = () => {
@@ -1374,6 +1499,7 @@ net.on('lobby', (m) => {
   renderLobby();
   renderVote(m.vote);
   tryAutoReady();
+  if (phase === 'free' && joined && !free.on) startFree();
 });
 
 net.on('countdown', (m) => {
@@ -1741,6 +1867,9 @@ function leaveGame() {
     scene.remove(myCar.group);
     myCar = null;
   }
+  free.stop();
+  if (shopOpen) closeShop(true);
+  headLamp.intensity = 0;
   racing = false;
   chase.stop();
   if (ghostCar) ghostCar.group.visible = false;
@@ -1754,19 +1883,20 @@ function leaveGame() {
 }
 
 function syncRemotes(list) {
+  const lookKey = (p) => JSON.stringify([p.model, p.look]);
   const ids = new Set();
   for (const p of list) {
     if (p.id === myId) continue;
     ids.add(p.id);
     let r = remotes.get(p.id);
-    if (r && r.model !== p.model) (removeRemote(p.id), (r = null)); // сел в другую машину
+    if (r && r.lookKey !== lookKey(p)) (removeRemote(p.id), (r = null)); // сел в другую машину
     if (!r) {
       const car = createCar(p.color, p.model, p.look || {});
       car.tag = makeLabel(p.name, p.color);
       car.group.add(car.tag);
       car.group.visible = false;
       scene.add(car.group);
-      r = { car, buf: [], hint: -1, name: p.name, color: p.color, model: p.model, bot: !!p.bot, prog: -1e9, x: 0, z: 0, yaw: 0, shown: false };
+      r = { lookKey: lookKey(p), car, buf: [], hint: -1, name: p.name, color: p.color, model: p.model, bot: !!p.bot, prog: -1e9, x: 0, z: 0, yaw: 0, shown: false };
       remotes.set(p.id, r);
     }
     r.racing = p.racing;
@@ -1834,7 +1964,7 @@ function renderLobby() {
   $('botsBtn').classList.toggle('hidden', !host || lobbyPlayers.length < 2 || game === 'chase');
   lobbyHint();
   const soloBot = chase.active && !chase.online;
-  const lobbyOpen = joined && !racing && phase !== 'results' && phase !== 'vote' && !soloBot;
+  const lobbyOpen = joined && phase !== 'free' && !racing && phase !== 'results' && phase !== 'vote' && !soloBot;
   $('lobbyPanel').classList.toggle('hidden', !lobbyOpen);
   $('lobbyPanel').classList.toggle('room', inRoom);
   document.body.classList.toggle('lobbyOpen', lobbyOpen);
@@ -1865,7 +1995,7 @@ let physAcc = 0, airT = 0, paidFor = 0;
 const tmpV = new THREE.Vector3();
 
 function updateLocal(dt, now) {
-  const locked = (racing && now < startAt) || chase.lockPlayer || dmg.boomT > 0 || phase === 'vote' || document.body.classList.contains('roomOpen');
+  const locked = (racing && now < startAt) || shopOpen || free.locked || !!free.view || chase.lockPlayer || dmg.boomT > 0 || phase === 'vote' || document.body.classList.contains('roomOpen');
   const inp = locked ? NO_INPUT : { ...readInput(), draft: computeDraft() };
   // фиксированный шаг физики: скорость машины не зависит от FPS
   physAcc += dt;
@@ -1893,7 +2023,20 @@ function updateLocal(dt, now) {
   if (phys.ride.air > 0 && !wasAir && phys.ride.vy > 2) rampFire(phys.pos.x, phys.pos.y, phys.pos.z, phys.yaw);
   wasAir = phys.ride.air > 0;
   const dark = track.under(phys.proj.i)?.dark;
-  myCar.beams.visible = !!dark && dmg.boomT <= 0;
+  const lights = track.free ? lampMode !== 2 && (lampMode === 1 || free.night > 0.35 || free.rain > 0.5) : !!dark;
+  myCar.beams.visible = lights && dmg.boomT <= 0;
+  if (track.free) {
+    // прожектор светит туда, куда смотрит нос
+    const sx = Math.sin(phys.yaw), cx = Math.cos(phys.yaw);
+    myCar.beams.scale.setScalar(1e-3); // вместо нарисованного веера — настоящий свет
+    headLamp.intensity = myCar.beams.visible ? 46 : 0;
+    headLamp.position.set(phys.pos.x + sx * 1.9, phys.pos.y + 3.4, phys.pos.z + cx * 1.9);
+    headLamp.target.position.set(phys.pos.x + sx * 30, phys.pos.y - 0.6 - Math.sin(phys.pitch) * 28, phys.pos.z + cx * 30);
+    if (free.on) {
+      if (steps) free.update(dt, now);
+      free.drawArrows(phys.pos);
+    }
+  }
   // на снегу из-под колёс летит снежная пыль, на полосе нитро — голубые искры
   if (track.id === 'snow' && !dark && phys.ride.air <= 0 && Math.abs(phys.fwd) > 14) {
     sprayAcc += dt * Math.min(16, Math.abs(phys.fwd) * 0.3);
@@ -2003,6 +2146,7 @@ function updateLocal(dt, now) {
       hud.message('Дрифт сорван ударом', 1200);
     } else if (driftIdle > 0.7) {
       if (driftPts > 50) {
+        if (track.free) free.drifted(driftPts);
         phys.nitro = Math.min(1, phys.nitro + Math.min(0.35, driftPts / 3000));
       }
       driftPts = 0;
@@ -2047,7 +2191,7 @@ function updateLocal(dt, now) {
 
   // неверное направление
   const dirDot = (hx * phys.proj.t.x + hz * phys.proj.t.z) * phys.fwd;
-  wrongWayT = dirDot < -5 ? wrongWayT + dt : 0;
+  wrongWayT = !track.free && dirDot < -5 ? wrongWayT + dt : 0;
   stuckT = racing && game === 'race' && !finished && now > startAt + 1500 && inp.up && Math.abs(phys.fwd) < 2 ? stuckT + dt : 0;
   if (racing && game === 'race' && !finished && (stuckT > 2 || wrongWayT > 2.5)) {
     stuckT = wrongWayT = 0;
@@ -2290,7 +2434,7 @@ function updateRemotes(dt, now) {
     setCarDetail(r.car, camD * (highQuality ? 1 : 2.2));
     if (r.car.tag) r.car.tag.visible = camD > 11 && camD < 140; // вплотную ник закрывал бы полэкрана
     animateCar(r.car, dt, s.s, 0, !!s.n, !!s.b);
-    r.car.beams.visible = camD < 90 && !!track.under(pr.i)?.dark;
+    r.car.beams.visible = camD < 120 && (track.free ? free.night > 0.35 || free.rain > 0.5 : !!track.under(pr.i)?.dark);
     if (fly && !r.wasFly && r.ride.vy > 2 && camD < 90) rampFire(s.x, s.y, s.z, s.r);
     r.wasFly = fly;
     if (r.botLost && now > r.fixAt) r.botLost = 0;
@@ -2311,8 +2455,37 @@ function updateRemotes(dt, now) {
   }
 }
 
+// дом между камерой и машиной: камеру придвигаем ближе
+function clearView(p) {
+  for (let k = 1; k <= 8; k++) {
+    const u = k / 8, x = p.x + (tmpV.x - p.x) * u, z = p.z + (tmpV.z - p.z) * u;
+    if (track.clear(x, z, 0.35) || track.garageNear(x, z)) continue;
+    const q = Math.max(0.3, u - 0.16);
+    tmpV.x = p.x + (tmpV.x - p.x) * q;
+    tmpV.z = p.z + (tmpV.z - p.z) * q;
+    return;
+  }
+}
 let boostFx = 0, camPull = 0, camRoll = 0, camSpd = 0;
 function updateCamera(dt) {
+  if (shopOpen) {
+    const v = garageView, p = phys.pos;
+    v.idle += dt;
+    if (v.want) {
+      const q = 1 - Math.exp(-dt * 5), d = Math.atan2(Math.sin(v.want.yaw - v.yaw), Math.cos(v.want.yaw - v.yaw));
+      v.yaw += d * q;
+      v.pitch += (v.want.pitch - v.pitch) * q;
+      v.dist += (v.want.dist - v.dist) * q;
+      if (Math.abs(d) < 0.01 || v.drag) v.want = null;
+    } else if (v.idle > 5 && !v.drag) v.yaw += dt * 0.2;
+    const a = phys.yaw + v.yaw, r = Math.min(8, v.dist), hr = Math.cos(v.pitch) * r, box = document.querySelector('#menu .screen:not([hidden])'), wide = innerWidth > innerHeight, pw = box && wide ? box.getBoundingClientRect().right / innerWidth : 0;
+    camera.position.set(p.x + Math.sin(a) * hr, p.y + 0.6 + Math.sin(v.pitch) * r, p.z + Math.cos(a) * hr);
+    if (camera.fov !== 50 || camera.near !== 0.3) (camera.fov = 50), (camera.near = 0.3), camera.updateProjectionMatrix();
+    const side = -pw * Math.tan((camera.fov * Math.PI) / 360) * (innerWidth / innerHeight) * r;
+    camera.lookAt(p.x + Math.cos(a) * side, p.y + 0.6 - (wide ? 0 : r * 0.16), p.z - Math.sin(a) * side);
+    snapShadow(p);
+    return;
+  }
   if (chase.cine) {
     const c = chase.cine;
     tmpV.set(c.pos.x + Math.sin(c.a) * c.r, c.pos.y + 3.2, c.pos.z + Math.cos(c.a) * c.r);
@@ -2348,6 +2521,7 @@ function updateCamera(dt) {
     const dist = (camMode ? 8.4 : 5.5) + sp * 0.9 + camPull, height = (camMode ? 2.9 : 1.9) + sp * 0.12;
     tmpV.set(p.x - Math.sin(camYaw) * dist, p.y + height, p.z - Math.cos(camYaw) * dist);
     // камера не уходит за отбойник и не проваливается под дорогу
+    if (track.free) clearView(p);
     const pc = track.project(tmpV.x, tmpV.z, phys.hint);
     const lim = track.edgeAt(pc.i, pc.off) - 0.8;
     if (Math.abs(pc.off) > lim) {
@@ -2396,9 +2570,13 @@ function updateCamera(dt) {
 }
 
 // Тень следует за машиной шагами в один тексель — края теней не дрожат
-const lz = sunDir.clone().negate();
-const lx = new THREE.Vector3(0, 1, 0).cross(lz).normalize();
-const ly = lz.clone().cross(lx);
+const lz = new THREE.Vector3(), lx = new THREE.Vector3(), ly = new THREE.Vector3();
+function setSunAxes() {
+  lz.copy(sunDir).negate();
+  lx.set(0, 1, 0).cross(lz).normalize();
+  ly.copy(lz).cross(lx);
+}
+setSunAxes();
 const shadowCenter = new THREE.Vector3();
 function snapShadow(p) {
   const texel = (SHADOW_R * 2) / SHADOW_PX;
@@ -2559,8 +2737,13 @@ function frame() {
   smoke.update(dt * ts);
   sparks.update(dt * ts);
   debris.update(dt * ts);
-  world.update(dt * ts);
-  air.pts.visible = !!air.cfg && !studioOn && !(joined && phys.proj && track.under(phys.proj.i)); // под землёй ни снега, ни листьев
+  if (track.free) {
+    const at = joined && myCar ? phys.pos : previewCar ? previewCar.group.position : world.startPos;
+    freeMood(joined);
+    rain.update(dt, camera.position, studioOn || !joined ? 0 : free.rain, joined ? phys.vx : 0, joined ? phys.vz : 0);
+    world.update(dt, at.x, at.z, joined ? phys.vx : 0, joined ? phys.vz : 0);
+  } else world.update(dt * ts);
+  air.pts.visible = !!air.cfg && !track.free && !studioOn && !(joined && phys.proj && track.under(phys.proj.i)); // под землёй ни снега, ни листьев
   air.update(dt * ts, camera.position, !highQuality);
   fire.update(dt * ts);
   confetti.update(dt);
@@ -2580,7 +2763,9 @@ function frame() {
     const bot = chase.mapDot();
     if (bot) cars.push(bot);
     if (myCar) cars.push({ x: phys.pos.x, z: phys.pos.z, color: myColor, me: true, yaw: phys.yaw, name: label(myId, myName) });
-    hud.drawMap(cars);
+    if (free.on) hud.freeMap(() => free.minimap($('minimap'), cars));
+    else hud.drawMap(cars);
+    if (free.view) free.drawMap();
   }
   renderer.render(scene, camera);
   // на низкой графике (и когда «Авто» её включило) размытия нет

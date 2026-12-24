@@ -479,3 +479,38 @@ export class Air {
     a.needsUpdate = true;
   }
 }
+
+// Дождь: тонкие косые штрихи вокруг камеры; на ходу они летят навстречу
+export class Rain {
+  constructor(scene, count = 900, box = 34) {
+    this.box = box;
+    this.n = count;
+    this.seed = Float32Array.from({ length: count * 3 }, () => Math.random() * box);
+    const g = new THREE.BufferGeometry();
+    this.pos = new THREE.BufferAttribute(new Float32Array(count * 6), 3).setUsage(THREE.DynamicDrawUsage);
+    g.setAttribute('position', this.pos);
+    this.mesh = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xc4d6e6, transparent: true, opacity: 0.4, depthWrite: false, fog: false }));
+    this.mesh.frustumCulled = false;
+    this.mesh.visible = false;
+    this.t = 0;
+    scene.add(this.mesh);
+  }
+  update(dt, cam, power, vx, vz) {
+    this.mesh.visible = power > 0.03;
+    if (!this.mesh.visible) return;
+    this.t += dt;
+    const { seed, box, t } = this, h = box / 2, a = this.pos.array, n = Math.floor(this.n * Math.min(1, power * 1.15)), wrap = (v, o) => o + ((((v - o + h) % box) + box) % box) - h;
+    const lx = (2.5 - vx) * 0.022, lz = (1 - vz) * 0.022;
+    for (let i = 0; i < n; i++) {
+      const k = i * 3, q = i * 6, x = wrap(seed[k] + t * 2.5, cam.x), y = wrap(seed[k + 1] - t * 26, cam.y), z = wrap(seed[k + 2] + t, cam.z);
+      a[q] = x;
+      a[q + 1] = y;
+      a[q + 2] = z;
+      a[q + 3] = x - lx;
+      a[q + 4] = y + 0.6;
+      a[q + 5] = z - lz;
+    }
+    this.mesh.geometry.setDrawRange(0, n * 2);
+    this.pos.needsUpdate = true;
+  }
+}

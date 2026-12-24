@@ -57,6 +57,9 @@ export function noiseTexture() {
   return noiseTex;
 }
 
+// ---------- время суток и погода: общие для всех материалов ----------
+// night 0…1 — светятся окна и витрины; wet 0…1 — мокрый асфальт отражает небо
+export const MOOD = { night: { value: 0 }, wet: { value: 0 }, sky: { value: new THREE.Color(0xa9dcf8) } };
 // ---------- земля, дорога, скалы ----------
 export function groundMaterial(sun) {
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
@@ -66,6 +69,9 @@ export function groundMaterial(sun) {
   mat.onBeforeCompile = (s) => {
     s.uniforms.uN = { value: tex };
     s.uniforms.uSun = { value: lit };
+    s.uniforms.uNight = MOOD.night;
+    s.uniforms.uWet = MOOD.wet;
+    s.uniforms.uSkyC = MOOD.sky;
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nattribute float aKind;\nvarying float vKind;\nvarying vec3 vP;\nvarying vec3 vN;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvKind = aKind;\nvP = position;\nvN = normal;');
@@ -73,6 +79,9 @@ export function groundMaterial(sun) {
       .replace('#include <common>', `#include <common>
 uniform sampler2D uN;
 uniform vec2 uSun;
+uniform float uNight, uWet;
+uniform vec3 uSkyC;
+vec3 glow = vec3(0.0);
 varying float vKind;
 varying vec3 vP;
 varying vec3 vN;
@@ -84,6 +93,7 @@ float relief(vec2 uv, float e, vec4 ch) { return dot(texture2D(uN, uv) - texture
   vec2 g = vP.xz;
   vec3 c = diffuseColor.rgb;
   float far = smoothstep(30.0, 190.0, length(vViewPosition));
+  if (k < 0.5) glow = c * smoothstep(1.02, 1.3, max(c.r, max(c.g, c.b))) * uNight * 0.8;
   if (k < 0.5) c *= 0.93 + 0.14 * texture2D(uN, vec2(g.x + g.y, vP.y) * 0.11).a;
   else if (k < 1.5) {
     // асфальт: зерно, заплаты, трещины
@@ -91,6 +101,13 @@ float relief(vec2 uv, float e, vec4 ch) { return dot(texture2D(uN, uv) - texture
     c *= mix(0.8 + 0.48 * grain, 1.06, far) * (0.9 + 0.34 * patchy);
     c *= 1.0 - 0.34 * smoothstep(0.8, 0.9, crack) * (1.0 - far);
     c += relief(g * 0.42, 0.004, vec4(1.0, 0.0, 0.0, 0.0)) * 0.10 * (1.0 - far);
+    if (uWet > 0.01) {
+      // дождь: асфальт темнеет, в низинах лужи с отражением неба
+      vec3 V = normalize(cameraPosition - vP);
+      float pud = smoothstep(0.5, 0.62, texture2D(uN, g * 0.017 + 0.4).a), fr = pow(1.0 - max(V.y, 0.0), 4.0);
+      c *= 1.0 - 0.5 * uWet;
+      glow += uSkyC * uWet * (0.04 + 0.75 * fr) * mix(0.35, 1.0, pud);
+    }
   } else if (k < 2.5) {
     // трава: травинки, сухие и сочные пятна
     float blade = texture2D(uN, g * 0.27).g, tuft = mix(texture2D(uN, g * 0.06).a, texture2D(uN, g * 0.0117 + 0.7).a, smoothstep(90.0, 420.0, length(vViewPosition))), field = texture2D(uN, g * 0.0037).a;
@@ -126,6 +143,8 @@ float relief(vec2 uv, float e, vec4 ch) { return dot(texture2D(uN, uv) - texture
     glass += vec3(0.5, 0.42, 0.3) * step(0.93, rnd) * (1.0 - soft) * 0.5;
     c *= 0.86 + 0.14 * texture2D(uN, vec2(dot(g, T), vP.y) * 0.05).a;
     c = mix(c, glass, win * 0.94);
+    float lit = step(0.56, fract(rnd * 7.31));
+    glow = mix(vec3(1.0, 0.74, 0.4), vec3(0.75, 0.86, 1.0), step(0.8, fract(rnd * 3.7))) * mix(lit * (0.45 + 0.55 * rnd), 0.3, soft) * win * uNight * 0.85;
   } else {
     // снег: мягкие наносы, голубые тени, искры
     float drift = mix(texture2D(uN, g * vec2(0.035, 0.06)).a, texture2D(uN, g * 0.0058).a, smoothstep(90.0, 420.0, length(vViewPosition))), grain = texture2D(uN, g * 0.6).r;
@@ -135,7 +154,7 @@ float relief(vec2 uv, float e, vec4 ch) { return dot(texture2D(uN, uv) - texture
     c += smoothstep(0.93, 1.0, grain) * 0.22 * (1.0 - far);
   }
   diffuseColor.rgb = c;
-}`);
+}`).replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += glow;');
   };
   return mat;
 }
@@ -352,15 +371,23 @@ export function skyMaterial(PAL, sun, time, look = {}) {
     side: THREE.BackSide, depthWrite: false, fog: false,
     uniforms: {
       uN: { value: noiseTexture() }, uT: time, uTop: { value: c(PAL.skyTop) }, uMid: { value: c(PAL.skyMid) }, uLow: { value: c(PAL.skyLow) }, uCloud: { value: c(PAL.cloud) },
-      uSun: { value: sun.clone().normalize() }, uCover: { value: look.cover ?? 0.5 }, uWarm: { value: look.warm ?? 0 },
+      uSun: { value: sun.clone().normalize() }, uCover: { value: look.cover ?? 0.5 }, uWarm: { value: look.warm ?? 0 }, uStars: { value: 0 },
     },
     vertexShader: 'varying vec3 vD;\nvoid main() { vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: `uniform sampler2D uN; uniform float uT, uCover, uWarm; uniform vec3 uTop, uMid, uLow, uCloud, uSun; varying vec3 vD;
+    fragmentShader: `uniform sampler2D uN; uniform float uT, uCover, uWarm, uStars; uniform vec3 uTop, uMid, uLow, uCloud, uSun; varying vec3 vD;
 void main() {
   vec3 d = normalize(vD);
   float h = max(d.y, 0.0), s = max(dot(d, uSun), 0.0);
   vec3 col = mix(mix(uLow, uMid, smoothstep(0.0, 0.2, h)), uTop, smoothstep(0.14, 0.72, h));
   col += (vec3(1.0, 0.86, 0.62) * pow(s, 9.0) * 0.22 + vec3(1.0, 0.94, 0.82) * pow(s, 90.0) * 0.6 + vec3(1.0) * smoothstep(0.9993, 0.9997, s));
+  if (uStars > 0.01) {
+    // звёзды и луна
+    col = mix(col, col * 0.9, uStars);
+    vec2 q = d.xz / (h + 0.35) * 34.0, id = floor(q);
+    float r = fract(sin(dot(id, vec2(127.1, 311.7))) * 43758.5);
+    col += uStars * smoothstep(0.09, 0.0, length(fract(q) - 0.5 - (vec2(fract(r * 57.0), fract(r * 91.0)) - 0.5) * 0.7)) * step(0.86, r) * (0.35 + 0.65 * fract(r * 13.0)) * smoothstep(0.02, 0.2, h);
+    col += uStars * vec3(0.9, 0.94, 1.0) * smoothstep(0.99925, 0.99945, s);
+  }
   // два слоя облаков плывут с разной скоростью; снизу и к солнцу они светлее
   vec2 p = d.xz / (h + 0.16);
   float a = texture2D(uN, p * 0.055 + uT * 0.0007).a * 0.62 + texture2D(uN, p * 0.15 - uT * 0.0011).a * 0.27 + texture2D(uN, p * 0.42 + 0.2).a * 0.11;

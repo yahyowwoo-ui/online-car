@@ -123,7 +123,13 @@ function tower(W, i, off, w, d, H, row, face) {
   const r = W.rnd, b = W.chunk(i), f = W.frame(i, off, -0.5), c = f(0, 0, 0), x = w / 2, z = d / 2, R = Math.hypot(x, z);
   if (wet(W, c[0], c[2], R + 6) || !W.free(c[0], c[2], R * 0.82, 1)) return;
   W.taken.push([c[0], c[2], R * 0.86]);
-  const base = Math.min(0, W.terrain(c[0], c[2]) - c[1]), low = base - 8, hex = FACADES[face ?? Math.floor(r() * FACADES.length)], kind = r(), trim = 0xe9e6df, y0 = row ? base : 0;
+  const base = Math.min(0, W.terrain(c[0], c[2]) - c[1]), low = base - 8;
+  drawTower(b, f, { i, w, d, H, low, face: face ?? Math.floor(r() * FACADES.length), kind: r(), shop: !row, r });
+  if (row < 2) W.shadowBox(f, x, z, H);
+}
+// сам дом: f — местные координаты, лицо в сторону +z; рисуется и в «Городе у моря», и в открытом мире
+export function drawTower(b, f, { i, w, d, H, low, face, kind, shop, r }) {
+  const x = w / 2, z = d / 2, hex = FACADES[face], trim = 0xe9e6df;
   const box = (u, v, a, e, col, top) => b.box(f, -u, u, a, e, -v, v, col, top);
   if (H > 30 && kind < 0.2) {
     // круглая башня
@@ -152,7 +158,7 @@ function tower(W, i, off, w, d, H, row, face) {
     if (H < 32) for (let y = 7; y < H - 2; y += 3.4) b.box(f, -x * 0.8, x * 0.8, y, y + 0.9, z, z + 1.3, trim);
   }
   // первый этаж: витрины, навес и вывеска
-  if (!row) {
+  if (shop) {
     const col = SHOPS[Math.floor(r() * SHOPS.length)], q = kind < 0.2 && H > 30 ? z * 0.72 : x;
     const front = kind < 0.2 && H > 30 ? z * 0.72 : z;
     b.box(f, -q - 0.5, q + 0.5, -6, 4.3, -front, front + 0.6, 0xddd6c8);
@@ -165,7 +171,6 @@ function tower(W, i, off, w, d, H, row, face) {
       b.quad(D, C, B, A, h, 0.6);
     }
   }
-  if (y0 <= 0 && row < 2) W.shadowBox(f, x, z, H);
 }
 
 // ---------- улицы: переходы, светофоры, скамейки, пальмы, остановки ----------

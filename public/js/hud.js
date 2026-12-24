@@ -54,6 +54,7 @@ export class Hud {
 
   initMap(track) {
     this.track = track;
+    if (track.free) return; // у открытого мира своя карта (free.js)
     const { minX, maxX, minZ, maxZ } = track.bounds;
     const W = this.map.width, pad = W * 0.09;
     const scale = (W - pad * 2) / Math.max(maxX - minX, maxZ - minZ);
@@ -115,6 +116,12 @@ export class Hud {
     return l;
   }
 
+  freeMap(draw) {
+    const now = performance.now();
+    if (now - this.lastMap < 50) return;
+    this.lastMap = now;
+    draw();
+  }
   drawMap(cars) {
     const now = performance.now();
     if (now - this.lastMap < 66) return; // 15 раз в секунду достаточно

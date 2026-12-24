@@ -1,0 +1,556 @@
+// Вид открытого мира: ближние участки подгружаются по ходу движения, дальние — упрощённые и видны всегда.
+import * as THREE from 'three';
+import { Builder, setPalette, PAL, World } from './world.js';
+import { groundMaterial, Leaves, leafMaterial, skyMaterial, waterMaterial, KIND, MOOD } from './nature.js';
+import { drawTower, PLAZA } from './city.js';
+import { SIZE, SEA, CHUNK, CELL, GRID, PADS, GARAGES, noise, seeded } from './open.js';
+
+const NEAR = 430, SECTOR = 500, SECTOR_R = 1500;
+const BOX = [0xc23b2e, 0x2a6cb0, 0x2f8f5b, 0xe39a1f, 0x7d8790, 0xe6e2d8];
+const HOUSE = ['wallA', 'wallB', 'wallC', 'wallD'];
+const mix = (a, b, k) => a + (b - a) * k;
+
+export class OpenWorld {
+  constructor(track, scene, sunDir) {
+    this.track = track;
+    this.sunDir = sunDir;
+    this.group = new THREE.Group();
+    setPalette('bay');
+    this.time = { value: 0 };
+    this.t = 0;
+    this.mat = groundMaterial(sunDir);
+    this.leaf = leafMaterial(PAL, 'bay', this.time);
+    this.high = true;
+    this.chunks = new Map(); // ближние участки
+    this.sectors = new Map(); // дома и деревья
+    this.dirty = true;
+    this.bySector();
+    this.far();
+    this.skyMesh = this.sky();
+    this.group.add(this.skyMesh);
+    // море до горизонта
+    const w = new Builder(), y = SEA - 0.05;
+    for (let i = -8; i < 8; i++) for (let j = 0; j < 9; j++) {
+      const x0 = i * 420, z0 = 820 + j * 330;
+      w.quad([x0, y, z0 + 330], [x0 + 420, y, z0 + 330], [x0 + 420, y, z0], [x0, y, z0], j < 1 ? PAL.water : PAL.waterDeep);
+    }
+    this.water = w.mesh(waterMaterial(PAL, sunDir, this.time));
+    this.water.renderOrder = -5;
+    this.group.add(this.water);
+    this.lampMat = new THREE.MeshBasicMaterial({ map: glowTexture(), color: 0xffd9a0, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: true, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 });
+    this.bulbMat = new THREE.PointsMaterial({ map: glowTexture(), color: 0xffe2b0, size: 3.4, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
+    this.garages = GARAGES.map((g) => this.garage(g));
+    const s = track.gridPose(0).pos;
+    this.startPos = s.clone();
+    this.load(s.x, s.z, 0, 0, 14); // первые участки — сразу, остальные по ходу игры
+    scene.add(this.group);
+  }
+
+  // ---------- подгрузка ----------
+  bySector() {
+    this.inSector = new Map();
+    const put = (o, k) => {
+      const id = Math.floor(o.x / SECTOR) + ',' + Math.floor(o.z / SECTOR);
+      let s = this.inSector.get(id);
+      if (!s) this.inSector.set(id, (s = { b: [], t: [], x: (Math.floor(o.x / SECTOR) + 0.5) * SECTOR, z: (Math.floor(o.z / SECTOR) + 0.5) * SECTOR }));
+      s[k].push(o);
+    };
+    for (const o of this.track.buildings) put(o, 'b');
+    for (const o of this.track.trees) put(o, 't');
+    // большой квартал строим порциями, чтобы игра не дёргалась
+    const jobs = new Map();
+    for (const [id, s] of this.inSector) {
+      s.b.sort((p, q) => Math.floor(p.x / 170) - Math.floor(q.x / 170) || p.z - q.z);
+      let n = 0;
+      for (let k = 0; k < s.b.length; k += 9) jobs.set(id + '#' + n++, { b: s.b.slice(k, k + 9), t: [], x: s.x, z: s.z });
+      for (let k = 0; k < s.t.length; k += 170) jobs.set(id + '#' + n++, { b: [], t: s.t.slice(k, k + 170), x: s.x, z: s.z });
+    }
+    this.inSector = jobs;
+    this.pointsOf = new Map(); // участок → точки дорог в нём
+    const T = this.track;
+    for (let i = 0; i < T.N; i++) {
+      if (T.road[i] < 0) continue;
+      const k = Math.floor(T.pts[i].x / CHUNK) + ',' + Math.floor(T.pts[i].z / CHUNK);
+      let l = this.pointsOf.get(k);
+      if (!l) this.pointsOf.set(k, (l = []));
+      l.push(i);
+    }
+  }
+  // строим не больше n участков за раз; первыми — ближние и те, что впереди по ходу
+  load(x, z, vx, vz, n) {
+    const v = Math.hypot(vx, vz), ax = x + vx * 2.2, az = z + vz * 2.2, R = Math.ceil(NEAR / CHUNK) + 1, cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK), want = [];
+    for (let a = -R; a <= R; a++)
+      for (let b = -R; b <= R; b++) {
+        const i = cx + a, j = cz + b, mx = (i + 0.5) * CHUNK, mz = (j + 0.5) * CHUNK, d = Math.min(Math.hypot(mx - x, mz - z), v > 8 ? Math.hypot(mx - ax, mz - az) : 1e9);
+        if (d > NEAR || Math.abs(mx) > SIZE || Math.abs(mz) > SIZE || this.chunks.has(i + ',' + j)) continue;
+        want.push([d, i, j]);
+      }
+    want.sort((p, q) => p[0] - q[0]);
+    for (const [, i, j] of want.slice(0, n)) this.addChunk(i, j);
+    const rest = n ? 0 : 1;
+    // дома и деревья: участки покрупнее и подальше
+    const sec = [];
+    for (const [id, s] of this.inSector) if (!this.sectors.has(id)) { const d = Math.hypot(s.x - ax, s.z - az); if (d < SECTOR_R) sec.push([d, id, s]); }
+    sec.sort((p, q) => p[0] - q[0]);
+    for (const [, id, s] of sec.slice(0, n > 4 ? 26 : rest)) this.addSector(id, s);
+    for (const [k, c] of this.chunks)
+      if (Math.hypot(c.x - x, c.z - z) > NEAR + 170) {
+        this.group.remove(c.g);
+        c.g.traverse((o) => o.geometry && o.geometry.dispose());
+        this.chunks.delete(k);
+        this.dirty = true;
+      }
+    for (const [k, c] of this.sectors)
+      if (Math.hypot(c.x - x, c.z - z) > SECTOR_R + 500) {
+        this.group.remove(c.g);
+        c.g.traverse((o) => o.geometry && o.geometry.dispose());
+        this.sectors.delete(k);
+      }
+    if (this.dirty) this.cutFar();
+    this.pending = want.length + sec.length;
+  }
+
+  // дальний вид: весь рельеф крупной сеткой и ленты дорог; под загруженными участками вырезаем
+  far() {
+    const T = this.track, b = new Builder(), S = CHUNK / 2, n = Math.ceil(SIZE / S), P = [], own = [];
+    for (let j = -n; j <= n; j++) for (let i = -n; i <= n; i++) { const x = i * S, z = j * S; P.push([x, T.terrain(x, z) - 1, z]); }
+    const W = 2 * n + 1, id = (x, z) => Math.floor(x / CHUNK) + ',' + Math.floor(z / CHUNK);
+    const tri = (a, c, d) => {
+      const x = (a[0] + c[0] + d[0]) / 3, z = (a[2] + c[2] + d[2]) / 3, y = (a[1] + c[1] + d[1]) / 3;
+      const e = [c[0] - a[0], c[1] - a[1], c[2] - a[2]], f = [d[0] - a[0], d[1] - a[1], d[2] - a[2]], ny = e[2] * f[0] - e[0] * f[2], L = Math.hypot(e[1] * f[2] - e[2] * f[1], ny, e[0] * f[1] - e[1] * f[0]);
+      b.tri(a, c, d, this.soilColor(x, z, y, Math.abs(ny) / L));
+      own.push(id(x, z));
+    };
+    for (let j = 0; j < W - 1; j++) for (let i = 0; i < W - 1; i++) { const o = j * W + i, a = P[o], c = P[o + 1], d = P[o + W + 1], e = P[o + W]; tri(a, e, c); tri(c, e, d); }
+    for (const R of T.roads)
+      for (let i = R.from; i < R.to - (R.loop ? 0 : 1); i += 3) {
+        const j = R.loop && i + 3 >= R.to ? R.from : Math.min(R.to - 1, i + 3), h = R.half, q = [T.at(i, -h, 0.5), T.at(j, -h, 0.5), T.at(j, h, 0.5), T.at(i, h, 0.5)].map((v) => v.toArray());
+        b.quad(...q, R.dirt ? PAL.sand : PAL.road);
+        const k = id(T.pts[i].x, T.pts[i].z);
+        own.push(k, k);
+      }
+    this.farMesh = b.mesh(this.mat);
+    this.farOwn = own;
+    this.group.add(this.farMesh);
+  }
+  cutFar() {
+    this.dirty = false;
+    const idx = [];
+    this.farOwn.forEach((k, t) => { if (!this.chunks.has(k)) idx.push(t * 3, t * 3 + 1, t * 3 + 2); });
+    const g = this.farMesh.geometry;
+    g.setIndex(idx);
+  }
+  soilColor(x, z, y, flat) {
+    const n = noise(x * 0.021 + 3, z * 0.021), canyon = x < -860 && z < 430 && z > -620;
+    if (y < SEA + 2.4 || (z > 975 && flat > 0.7)) return PAL.sand;
+    if (canyon) return flat < 0.78 ? (n > 0.5 ? 0xc4603a : 0xa8492b) : n > 0.6 ? 0xe89a62 : 0xd97a48;
+    if (flat < 0.72) return n > 0.5 ? PAL.rock : PAL.rockDark;
+    if (z < -700 && y > 165 + n * 40) return PAL.snow;
+    if (x > -380 && x < 866 && z > 62 && z < 905) return PLAZA;
+    if (x > 940 && x < 1580 && z > 670 && z < 950) return PLAZA;
+    return n > 0.68 ? PAL.grassDry : n > 0.4 ? PAL.grass : PAL.grassDark;
+  }
+
+  // ---------- ближний участок ----------
+  addChunk(ci, cj) {
+    const T = this.track, b = new Builder(), g = T.grid(ci, cj), x0 = ci * CHUNK, z0 = cj * CHUNK, W = GRID + 1, grp = new THREE.Group();
+    // рельеф: свои нормали по высотам соседей — на стыках участков нет швов
+    const H = (i, j) => (i >= 0 && j >= 0 && i <= GRID && j <= GRID ? g[j * W + i] : T.terrain(x0 + i * CELL, z0 + j * CELL));
+    const nrm = [];
+    for (let j = 0; j <= GRID; j++) for (let i = 0; i <= GRID; i++) { const a = H(i - 1, j) - H(i + 1, j), c = H(i, j - 1) - H(i, j + 1), L = Math.hypot(a, 2 * CELL, c); nrm.push([a / L, (2 * CELL) / L, c / L]); }
+    const pos = [], nor = [], col = [], kin = [], C = new THREE.Color(), kindOf = this.kindOf;
+    const soil = [];
+    for (let j = 0; j <= GRID; j++) for (let i = 0; i <= GRID; i++) soil.push(this.soilColor(x0 + i * CELL, z0 + j * CELL, g[j * W + i], nrm[j * W + i][1]));
+    const v = (i, j, hex, k, drop = 0) => {
+      const n = nrm[j * W + i], q = 0.93 + noise((x0 + i * CELL) * 0.11, (z0 + j * CELL) * 0.11) * 0.14;
+      pos.push(x0 + i * CELL, g[j * W + i] - drop, z0 + j * CELL);
+      nor.push(...n);
+      const own = soil[j * W + i]; // оттенок берём в самой вершине — пятна травы переходят плавно
+      C.set(kindOf(own) === k ? own : hex);
+      col.push(C.r * q, C.g * q, C.b * q);
+      kin.push(k);
+    };
+    for (let j = 0; j < GRID; j++)
+      for (let i = 0; i < GRID; i++) {
+        const y = g[j * W + i], hex = this.soilColor(x0 + (i + 0.5) * CELL, z0 + (j + 0.5) * CELL, y, nrm[j * W + i][1]), k = kindOf(hex);
+        for (const [a, c] of [[0, 0], [0, 1], [1, 0], [1, 0], [0, 1], [1, 1]]) v(i + a, j + c, hex, k);
+      }
+    // юбка по краю закрывает щель с дальним видом
+    const hexE = PAL.grassDark, kE = kindOf(hexE);
+    for (let i = 0; i < GRID; i++)
+      for (const [a, c] of [[[i, 0], [i + 1, 0]], [[i + 1, GRID], [i, GRID]], [[0, i + 1], [0, i]], [[GRID, i], [GRID, i + 1]]]) {
+        v(...a, hexE, kE); v(...c, hexE, kE); v(...c, hexE, kE, 6);
+        v(...a, hexE, kE); v(...c, hexE, kE, 6); v(...a, hexE, kE, 6);
+      }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    geo.setAttribute('aKind', new THREE.Uint8BufferAttribute(kin, 1));
+    geo.computeBoundingSphere();
+    const land = new THREE.Mesh(geo, this.mat);
+    land.matrixAutoUpdate = false;
+    land.receiveShadow = true;
+    grp.add(land);
+
+    const pool = [], bulbs = [];
+    for (const i of this.pointsOf.get(ci + ',' + cj) || []) this.roadPiece(b, i, pool, bulbs);
+    this.places(b, x0, z0, pool, bulbs);
+    if (b.p.length) {
+      const m = b.mesh(this.mat);
+      m.receiveShadow = true;
+      m.castShadow = true;
+      grp.add(m);
+    }
+    if (pool.length) {
+      // пятна света под фонарями и сами лампы: видны только ночью
+      const p = [], u = [];
+      for (const [x, y, z, r] of pool) for (const [a, c] of [[-1, -1], [-1, 1], [1, 1], [-1, -1], [1, 1], [1, -1]]) p.push(x + a * r, T.groundAt(x + a * r * 0.7, z + c * r * 0.7) + 0.2, z + c * r), u.push((a + 1) / 2, (c + 1) / 2);
+      const q = new THREE.BufferGeometry();
+      q.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+      q.setAttribute('uv', new THREE.Float32BufferAttribute(u, 2));
+      const m = new THREE.Mesh(q, this.lampMat);
+      m.renderOrder = 1;
+      const s = new THREE.BufferGeometry();
+      s.setAttribute('position', new THREE.Float32BufferAttribute(bulbs, 3));
+      grp.add(m, new THREE.Points(s, this.bulbMat));
+    }
+    this.group.add(grp);
+    this.chunks.set(ci + ',' + cj, { g: grp, x: x0 + CHUNK / 2, z: z0 + CHUNK / 2 });
+    this.dirty = true;
+  }
+  kindOf = (hex) => (this.kinds ??= new Map([[PAL.grass, KIND.grass], [PAL.grassDark, KIND.grass], [PAL.grassDry, KIND.grass], [PAL.sand, KIND.sand], [PLAZA, KIND.sand], [PAL.rock, KIND.rock], [PAL.rockDark, KIND.rock], [PAL.snow, KIND.snow], [0xc4603a, KIND.rock], [0xa8492b, KIND.rock], [0xe89a62, KIND.sand], [0xd97a48, KIND.sand]])).get(hex) ?? KIND.grass;
+
+  // кусок дороги от точки i до следующей
+  roadPiece(b, i, pool, bulbs) {
+    const T = this.track, R = T.roads[T.road[i]], j = T.step(i, 1), h = R.half, cr = Math.max(T.crossR[i], T.crossR[j]), rel = i - R.from;
+    const at = (q, o, y = 0) => { const p = T.pts[q], s = T.side[q]; return [p.x + s.x * o, p.y + y, p.z + s.z * o]; };
+    const strip = (o0, o1, hex, y0 = 0, y1 = y0, k = 1) => b.quad(at(i, o0, y0), at(j, o0, y0), at(j, o1, y1), at(i, o1, y1), hex, k);
+    if (T.nodeAt[i] && T.nodes[T.nodeAt[i]].length > 1 && T.nodes[T.nodeAt[i]][0] === i) {
+      // перекрёсток: круглая заплатка закрывает углы между улицами
+      const w = Math.max(...T.nodes[T.nodeAt[i]].map((q) => T.roads[T.road[q]].half)) * 1.5 + 2.5, p = T.pts[i];
+      for (let k = 0; k < 20; k++) { const a = (k / 20) * 6.2832, c = ((k + 1) / 20) * 6.2832; b.tri([p.x, p.y - 0.03, p.z], [p.x + Math.sin(a) * w, p.y - 0.03, p.z + Math.cos(a) * w], [p.x + Math.sin(c) * w, p.y - 0.03, p.z + Math.cos(c) * w], R.dirt ? PAL.sand : PAL.road); }
+    }
+    if (i === j) return;
+    if (cr >= 1) return strip(-h, h, R.dirt ? PAL.sand : PAL.road);
+    const bridge = T.bridge[i] || T.bridge[j];
+    if (R.dirt) {
+      const c = (q) => (noise(T.pts[i].x * 0.05 + q, T.pts[i].z * 0.05) > 0.5 ? 0xb08a5c : 0xa07c50);
+      strip(-h - 3.6, -h, c(3), -0.75, -0.02);
+      strip(-h, h, c(0));
+      strip(h, h + 3.6, c(5), -0.02, -0.75);
+      for (const o of [-2.1, 2.1]) strip(o - 0.55, o + 0.55, 0x8a6a45, 0.02);
+      return;
+    }
+    // асфальт одной лентой: линии вшиты в неё, поэтому не мерцают
+    const mark = [], two = R.k !== 'pass', L = R.lanes, w = (h - 0.6) / L, plain = cr > 0;
+    if (!plain) {
+      mark.push([-h + 0.35, -h + 0.55, PAL.white], [h - 0.55, h - 0.35, PAL.white]);
+      if (two) mark.push([-0.32, -0.12, PAL.center], [0.12, 0.32, PAL.center]);
+      else if (Math.floor(rel / 2) % 2) mark.push([-0.09, 0.09, PAL.center]);
+      if (Math.floor(rel / 2) % 2 === 0) for (let k = 1; k < L; k++) for (const s of [-1, 1]) mark.push([s * k * w - 0.08, s * k * w + 0.08, PAL.white]);
+      mark.sort((p, q) => p[0] - q[0]);
+    }
+    let o = -h;
+    for (const [a, c, hex] of mark) (strip(o, a, PAL.road), strip(a, c, hex, 0, 0, 0.92), (o = c));
+    strip(o, h, PAL.road);
+    if (R.walk && !bridge) {
+      for (const s of [-1, 1]) {
+        const q = (a, c, hex, ya, yc) => (s > 0 ? strip(a, c, hex, ya, yc) : strip(-c, -a, hex, yc, ya));
+        q(h, h + 0.02, 0xa9a59b, 0, 0.16);
+        q(h + 0.02, h + 0.3, 0xd6d2c8, 0.16);
+        q(h + 0.3, h + 5.4, rel % 2 ? PAL.pave : PAL.paveDark, 0.16);
+        q(h + 5.4, h + 5.42, 0xa9a59b, 0.16, -0.5);
+      }
+      // «зебра» у перекрёстка
+      if (T.crossR[j] >= 0.5 !== T.crossR[i] >= 0.5) for (let k = -Math.floor(h - 0.6); k < h - 0.6; k += 1.3) strip(k, k + 0.65, PAL.white, 0.022);
+    } else if (!bridge) {
+      strip(-h - 4.8, -h - 1.2, PAL.verge, -0.9, -0.03);
+      strip(-h - 1.2, -h, PAL.shoulder, -0.03, 0);
+      strip(h, h + 1.2, PAL.shoulder, 0, -0.03);
+      strip(h + 1.2, h + 4.8, PAL.verge, -0.03, -0.9);
+    } else {
+      // мост: плита и опоры
+      strip(-h - 2.4, -h, PAL.pave, 0, 0); strip(h, h + 2.4, PAL.pave, 0, 0);
+      for (const s of [-1, 1]) {
+        const q = [at(i, s * (h + 2.4), 0.02), at(j, s * (h + 2.4), 0.02), at(j, s * (h + 2.4), -1.8), at(i, s * (h + 2.4), -1.8)];
+        b.quad(...(s > 0 ? q.reverse() : q), 0xe8ecef);
+      }
+      b.quad(at(i, h + 2.4, -1.8), at(j, h + 2.4, -1.8), at(j, -h - 2.4, -1.8), at(i, -h - 2.4, -1.8), 0x9aa5b0, 0.7);
+      if (rel % 9 === 0) for (const s of [-6, 6]) { const p = at(i, s); b.lathe((x, y, z) => [p[0] + x, p[1] + y, p[2] + z], 10, [[2, -30], [1.5, -1.8]], 0xd4d9de); }
+    }
+    if (T.rail[i] && T.rail[j])
+      for (const s of [-1, 1]) {
+        const e = s * (h + 1.9), hex = Math.abs(T.curv[i]) > 0.012 ? (Math.floor(rel / 2) % 2 ? PAL.red : PAL.white) : PAL.rail;
+        for (const [y0, y1, m] of [[0.42, 0.68, 0.85], [0.68, 0.98, 1]]) {
+          const q = [at(i, e, y0), at(j, e, y0), at(j, e, y1), at(i, e, y1)];
+          b.quad(...q, hex, m);
+          b.quad(...q.slice().reverse(), hex, m * 0.9);
+        }
+        const p = at(i, e + s * 0.12);
+        b.box((x, y, z) => [p[0] + x, p[1] + y, p[2] + z], -0.07, 0.07, -0.7, 0.9, -0.07, 0.07, PAL.railDark);
+      }
+    // фонари
+    const gap = R.k === 'hw' ? 12 : R.walk ? 8 : 0;
+    if (gap && rel % gap === 4 && !cr) {
+      const s = Math.floor(rel / gap) % 2 ? 1 : -1, e = h + (R.walk ? 1 : 2.6), p = at(i, s * e, 0), d = T.side[i], H = R.k === 'st' ? 7 : 9;
+      const f = (x, y, z) => [p[0] - d.x * s * z + d.z * x, p[1] + y, p[2] - d.z * s * z - d.x * x];
+      b.lathe(f, 6, [[0.15, -0.6], [0.08, H]], PAL.railDark);
+      b.box(f, -0.06, 0.06, H - 0.1, H, 0, 2.6, PAL.railDark);
+      b.box(f, -0.17, 0.17, H - 0.26, H - 0.08, 1.9, 3, 0xffe9c4);
+      const l = f(0, 0, 4);
+      pool.push([l[0], 0, l[2], 11]);
+      bulbs.push(...f(0, H - 0.3, 2.45));
+    }
+    // указатели на горной дороге: стрелки в крутых поворотах
+    if ((R.k === 'pass' || R.k === 'road') && Math.abs(T.curv[i]) > 0.013 && rel % 4 === 0) {
+      const s = Math.sign(T.curv[i]) > 0 ? -1 : 1, p = at(i, s * (h + 3.2)), t = T.tan[i], sd = T.side[i];
+      const f = (x, y, z) => [p[0] + t.x * x - sd.x * s * z, p[1] + y, p[2] + t.z * x - sd.z * s * z];
+      b.box(f, -0.06, 0.06, -1.4, 1, -0.06, 0.06, PAL.railDark);
+      b.box(f, -1, 1, 0.9, 2.3, -0.06, 0.06, 0x20252b);
+      for (const e of [-0.6, 0, 0.6]) for (const [u, z] of [[1, 0.08], [-1, -0.08]]) {
+        const q = [f(e - 0.2, 1.05, z), f(e + 0.05, 1.05, z), f(e + 0.3, 1.6, z), f(e + 0.05, 1.6, z)], r = [f(e + 0.05, 1.6, z), f(e + 0.3, 1.6, z), f(e + 0.05, 2.15, z), f(e - 0.2, 2.15, z)];
+        for (const k of [q, r]) b.quad(...k, PAL.center, 1.3), b.quad(...k.slice().reverse(), PAL.center, 1.3);
+      }
+    }
+  }
+
+  // площадки, порт, аэродром, парки — то, что попало в этот участок
+  places(b, x0, z0, pool, bulbs) {
+    const T = this.track, inside = (x, z) => x >= x0 && x < x0 + CHUNK && z >= z0 && z < z0 + CHUNK, up = (x, z, y = 0) => [x, T.groundAt(x, z) + y, z];
+    // асфальт площадок по сетке рельефа
+    for (const P of PADS) {
+      const a0 = Math.max(x0, P.x - P.hx), a1 = Math.min(x0 + CHUNK, P.x + P.hx), c0 = Math.max(z0, P.z - P.hz), c1 = Math.min(z0 + CHUNK, P.z + P.hz);
+      if (a0 >= a1 || c0 >= c1) continue;
+      const nx = Math.ceil((a1 - a0) / CELL), nz = Math.ceil((c1 - c0) / CELL), hex = P.kind === 'port' ? 0x8b8c8a : PAL.road;
+      for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+        const xa = mix(a0, a1, i / nx), xb = mix(a0, a1, (i + 1) / nx), za = mix(c0, c1, j / nz), zb = mix(c0, c1, (j + 1) / nz), y = 0.05;
+        b.quad([xa, T.soil(xa, zb) + y, zb], [xb, T.soil(xb, zb) + y, zb], [xb, T.soil(xb, za) + y, za], [xa, T.soil(xa, za) + y, za], hex);
+      }
+      const flat = (xa, xb, za, zb, c, k = 1) => { const mx = (xa + xb) / 2, mz = (za + zb) / 2; if (inside(mx, mz)) { const y = T.soil(mx, mz) + 0.1; b.quad([xa, y, zb], [xb, y, zb], [xb, y, za], [xa, y, za], c, k); } };
+      if (P.kind === 'runway') {
+        for (let x = P.x - P.hx + 60; x < P.x + P.hx - 60; x += 30) flat(x, x + 16, P.z - 0.5, P.z + 0.5, PAL.white);
+        for (const s of [-1, 1]) for (let k = -5; k <= 5; k++) flat(P.x + s * (P.hx - 14) - 10, P.x + s * (P.hx - 14) + 10, P.z + k * 4 - 0.9, P.z + k * 4 + 0.9, PAL.white);
+        for (let x = P.x - P.hx; x < P.x + P.hx; x += 10) for (const s of [-1, 1]) flat(x, x + 10, P.z + s * (P.hz - 1.2) - 0.3, P.z + s * (P.hz - 1.2) + 0.3, PAL.white);
+      }
+      if (P.kind === 'drift') {
+        // круги и восьмёрка
+        const ring = (cx, cz, r, c) => { for (let k = 0; k < 64; k += 2) { const p = (q, w) => { const a = (q / 64) * 6.2832, X = cx + Math.cos(a) * w, Z = cz + Math.sin(a) * w; return [X, T.soil(X, Z) + 0.1, Z]; }; const m = p(k, r); if (inside(m[0], m[2])) b.quad(p(k + 1, r - 0.25), p(k + 1, r + 0.25), p(k, r + 0.25), p(k, r - 0.25), c); } };
+        for (const [cx, cz, r, c] of [[P.x - 68, P.z, 46, PAL.white], [P.x - 68, P.z, 24, PAL.center], [P.x + 34, P.z - 38, 25, PAL.red], [P.x + 34, P.z + 38, 25, PAL.red], [P.x + 96, P.z, 22, PAL.white]]) ring(cx, cz, r, c);
+        for (const [x, z] of [[-68, 0], [34, -38], [34, 38], [96, 0]]) if (inside(P.x + x, P.z + z)) for (let k = 0; k < 7; k++) { const a = (k / 7) * 6.28, X = P.x + x + Math.cos(a) * 2.6, Z = P.z + z + Math.sin(a) * 2.6, q = up(X, Z); b.lathe((u, y, v) => [q[0] + u, q[1] + y, q[2] + v], 8, [[0.45, 0], [0.5, 0.4], [0.5, 0.8], [0.42, 1.1], [0, 1.1]], (l) => (l === 1 ? 0xffffff : 0x20252b)); }
+        for (const [x, z] of [[-122, -84], [122, -84], [-122, 84], [122, 84]]) if (inside(P.x + x, P.z + z)) { const q = up(P.x + x, P.z + z); b.box((u, y, v) => [q[0] + u, q[1] + y, q[2] + v], -0.3, 0.3, 0, 16, -0.3, 0.3, PAL.railDark); b.box((u, y, v) => [q[0] + u, q[1] + y, q[2] + v], -2, 2, 15, 17, -0.4, 0.4, 0xffe9c4); pool.push([q[0] - Math.sign(x) * 26, 0, q[2] - Math.sign(z) * 22, 42]); bulbs.push(q[0], q[1] + 16, q[2]); }
+      }
+    }
+    // контейнеры и краны
+    for (const c of T.boxes) if (inside(c.x, c.z)) {
+      const q = up(c.x, c.z);
+      for (let k = 0; k < c.h; k++) for (const s of [0, 1]) {
+        const hex = BOX[c.c[k * 2 + s]], z = (s - 0.5) * 2.6, f = (u, y, v) => [q[0] + u, q[1] + y, q[2] + v];
+        b.box(f, -6, 6, k * 2.6 - (k ? 0 : 0.4), k * 2.6 + 2.5, z - 1.22, z + 1.22, hex);
+        for (let e = -5.2; e < 5.4; e += 1.3) for (const [v, w] of [[1.24, 0.22], [-1.24, -0.22]]) b.quad(f(e - w, k * 2.6 + 0.2, z + v), f(e + w, k * 2.6 + 0.2, z + v), f(e + w, k * 2.6 + 2.3, z + v), f(e - w, k * 2.6 + 2.3, z + v), hex, 0.76);
+      }
+    }
+    for (const c of T.cranes) if (inside(c.x, c.z)) {
+      const y = T.groundAt(c.x, c.z), hex = 0xe39a1f, f = (u, h, v) => [c.x + u, y + h, c.z - v];
+      for (const u of [-7, 7]) for (const v of [-6, 6]) b.box(f, u - 0.6, u + 0.6, -1, 26, v - 0.6, v + 0.6, hex);
+      for (const u of [-7, 7]) b.box(f, u - 0.5, u + 0.5, 12, 13, -6, 6, hex);
+      for (const v of [-6, 6]) b.box(f, -7, 7, 24.5, 26, v - 0.5, v + 0.5, hex);
+      b.box(f, -1.2, 1.2, 26, 28, -44, 18, hex);
+      b.box(f, -2.4, 2.4, 28, 32, 8, 16, 0xf2efe6);
+      b.box(f, -0.5, 0.5, 28, 42, -5.5, -4.5, hex);
+      bulbs.push(...f(0, 27, -20));
+      pool.push([c.x, 0, c.z - 8, 20]);
+    }
+    if (inside(T.tower.x, T.tower.z)) {
+      const q = up(T.tower.x, T.tower.z), f = (x, y, z) => [q[0] + x, q[1] + y, q[2] + z];
+      b.lathe(f, 14, [[4.6, -1], [3.4, 4], [3.1, 26], [6.4, 30]], 0xe6e2d8);
+      b.lathe(f, 14, [[6.4, 30], [7.4, 34.5]], 0x2f6c80);
+      b.lathe(f, 14, [[7.8, 34.5], [7.8, 35.6], [0, 37]], 0xe0262e);
+      b.box(f, -0.1, 0.1, 37, 45, -0.1, 0.1, 0xf2f2f2);
+    }
+    // парки: дорожки, фонтан, скамейки; стоянки с разметкой
+    for (const p of T.parks) if (inside(p.cx, p.cz)) {
+      const y = T.groundAt(p.cx, p.cz), sq = (xa, xb, za, zb, hex, h) => b.quad([xa, y + h, zb], [xb, y + h, zb], [xb, y + h, za], [xa, y + h, za], hex);
+      sq(p.x0, p.x1, p.z0, p.z1, PAL.grass, 0.06);
+      sq(p.cx - 3, p.cx + 3, p.z0, p.z1, PAL.paveDark, 0.1);
+      sq(p.x0, p.x1, p.cz - 3, p.cz + 3, PAL.paveDark, 0.1);
+      const f = (u, h, v) => [p.cx + u, y + h, p.cz + v];
+      for (let k = 0; k < 28; k++) { const a = (k / 28) * 6.2832, c = ((k + 1) / 28) * 6.2832; b.tri(f(0, 0.12, 0), f(Math.sin(a) * 14, 0.12, Math.cos(a) * 14), f(Math.sin(c) * 14, 0.12, Math.cos(c) * 14), PAL.pave); }
+      b.lathe(f, 24, [[8, 0], [8, 0.9], [7.3, 0.9], [7.3, 0.5]], 0xe6e2d8);
+      b.lathe(f, 24, [[7.3, 0.55], [0, 0.6]], 0x3fc3dc);
+      b.lathe(f, 12, [[1.2, 0.5], [0.7, 2.4], [2.6, 2.9], [2.5, 3.2], [0.5, 3.1], [0.4, 4.4], [1.3, 4.7], [0, 4.9]], (j) => (j === 3 || j === 6 ? 0x3fc3dc : 0xe6e2d8));
+      for (const [u, v] of [[11, 4], [11, -4], [-11, 4], [-11, -4]]) { b.box(f, u - 0.35, u + 0.35, 0.45, 0.58, v - 1.1, v + 1.1, 0x9c6b3f); b.box(f, u - 0.3, u + 0.3, 0.1, 0.45, v - 0.9, v - 0.75, 0x3c4249); b.box(f, u - 0.3, u + 0.3, 0.1, 0.45, v + 0.75, v + 0.9, 0x3c4249); }
+      pool.push([p.cx, 0, p.cz, 24]);
+      bulbs.push(...f(0, 5, 0));
+    }
+    for (const p of T.lots) if (inside(p.cx, p.cz)) {
+      const y = T.groundAt(p.cx, p.cz), sq = (xa, xb, za, zb, hex, h) => b.quad([xa, y + h, zb], [xb, y + h, zb], [xb, y + h, za], [xa, y + h, za], hex);
+      const X0 = p.x0 + 26, X1 = p.x1 - 26, Z0 = p.z0 + 26, Z1 = p.z1 - 26;
+      sq(X0, X1, Z0, Z1, PAL.road, 0.06);
+      for (let x = X0 + 2; x < X1 - 2; x += 3) for (const [za, zb] of [[Z0 + 1, Z0 + 6.5], [Z1 - 6.5, Z1 - 1]]) sq(x - 0.07, x + 0.07, za, zb, PAL.white, 0.1);
+      pool.push([p.cx, 0, p.cz, 22]);
+    }
+  }
+
+  // ---------- дома и деревья крупного участка ----------
+  addSector(id, s) {
+    const b = new Builder(), L = new Leaves(), grp = new THREE.Group();
+    for (const h of s.b) this.building(b, h);
+    for (const t of s.t) {
+      if (t.kind === 'bush') { const q = 1.4 + (t.h % 1.7); L.add('bush', t.x, t.y - 0.2, t.z, q * 1.7, q * 1.15, 2, t.q, t.sh); continue; }
+      const H = t.h * 1.25, [cell, k] = { poplar: ['poplar', 0.36], pine: ['pine', 0.56], palm: ['palm', 0.98], round: ['round', 0.8], cactus: ['cactus', 0.42] }[t.kind], hh = t.kind === 'cactus' ? H * 0.55 : H;
+      L.add(cell, t.x, t.y - 0.35, t.z, hh * k * (0.9 + (t.q % 1) * 0.25), hh + 0.35, 3, t.q, t.sh);
+    }
+    if (b.p.length) {
+      const m = b.mesh(this.mat);
+      m.castShadow = m.receiveShadow = true;
+      grp.add(m);
+    }
+    if (L.p.length) {
+      const m = L.mesh(this.leaf);
+      m.castShadow = true;
+      m.customDepthMaterial = this.leafShadow ??= new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: this.leaf.map, alphaTest: 0.42, side: THREE.DoubleSide });
+      grp.add(m);
+    }
+    this.group.add(grp);
+    this.sectors.set(id, { g: grp, x: s.x, z: s.z });
+  }
+  building(b, h) {
+    const c = Math.cos(h.yaw), s = Math.sin(h.yaw), f = (x, y, z) => [h.x + x * c + z * s, h.y + y, h.z - x * s + z * c], r = seeded(h.id * 97 + 5);
+    if (h.house) {
+      // домики те же, что на других картах; тени и занятость места здесь не нужны
+      const fake = { chunk: () => b, frame: () => f, free: () => true, taken: [], shadowBox() {} };
+      return World.prototype.house.call(fake, h.id, 0, h.w, h.d, h.fl, PAL[HOUSE[h.hue]], { gable: h.gable });
+    }
+    if (h.hangar) {
+      const x = h.w / 2, z = h.d / 2, H = h.H, n = 10, P = (k, zz) => { const a = (k / n) * Math.PI; return f(-Math.cos(a) * x, H * 0.45 + Math.sin(a) * H * 0.55, zz); };
+      b.box(f, -x, x, -2, H * 0.45, -z, z, 0xc6cbd0);
+      for (let k = 0; k < n; k++) {
+        b.quad(P(k, z), P(k + 1, z), P(k + 1, -z), P(k, -z), k % 2 ? 0xaeb7bf : 0xbcc4cb);
+        b.tri(f(0, H * 0.45, z), P(k + 1, z), P(k, z), 0x9fb0bd);
+        b.tri(f(0, H * 0.45, -z), P(k, -z), P(k + 1, -z), 0x9fb0bd);
+      }
+      b.quad(f(-x * 0.7, 0, z + 0.06), f(x * 0.7, 0, z + 0.06), f(x * 0.7, H * 0.62, z + 0.06), f(-x * 0.7, H * 0.62, z + 0.06), 0x3c4249);
+      for (let k = -3; k <= 3; k++) b.quad(f(k * x * 0.2 - 0.12, 0, z + 0.1), f(k * x * 0.2 + 0.12, 0, z + 0.1), f(k * x * 0.2 + 0.12, H * 0.62, z + 0.1), f(k * x * 0.2 - 0.12, H * 0.62, z + 0.1), PAL.center);
+      return;
+    }
+    drawTower(b, f, { i: h.id, w: h.w, d: h.d, H: h.H, low: -4, face: h.hue, kind: h.balcony ? 0.95 : h.kind, shop: !!h.shop, r });
+    // техника на крыше
+    if (h.H > 14 && h.kind > 0.2) for (let k = 0; k < 3; k++) { const x = (r() - 0.5) * h.w * 0.6, z = (r() - 0.5) * h.d * 0.5, y = h.kind < 0.78 && h.H > 26 ? null : h.H + 0.9; if (y) b.box(f, x - 1, x + 1, y, y + 1.3, z - 0.8, z + 0.8, 0xbfc4c8); }
+  }
+
+  // ---------- гараж, в который заезжают ----------
+  garage(g) {
+    const b = new Builder(), c = Math.cos(g.yaw), s = Math.sin(g.yaw), y = g.y, f = (x, h, z) => [g.x + x * c + z * s, y + h, g.z - x * s + z * c], H = 7;
+    // площадка перед воротами и бетонный пол
+    b.quad(f(-13, 0.07, 26), f(13, 0.07, 26), f(13, 0.07, 9.9), f(-13, 0.07, 9.9), PAL.road);
+    b.quad(f(-13, 0.09, 10), f(13, 0.09, 10), f(13, 0.09, -10), f(-13, 0.09, -10), 0x9a9c9e);
+    for (const x of [-4.5, 4.5]) b.quad(f(x - 0.12, 0.11, 9), f(x + 0.12, 0.11, 9), f(x + 0.12, 0.11, -7), f(x - 0.12, 0.11, -7), PAL.center);
+    const wall = (x0, x1, z0, z1, y0 = -0.5, y1 = H) => b.box(f, x0, x1, y0, y1, z0, z1, 0x3a3f47, 0x2b2f35);
+    wall(-13.35, -12.65, -10, 10); wall(12.65, 13.35, -10, 10); wall(-13.35, 13.35, -10.35, -9.65); wall(-13.35, -4.7, 9.65, 10.35); wall(4.7, 13.35, 9.65, 10.35); wall(-4.7, 4.7, 9.65, 10.35, 5, H);
+    b.box(f, -13.8, 13.8, H, H + 0.6, -10.8, 10.8, 0x20252b, 0x3a3f47);
+    b.quad(f(-13, H - 0.02, -10), f(13, H - 0.02, -10), f(13, H - 0.02, 10), f(-13, H - 0.02, 10), 0x2b2f35);
+    b.box(f, -13.4, 13.4, 5.2, 5.5, 10.36, 10.44, PAL.center);
+    // светильники, верстаки, шкафы, колёса, бочки, подъёмник
+    for (const x of [-7, 0, 7]) for (const z of [-5, 3]) b.quad(f(x - 2.6, H - 0.1, z - 0.3), f(x + 2.6, H - 0.1, z - 0.3), f(x + 2.6, H - 0.1, z + 0.3), f(x - 2.6, H - 0.1, z + 0.3), 0xffffff, 2.2);
+    for (const sd of [-1, 1]) {
+      b.box(f, sd * 10.6 - 1.5, sd * 10.6 + 1.5, 0, 1, -8.2, -3.8, 0xc23b2e, 0x8a8f95);
+      for (let k = 0; k < 3; k++) b.box(f, sd * 10.6 - 1.52, sd * 10.6 + 1.52, 0.2 + k * 0.28, 0.24 + k * 0.28, -8.25, -3.75, 0x20252b);
+      b.box(f, sd * 12.4 - 0.2, sd * 12.4 + 0.2, 1.5, 4.4, -8.6, -3.4, 0x565c64);
+      for (let k = 0; k < 9; k++) b.box(f, sd * 12.15 - 0.06, sd * 12.15 + 0.06, 1.9 + (k % 3) * 0.8, 2.4 + (k % 3) * 0.8, -8.1 + k * 0.52, -7.9 + k * 0.52, 0xd8dde2);
+      for (let k = 0; k < 4; k++) b.lathe((x, h, z) => f(sd * 11.6 + x, h + 0.02, 4.6 + z), 16, [[0.48, k * 0.28], [0.52, k * 0.28 + 0.06], [0.52, k * 0.28 + 0.2], [0.48, k * 0.28 + 0.26], [0.2, k * 0.28 + 0.26]], (j) => (j === 3 ? 0xc8ccd2 : 0x17181b));
+      b.lathe((x, h, z) => f(sd * 11.6 + x, h, 6.6 + z), 14, [[0.42, 0], [0.45, 0.4], [0.42, 0.45], [0.45, 0.85], [0.42, 1.2], [0, 1.2]], sd > 0 ? 0x2a6cb0 : 0xe39a1f);
+      // стойки подъёмника
+      b.box(f, sd * 3.3 - 0.25, sd * 3.3 + 0.25, 0, 4, -2.4, -1.8, 0xe39a1f);
+      b.box(f, sd * 3.3 - 0.4, sd * 3.3 + 0.4, 0, 0.12, -2.8, -1.4, 0x20252b);
+    }
+    const m = b.mesh(this.mat);
+    m.receiveShadow = m.castShadow = true;
+    this.group.add(m);
+    // ворота: поднимаются, когда подъезжает машина
+    const d = new Builder(), n = 8;
+    for (let k = 0; k < n; k++) d.box((x, h, z) => [x, h, z], -4.65, 4.65, k * 0.63, k * 0.63 + 0.6, -0.08, 0.08, k % 2 ? 0xd8dde2 : 0xc2c8ce);
+    const door = d.mesh(this.mat);
+    door.matrixAutoUpdate = true;
+    door.position.set(...f(0, 0.05, 9.9));
+    door.rotation.y = g.yaw;
+    this.group.add(door);
+    // вывеска
+    const cv = document.createElement('canvas');
+    cv.width = 1024;
+    cv.height = 160;
+    const q = cv.getContext('2d');
+    q.fillStyle = '#14161a';
+    q.fillRect(0, 0, 1024, 160);
+    q.fillStyle = '#ffc61a';
+    q.font = 'italic 800 104px "NR", "Arial Black", sans-serif';
+    q.textAlign = 'center';
+    q.textBaseline = 'middle';
+    q.fillText('NITRO ГАРАЖ', 512, 86);
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(13, 2), new THREE.MeshBasicMaterial({ map: tex }));
+    sign.position.set(...f(0, 6.5, 10.9));
+    sign.rotation.y = g.yaw;
+    this.group.add(sign);
+    return { ...g, door, open: 0, into: (x, z) => { const dx = x - g.x, dz = z - g.z; return [dx * c - dz * s, dx * s + dz * c]; }, at: f };
+  }
+
+  // ---------- каждый кадр ----------
+  update(dt, x, z, vx = 0, vz = 0) {
+    this.t += dt;
+    this.time.value = this.t;
+    if (x === undefined) return;
+    this.tick = (this.tick || 0) + 1;
+    // по очереди: участок земли, потом порция домов или деревьев
+    this.load(x, z, vx, vz, this.tick % 2 ? 1 : 0);
+    this.skyMesh.position.set(x, 0, z);
+    this.lampMat.opacity = MOOD.night.value;
+    this.bulbMat.opacity = MOOD.night.value;
+    this.lampMat.visible = this.bulbMat.visible = MOOD.night.value > 0.03;
+    for (const g of this.garages) {
+      const near = Math.hypot(g.x - x, g.z - z) < 30;
+      g.open += ((near ? 1 : 0) - g.open) * Math.min(1, dt * 3);
+      g.door.scale.y = Math.max(0.04, 1 - g.open * 0.96);
+      g.door.position.y = g.y + 0.05 + 5 * (1 - g.door.scale.y);
+    }
+  }
+  setDetail(high) {
+    this.high = high;
+  }
+  paved() {
+    return false;
+  }
+  dispose() {
+    this.group.removeFromParent();
+    const mats = new Set([this.mat, this.leaf, this.lampMat, this.bulbMat]);
+    this.group.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material && !mats.has(o.material)) (o.material.map?.dispose(), o.material.dispose());
+    });
+    this.leaf.map?.dispose();
+    this.lampMat.map?.dispose();
+    for (const m of mats) m.dispose();
+    this.leafShadow?.dispose();
+    MOOD.night.value = MOOD.wet.value = 0;
+  }
+  sky() {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(2700, 32, 18), skyMaterial(PAL, this.sunDir, this.time, { cover: 0.42 }));
+    m.renderOrder = -10;
+    m.frustumCulled = false;
+    if (this.skyMesh) for (const k in m.material.uniforms) if (k !== 'uN') { const v = this.skyMesh.material.uniforms[k].value; m.material.uniforms[k].value = v?.clone ? v.clone() : v; } // для отражений — небо такое же, как сейчас
+    return m;
+  }
+}
+let glowTex = null;
+function glowTexture() {
+  if (glowTex || typeof document === 'undefined') return glowTex;
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d'), l = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  for (const [k, a] of [[0, 1], [0.25, 0.55], [0.6, 0.16], [1, 0]]) l.addColorStop(k, `rgba(255,255,255,${a})`);
+  g.fillStyle = l;
+  g.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c);
+  return t;
+}

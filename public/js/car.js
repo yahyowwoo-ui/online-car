@@ -616,8 +616,12 @@ export class CarPhysics {
     let lat = this.vx * rx + this.vz * rz;
 
     const pr0 = track.project(this.pos.x, this.pos.z, this.hint);
+    if (track.free) track.face(pr0, this.yaw);
     this.hint = pr0.i;
     this.onRoad = Math.abs(pr0.off) < ROAD_HALF + CURB_W;
+
+    // открытый мир: в гору тяжелее, под гору легче
+    if (track.free && !flying && Math.abs(fwd) > 0.5) fwd += 9 * Math.sin(this.pitch) * dt;
 
     // нитро
     if (this.nitro <= 0.001) this.nitroLock = true;
@@ -724,12 +728,12 @@ export class CarPhysics {
     // скорость собираем в старых осях, поворот применяем после — так появляется занос
     this.vx = hx * fwd + rx * lat;
     this.vz = hz * fwd + rz * lat;
-    if (this.help && !this.driftMode && !flying && this.onRoad && fwd > 8) {
+    if (this.help && !this.driftMode && !flying && this.onRoad && fwd > 8 && !pr0.cross) {
       let da = Math.atan2(pr0.t.x, pr0.t.z) - this.yaw;
       da = Math.atan2(Math.sin(da), Math.cos(da));
       if (Math.abs(da) < 0.9) {
         // машина сама поворачивает вместе с дорогой; руль — чтобы перестроиться. Рулишь — помощь слабее
-        const N = track.N, near = track.curv[(pr0.i + Math.round((fwd * 0.12) / track.seg)) % N];
+        const N = track.N, dir = pr0.dir || 1, near = track.curv[(pr0.i + dir * Math.round((fwd * 0.12) / track.seg) + N) % N] * dir;
         const free = 1 - Math.min(1, Math.abs(this.steer)) * 0.55;
         yawRate += near * fwd * (0.55 + 0.45 * free) + da * 2.4 * free;
         // у края асфальта мягко возвращаем к середине
@@ -740,16 +744,16 @@ export class CarPhysics {
       }
       // впереди крутой поворот, а скорость велика — сама притормаживает
       let c = 0;
-      for (let k = 4; k < (fwd * 1.05) / track.seg; k += 3) c = Math.max(c, Math.abs(track.curv[(pr0.i + k) % track.N]));
+      for (let k = 4; k < (fwd * 1.05) / track.seg; k += 3) c = Math.max(c, Math.abs(track.curv[(pr0.i + k * (pr0.dir || 1) + track.N) % track.N]));
       const safe = cornerSpeed(c, track.grip * S.g * 1.3) * 0.97;
       if (fwd > safe && !input.handbrake) fwd -= Math.min(20, (fwd - safe) * 4) * dt;
-    } else if (!this.driftMode && target === 0 && !flying && this.onRoad && fwd > 10) {
+    } else if (!this.driftMode && target === 0 && !flying && this.onRoad && fwd > 10 && !pr0.cross) {
       let da = Math.atan2(pr0.t.x, pr0.t.z) - this.yaw;
       da = Math.atan2(Math.sin(da), Math.cos(da));
       if (Math.abs(da) < 0.35) yawRate += da * H.align * Math.min(1, fwd / 30);
     }
     // в поле можно кататься свободно; отпустил руль — машина сама возвращается к дороге
-    if (!this.onRoad && !this.driftMode && !flying && fwd > 1 && target === 0) {
+    if (!track.free && !this.onRoad && !this.driftMode && !flying && fwd > 1 && target === 0) {
       let da = Math.atan2(pr0.t.x, pr0.t.z) - Math.sign(pr0.off) * H.returnAngle - this.yaw;
       da = Math.atan2(Math.sin(da), Math.cos(da));
       if (Math.abs(da) < 1.7) yawRate += Math.max(-0.6, Math.min(0.6, da)) * H.returnPull;
@@ -821,7 +825,7 @@ export class CarPhysics {
       this.vz -= this.vz * 0.25 * dt;
       let da = Math.atan2(pr.t.x, pr.t.z) - this.yaw;
       da = Math.atan2(Math.sin(da), Math.cos(da));
-      if (Math.abs(da) < 1.55) this.yaw += da * Math.min(1, dt * 4);
+      if (Math.abs(da) < 1.55 && !track.free) this.yaw += da * Math.min(1, dt * 4);
     }
 
     // высота и наклон по рельефу дороги
@@ -850,6 +854,21 @@ export class CarPhysics {
   }
   // Твёрдые края по четырём углам кузова: отбойники, стена развилки, бока и задняя стенка трамплинов
   sides(track) {
+    if (track.free) {
+      for (let round = 0; round < 2; round++) {
+        const list = track.hitCar(this.pos.x, this.pos.z, this.yaw, this.pos.y);
+        if (!list.length) return;
+        for (const h of list) {
+          this.block(h.nx, h.nz, Math.min(1.2, h.push), h.x, this.pos.y, h.z);
+          // удар углом — машину разворачивает вдоль стены
+          if (round === 0 && this.fwd > 2) {
+            const side = Math.sin(this.yaw) * h.nz - Math.cos(this.yaw) * h.nx, face = Math.sin(this.yaw) * h.nx + Math.cos(this.yaw) * h.nz;
+            if (face > 0.05 && face < 0.92) this.yaw += Math.sign(side || 1) * Math.min(0.03, face * 0.02 + 0.004);
+          }
+        }
+      }
+      return;
+    }
     for (let round = 0; round < 2; round++) {
       const sn = Math.sin(this.yaw), cs = Math.cos(this.yaw), me = track.project(this.pos.x, this.pos.z, this.hint), sg = Math.sign(me.off) || 1;
       let wall = null, mid = null;

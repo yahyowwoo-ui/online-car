@@ -61,6 +61,14 @@ export const THEMES = {
       grass: 0x82b34c, grassDark: 0x69993f, grassDry: 0xb7b56a, verge: 0x84b049, sand: 0xf0dcab, rock: 0xa79a8a, rockDark: 0x8a7d6e, water: 0x1db4cc, waterDeep: 0x0a7fb4, mid: 0x869e62, high: 0xa4adb6,
     },
   },
+  bay: {
+    fog: 0xcfe3ee, fogNear: 330, fogFar: 1900, sky: 0xe8f2ff, bounce: 0xb0a78f, hemi: 1.8, sun: 0xfff0d2, sunPower: 2.8,
+    pal: {
+      skyTop: 0x1a6fce, skyMid: 0x63b2ee, skyLow: 0xdcebf2,
+      road: 0x55585f, roadDark: 0x4d5057, pave: 0xc9c5bb, paveDark: 0xbab6ac,
+      grass: 0x7fae4a, grassDark: 0x5f913c, grassDry: 0xb7b56a, verge: 0x84b049, sand: 0xeed8a4, rock: 0x9a8f86, rockDark: 0x7d736b, water: 0x1db4cc, waterDeep: 0x0a7fb4, mid: 0x869e62, high: 0xa4adb6,
+    },
+  },
   canyon: {
     fog: 0xffc58f, fogNear: 200, fogFar: 1300, sky: 0xffe3c8, bounce: 0xb8794e, hemi: 1.75, sun: 0xffd9a0, sunPower: 2.9,
     pal: {
@@ -96,7 +104,7 @@ function noise(x, y) {
 // Цвет → из чего поверхность (асфальт, трава, скала…). Заполняется для каждой карты
 const kinds = new Map();
 const NATURAL = ['grass', 'grassDark', 'grassDry', 'verge', 'sand', 'rock', 'rockDark', 'mid', 'high', 'snow', 'road', 'roadDark', 'poplar', 'poplarLight', 'pine', 'pineTop', 'bush'];
-function setPalette(id) {
+export function setPalette(id) {
   Object.assign(PAL, BASE, THEMES[id].pal);
   // мультяшные цвета приглушаем: у природы они темнее и спокойнее
   const c = new THREE.Color(), hsl = {}, [sat, lum] = id === 'snow' ? [0.8, 0.97] : id === 'canyon' ? [0.8, 0.88] : [0.66, 0.8];
@@ -110,7 +118,7 @@ function setPalette(id) {
   put(soil, 'grass', 'grassDark', 'grassDry');
   put(id === 'coast' ? KIND.sand : soil, 'verge');
   put(KIND.sand, 'sand');
-  if (id === 'city') {
+  if (id === 'city' || id === 'bay') {
     for (const h of FACADES) kinds.set(h, KIND.tower);
     for (const h of ROUND) kinds.set(h, KIND.band);
     kinds.set(PLAZA, KIND.sand);
@@ -130,7 +138,7 @@ function rgb(hex) {
 
 // Копит цветные треугольники и отдаёт одну сетку.
 // Порядок вершин — против часовой стрелки, если смотреть снаружи.
-class Builder {
+export class Builder {
   constructor() {
     this.p = [];
     this.c = [];

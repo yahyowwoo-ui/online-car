@@ -14,7 +14,7 @@ const PUBLIC_URL = /^https:\/\/[a-z0-9.-]+$/i.test(process.env.PUBLIC_URL || '')
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const THREE_DIR = path.join(__dirname, 'node_modules', 'three');
 
-const lapsOf = (room) => (tracks ? tracks[room.map].laps : 3);
+const lapsOf = (room) => (tracks && tracks[room.map] ? tracks[room.map].laps : 3);
 const VOTE_MS = 12000, PICK_MS = 4000; // голосование за карту и показ победителя (игра в это время строит карту)
 const MAX_PLAYERS = 14;
 const COUNTDOWN_MS = 4000;
@@ -221,6 +221,14 @@ function getRoom(code) {
 }
 
 // общие комнаты быстрой игры: MAIN, MAIN2, MAIN3… Занятая гонкой комната никого не заставляет ждать
+const isFree = (code) => /^FREE\d*$/.test(code); // общий открытый мир
+function freeRoom() {
+  for (let k = 1; k <= MAX_CONN; k++) {
+    const code = k === 1 ? 'FREE' : 'FREE' + k, r = rooms.get(code);
+    if (!r || joinedPlayers(r).length < MAX_PLAYERS) return Object.assign(getRoom(code), FREE_WORLD);
+  }
+}
+const FREE_WORLD = { map: 'bay', phase: 'free', game: 'free' }; // свободная езда: без заездов и финиша
 const isQuick = (code) => /^MAIN\d*$/.test(code);
 function quickRoom() {
   for (let k = 1; k <= MAX_CONN; k++) {
@@ -235,7 +243,7 @@ function goAway(p) {
   const room = p.room;
   p.away = true;
   p.awayTimer = setTimeout(() => drop(p), AWAY_MS);
-  if (Bots && p.state) {
+  if (Bots && p.state && room.phase !== 'free') {
     if (!room.field) {
       room.field = new Bots.BotField(trackOf(room), []);
       room.field.t = Math.max(0, (Date.now() - room.startAt) / 1000);
@@ -341,7 +349,7 @@ function broadcast(room, msg) {
 }
 
 // хозяин комнаты — кто пришёл первым; ушёл — следующий
-const hostOf = (room) => (isQuick(room.code) ? null : joinedPlayers(room)[0]);
+const hostOf = (room) => (isQuick(room.code) || isFree(room.code) ? null : joinedPlayers(room)[0]);
 
 function lobbyInfo(room) {
   return {
@@ -355,7 +363,7 @@ function lobbyInfo(room) {
     map: room.map,
     vote: room.phase === 'vote' ? { at: room.voteAt, picked: room.picked } : undefined,
     laps: lapsOf(room),
-    game: room.phase === 'lobby' ? planRoles(joinedPlayers(room)).game : room.game,
+    game: room.phase === 'free' ? 'free' : room.phase === 'lobby' ? planRoles(joinedPlayers(room)).game : room.game,
     chaseMs: CHASE_MS,
     players: racers(room).map((p) => ({
       id: p.id,
@@ -585,9 +593,11 @@ function handle(p, m) {
         r = getRoom(id);
         if (isNew) {
           r.pass = cleanPass(m.pass);
-          if (MAPS.includes(m.map)) r.map = m.map;
+          if (m.map === 'bay') Object.assign(r, FREE_WORLD);
+          else if (MAPS.includes(m.map)) r.map = m.map;
         }
-      } else if (m.room === undefined || m.room === 'MAIN') r = quickRoom();
+      } else if (typeof m.room === 'string' && isFree(m.room)) r = freeRoom();
+      else if (m.room === undefined || m.room === 'MAIN') r = quickRoom();
       else r = isRoomId(m.room) ? rooms.get(m.room) : null;
       const wrong = !r ? 'noRoom' : r.pass && r.pass !== cleanPass(m.pass) ? (cleanPass(m.pass) ? 'badPass' : 'needPass') : '';
       if (wrong) {
@@ -670,7 +680,7 @@ function handle(p, m) {
     }
     case 'rooms': { // список комнат друзей для экрана «Комнаты»
       const list = [...rooms.values()].filter((r) => isRoomId(r.code) && r.players.size).slice(-40).reverse()
-        .map((r) => ({ id: r.code, host: hostOf(r)?.name || '', n: joinedPlayers(r).length, lock: !!r.pass, race: r.phase !== 'lobby' }));
+        .map((r) => ({ id: r.code, host: hostOf(r)?.name || '', n: joinedPlayers(r).length, lock: !!r.pass, race: r.phase !== 'lobby' && r.phase !== 'free', free: r.phase === 'free' || undefined }));
       send(p, { type: 'rooms', max: MAX_PLAYERS, list });
       break;
     }
@@ -693,6 +703,16 @@ function handle(p, m) {
       p.role = m.value;
       if (typeof m.model === 'string' && /^[a-z0-9-]{1,24}$/.test(m.model)) p.model = m.model; // полиция садится в свою машину
       if (p.look) p.look.tune = cleanTune(m.tune);
+      broadcast(room, lobbyInfo(room));
+      break;
+    }
+    case 'look': { // перекрасил машину в гараже открытого мира
+      const t = Date.now();
+      if (!p.joined || room.phase !== 'free' || t - (p.lastLook || 0) < 800) return;
+      p.lastLook = t;
+      if (typeof m.model === 'string' && /^[a-z0-9-]{1,24}$/.test(m.model)) p.model = m.model;
+      p.color = cleanColor(m.color, p.color);
+      p.look = cleanLook(m.look);
       broadcast(room, lobbyInfo(room));
       break;
     }
@@ -777,7 +797,8 @@ wss.on('connection', (ws) => {
   ws.on('close', () => {
     if (p.ws !== ws) return; // игрок уже вернулся с новым соединением
     const room = p.room;
-    if (p.joined && room && p.racing && !p.finished && !p.caught && (room.phase === 'countdown' || room.phase === 'race')) goAway(p);
+    if (p.joined && room && room.phase === 'free' && p.state) goAway(p);
+    else if (p.joined && room && p.racing && !p.finished && !p.caught && (room.phase === 'countdown' || room.phase === 'race')) goAway(p);
     else drop(p);
   });
 });

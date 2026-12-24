@@ -52,6 +52,9 @@
       <div id="nitroBar"><div id="nitroFill"></div></div>
       <div id="hpBar" class="hidden"><i></i></div>
     </div>
+    <div id="freeHud" class="hidden"><span id="fhClock">12:00</span><span id="fhWeather">Ясно</span><span class="c"><b id="fhCoins">0</b> монет</span></div>
+    <button id="freeBtn" type="button" class="main hidden"><kbd>E</kbd><span></span></button>
+    <div id="evBox" class="hidden"><b id="evName"></b><span id="evInfo"></span></div>
     <div id="chaseHud" class="hidden">
       <div id="chRole">Ты убегаешь</div>
       <div id="chTime">2:30</div>
@@ -97,6 +100,7 @@
       <h1>Nitro<span>Rush</span></h1>
       <label class="nick"><span>Твой ник</span><input id="nameInput" maxlength="16" placeholder="Например, Рустам" autocomplete="off" enterkeyhint="go"></label>
       <button id="playBtn" type="button" class="main big" disabled><svg><use href="#i-play"/></svg><span><b>Гонка</b><small>Онлайн, с людьми и ботами</small></span></button>
+      <button id="worldBtn" type="button" class="world"><svg><use href="#i-reset"/></svg><span><b>Открытый мир</b><small>Свободная езда, испытания, гаражи</small></span></button>
       <div class="two">
         <button id="friendsBtn" type="button" class="tile"><svg><use href="#i-users"/></svg><span><b>Комнаты</b><small>Игра с друзьями</small></span></button>
         <button id="garageBtn" type="button" class="tile"><svg><use href="#i-car"/></svg><span><b>Гараж</b><small id="garageCar"></small></span></button>
@@ -122,6 +126,7 @@
         <label class="field">Пароль
           <input id="passInput" maxlength="12" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go">
         </label>
+        <div class="field" id="kindRow">Режим<div class="seg" id="kindSeg"><button type="button" data-v="race" class="on">Гонки</button><button type="button" data-v="free">Открытый мир</button></div></div>
         <p id="roomErr" class="err" role="alert"></p>
       </div>
       <footer><button id="friendsGo" type="button" class="main"></button></footer>
@@ -155,6 +160,14 @@
       <footer><button type="button" class="main back">Готово</button></footer>
     </section>
     <p id="menuErr" role="alert">Загрузка…</p>
+  </div>
+
+  <div id="worldMap" class="hidden">
+    <canvas id="wmCanvas"></canvas>
+    <div class="legend"><span style="--c:#ffc61a">Гараж</span><span style="--c:#35d07f">Заезд</span><span style="--c:#b86bff">Дрифт</span><span style="--c:#ff4d5e">Радар</span><span style="--c:#ff9a2e">Драг</span></div>
+    <p id="wmNote" role="status">Нажми на место — построю маршрут</p>
+    <div class="zoom"><button id="wmIn" type="button" aria-label="Ближе">+</button><button id="wmOut" type="button" aria-label="Дальше">−</button></div>
+    <button id="mapClose" type="button" class="main">Закрыть</button>
   </div>
 
   <div id="vote" class="overlay dim hidden">

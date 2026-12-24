@@ -66,7 +66,8 @@ export class Net {
     const p = this.me;
     switch (m.type) {
       case 'join':
-        this.map = m.map || 'day';
+        this.map = m.room === 'FREE' ? 'bay' : m.map || 'day';
+        this.phase = this.map === 'bay' ? 'free' : 'lobby';
         this.laps = MAPS[this.map]?.laps || 3;
         this.me = { id: 'me', name: m.name, color: m.color, model: m.model, look: m.look, ready: false, racing: false, finished: false, place: 0, time: null };
         this.out({ type: 'welcome', id: 'me', map: this.map, serverTime: Date.now(), laps: this.laps });

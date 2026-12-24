@@ -158,6 +158,15 @@ body.touch #hpBar { width: 136px; }
 #freeHud { position: absolute; top: calc(16px + var(--st)); left: calc(20px + var(--sl)); display: flex; gap: 14px; padding: 10px 16px; font-size: 17px; background: var(--glass); border-radius: var(--r); }
 #freeHud .c { color: var(--acc); }
 #freeBtn { position: absolute; left: 50%; bottom: calc(170px + var(--sb)); transform: translateX(-50%); width: auto; min-height: 56px; pointer-events: auto; font-size: 20px; }
+#ping[data-q="0"] { color: #5be08a; }
+#ping[data-q="1"] { color: #ffd84a; }
+#ping[data-q="2"] { color: #ff9d3c; }
+#ping[data-q="3"] { color: #ff6b6b; }
+#goCity { justify-content: flex-start; padding: 12px 20px; }
+#goCity span { display: grid; text-align: left; }
+#goCity b { font-size: 26px; line-height: 1.1; }
+#goCity small { font-size: 14px; font-style: normal; line-height: 1.25; }
+.worlds { display: grid; gap: 16px; align-content: start; }
 #footBtn { position: absolute; right: calc(24px + var(--sr)); bottom: calc(32px + var(--sb)); width: auto; min-height: 48px; padding: 0 16px; pointer-events: auto; font-size: 16px; }
 #footBtn kbd { background: rgba(0, 0, 0, .14); border-radius: 6px; padding: 2px 8px; }
 body.touch #footBtn kbd { display: none; }

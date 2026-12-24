@@ -2,7 +2,7 @@
 import { tr } from './lang.js';
 import * as THREE from 'three';
 import { MOOD } from './nature.js';
-import { SIZE, GARAGES, districtOf } from './open.js';
+import { SIZE } from './open.js';
 import { fmtTime } from './hud.js';
 
 const $ = (id) => document.getElementById(id);
@@ -59,6 +59,18 @@ const EVENTS = [
   { id: 'r6', type: 'sprint', name: tr('Большое кольцо'), from: [240, 948], to: [-30, 955], via: [[780, 945], [1830, 120], [200, -340], [-1810, 60], [-1080, 1010]] },
   { id: 'g1', type: 'drag', name: tr('Драг 402 м'), from: [-1300, 500], to: [-898, 500] },
 ];
+// испытания Душанбе: на длинных прямых — радары, по проспектам — заезды
+function cityEvents(T) {
+  const L = [...T.roads].filter((R) => R.name && R.r >= 3).sort((a, b) => b.to - b.from - (a.to - a.from)), out = [], used = new Set();
+  for (const R of L) {
+    if (used.has(R.name) || out.length > 9) continue;
+    used.add(R.name);
+    const m = (R.from + R.to) >> 1, p = T.pts[m], a = T.pts[R.from + 4], b = T.pts[R.to - 5], n = out.length;
+    if (n < 4) out.push({ id: 'ts' + n, type: 'speed', name: `${tr('Радар')} «${R.name}»`, at: [p.x, p.z], goal: [80, 110, 140] });
+    else if (R.to - R.from > 90) out.push({ id: 'tr' + n, type: 'sprint', name: R.name, from: [a.x, a.z], to: [b.x, b.z] });
+  }
+  return out;
+}
 const COLORS = { speed: 0xff4d5e, drift: 0xb86bff, sprint: 0x35d07f, drag: 0xff9a2e, garage: 0xffc61a, shard: 0x36d6ff };
 const LETTER = { speed: tr('Р'), drift: tr('Д'), sprint: tr('З'), drag: '4' };
 const STAR_COINS = [150, 300, 600]; // за каждую новую звезду
@@ -91,7 +103,7 @@ export class Free {
     Object.assign(this, { on: true, track, world, active: null, target: null, path: null, clean: 0, hitT: 0, district: '', hold: 0, near: null, driftBank: 0, last: null });
     $('freeHud').classList.remove('hidden');
     document.body.classList.add('free');
-    this.events = EVENTS.map((e) => {
+    this.events = (track.def.city ? cityEvents(track) : EVENTS).map((e) => {
       const p = (q) => { const i = track.nearestGlobal(...q).best; return i; };
       const o = { ...e };
       if (e.at) (o.i = p(e.at)), (o.pos = track.pts[o.i]);
@@ -146,7 +158,7 @@ export class Free {
     const g = (this.marks = new THREE.Group()), pil = new THREE.CylinderGeometry(4.2, 4.2, 26, 28, 1, true).translate(0, 13, 0), a = pil.attributes.position, col = new Float32Array(a.count * 4);
     for (let i = 0; i < a.count; i++) col.set([1, 1, 1, a.getY(i) > 13 ? 0 : 0.42], i * 4);
     pil.setAttribute('color', new THREE.BufferAttribute(col, 4));
-    for (const e of [...this.events, ...GARAGES.map((x) => ({ type: 'garage', pos: new THREE.Vector3(x.x + Math.sin(x.yaw) * 17, x.y, x.z + Math.cos(x.yaw) * 17) }))]) {
+    for (const e of [...this.events, ...this.track.garages.map((x) => ({ type: 'garage', pos: new THREE.Vector3(x.x + Math.sin(x.yaw) * 17, x.y, x.z + Math.cos(x.yaw) * 17) }))]) {
       if (e.type === 'speed') {
         // радар: стойка с камерой у обочины и линия поперёк дороги
         const R = this.track.roads[this.track.road[e.i]], w = R.half, m = new THREE.Mesh(new THREE.PlaneGeometry(w * 2, 1.4).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ toneMapped: false, color: COLORS.speed, transparent: true, opacity: 0.75, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 }));
@@ -229,7 +241,14 @@ export class Free {
     this.slow = (this.slow || 0) + dt;
     if (this.slow > 0.25) {
       this.slow = 0;
-      const d = districtOf(p.x, p.z);
+      let d = T.district(p.x, p.z);
+      if (T.def.city) {
+        // в городе показываем улицу, по которой едешь
+        const o = T.nearest(p.x, p.z), R = o && T.roads[T.road[o.i]];
+        if (R?.name && o.d < R.half + 2) d = R.name;
+        if (d !== this.maybe) (this.maybe = d), (this.maybeT = 0);
+        if ((this.maybeT += 0.25) < 1) d = this.district || d; // перекрёсток проехали — не мигаем чужим названием
+      }
       if (d !== this.district) (this.district = d), hud.message(d, 2200);
       const h = this.hour, mm = Math.floor((h % 1) * 60);
       $('fhClock').textContent = `${String(Math.floor(h)).padStart(2, '0')}:${String(mm - (mm % 5)).padStart(2, '0')}`;
@@ -489,10 +508,10 @@ export class Free {
       for (let i = 0; i < S / 4; i++) {
         const x = (i * 4 + 2) / k - SIZE, z = (j * 4 + 2) / k - SIZE, y = T.terrain(x, z), q = (j * (S / 4) + i) * 4;
         let col;
-        if (y < 0) col = [38, 92, 128];
+        if (y < T.water) col = [38, 92, 128];
         else {
           const hx = T.terrain(x + 12, z), lit = Math.max(0.6, Math.min(1.4, 1 + (y - hx) * 0.05));
-          const base = x < -860 && z < 430 && z > -620 ? [128, 84, 56] : z > 985 ? [176, 158, 112] : x > -380 && x < 870 && z > 60 && z < 905 ? [74, 78, 84] : y > 170 ? [214, 220, 226] : z < -620 ? [96, 102, 94] : [72, 98, 62];
+          const cv = T.def.city ? T.def.coverAt(x, z) : -1, base = cv >= 0 ? (cv === 2 || cv === 3 ? [58, 124, 156] : cv === 1 ? [72, 104, 62] : [92, 92, 88]) : x < -860 && z < 430 && z > -620 ? [128, 84, 56] : z > 985 ? [176, 158, 112] : x > -380 && x < 870 && z > 60 && z < 905 ? [74, 78, 84] : y > 170 ? [214, 220, 226] : z < -620 ? [96, 102, 94] : [72, 98, 62];
           col = base.map((q) => q * lit);
         }
         im.data.set([...col, 255], q);
@@ -522,7 +541,7 @@ export class Free {
   icons() {
     const l = [];
     for (const e of this.events) l.push({ x: e.pos.x, z: e.pos.z, c: COLORS[e.type], t: LETTER[e.type], e, name: e.name, n: this.save.best[e.id]?.n || 0 });
-    for (const q of GARAGES) l.push({ x: q.x + Math.sin(q.yaw) * 17, z: q.z + Math.cos(q.yaw) * 17, c: COLORS.garage, t: tr('Г'), name: q.name });
+    for (const q of this.track.garages) l.push({ x: q.x + Math.sin(q.yaw) * 17, z: q.z + Math.cos(q.yaw) * 17, c: COLORS.garage, t: tr('Г'), name: q.name });
     return l;
   }
   // g — холст, (cx, cz) — центр, s — пикселей на метр, w и h — размер
@@ -542,6 +561,7 @@ export class Free {
     }
     g.textAlign = 'center';
     g.textBaseline = 'middle';
+    if (big && this.track.def.city) this.streetNames(g, X, Z, u, s, w, h);
     for (const o of this.icons()) {
       const x = X(o.x), z = Z(o.z), r = (big ? 13 : 8) * u;
       if (x < -20 || z < -20 || x > w + 20 || z > h + 20) continue;
@@ -593,6 +613,29 @@ export class Free {
       g.strokeStyle = '#fff';
       g.stroke();
       if (big) { g.font = `800 ${13 * u}px "NR", sans-serif`; g.lineWidth = 4 * u; g.strokeStyle = '#14161a'; g.strokeText(c.name, x, z - 15 * u); g.fillStyle = '#fff'; g.fillText(c.name, x, z - 15 * u); }
+    }
+  }
+  // названия улиц вдоль дорог; чем крупнее карта, тем больше улиц подписано
+  streetNames(g, X, Z, u, s, w, h) {
+    const T = this.track, px = 11 * u, taken = [];
+    g.font = `800 ${px}px "NR", sans-serif`;
+    g.lineJoin = 'round';
+    for (const R of [...T.roads].sort((a, b) => b.r - a.r || b.to - b.from - (a.to - a.from))) {
+      if (!R.name || R.r < (s > 0.9 * (devicePixelRatio || 1) ? 1 : s > 0.45 ? 2 : 3)) continue;
+      const m = (R.from + R.to) >> 1, p = T.pts[m], t = T.tan[m], x = X(p.x), y = Z(p.z), W = g.measureText(R.name).width;
+      if (x < 0 || y < 0 || x > w || y > h || (R.to - R.from) * 4 * s < W * 0.8 || taken.some((q) => Math.hypot(q[0] - x, q[1] - y) < (q[2] + W) * 0.42 + px)) continue;
+      taken.push([x, y, W]);
+      let a = Math.atan2(t.z, t.x);
+      if (Math.abs(a) > Math.PI / 2) a += Math.PI;
+      g.save();
+      g.translate(x, y);
+      g.rotate(a);
+      g.lineWidth = 3.5 * u;
+      g.strokeStyle = '#14161a';
+      g.strokeText(R.name, 0, 0);
+      g.fillStyle = '#fff';
+      g.fillText(R.name, 0, 0);
+      g.restore();
     }
   }
   minimap(cv, cars) {

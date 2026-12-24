@@ -16,6 +16,7 @@ const THREE_DIR = path.join(__dirname, 'node_modules', 'three');
 
 const lapsOf = (room) => (tracks && tracks[room.map] ? tracks[room.map].laps : 3);
 const VOTE_MS = 12000, PICK_MS = 4000; // голосование за карту и показ победителя (игра в это время строит карту)
+const VERSION = require('./package.json').version;
 const MAX_PLAYERS = 14;
 const COUNTDOWN_MS = 4000;
 const RESULTS_MS = 10000;
@@ -106,6 +107,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     return res.end(JSON.stringify({
       ok: true,
+      version: VERSION,
       uptimeMin: Math.round(process.uptime() / 60),
       players: [...players.values()].filter((p) => p.joined).length,
       rooms: rooms.size,
@@ -222,11 +224,11 @@ function getRoom(code) {
 }
 
 // общие комнаты быстрой игры: MAIN, MAIN2, MAIN3… Занятая гонкой комната никого не заставляет ждать
-const isFree = (code) => /^FREE\d*$/.test(code); // общий открытый мир
-function freeRoom() {
+const isFree = (code) => /^(FREE|DUSH)\d*$/.test(code); // общий открытый мир
+function freeRoom(kind = 'FREE') {
   for (let k = 1; k <= MAX_CONN; k++) {
-    const code = k === 1 ? 'FREE' : 'FREE' + k, r = rooms.get(code);
-    if (!r || joinedPlayers(r).length < MAX_PLAYERS) return Object.assign(getRoom(code), FREE_WORLD);
+    const code = k === 1 ? kind : kind + k, r = rooms.get(code);
+    if (!r || joinedPlayers(r).length < MAX_PLAYERS) return Object.assign(getRoom(code), FREE_WORLD, { map: kind === 'DUSH' ? 'dushanbe' : 'bay' });
   }
 }
 const FREE_WORLD = { map: 'bay', phase: 'free', game: 'free' }; // свободная езда: без заездов и финиша
@@ -594,10 +596,10 @@ function handle(p, m) {
         r = getRoom(id);
         if (isNew) {
           r.pass = cleanPass(m.pass);
-          if (m.map === 'bay') Object.assign(r, FREE_WORLD);
+          if (m.map === 'bay' || m.map === 'dushanbe') Object.assign(r, FREE_WORLD, { map: m.map });
           else if (MAPS.includes(m.map)) r.map = m.map;
         }
-      } else if (typeof m.room === 'string' && isFree(m.room)) r = freeRoom();
+      } else if (typeof m.room === 'string' && isFree(m.room)) r = freeRoom(m.room.slice(0, 4));
       else if (m.room === undefined || m.room === 'MAIN') r = quickRoom();
       else r = isRoomId(m.room) ? rooms.get(m.room) : null;
       const wrong = !r ? 'noRoom' : r.pass && r.pass !== cleanPass(m.pass) ? (cleanPass(m.pass) ? 'badPass' : 'needPass') : '';
@@ -880,7 +882,7 @@ setInterval(() => {
 }, 10000);
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`\n  NITRO RUSH запущен!\n`);
+  console.log(`\n  TOJIKISTON RP запущен!\n`);
   console.log(`  На этом компьютере:  http://localhost:${PORT}`);
   for (const list of Object.values(os.networkInterfaces())) {
     for (const a of list || []) {

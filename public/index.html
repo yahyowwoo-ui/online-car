@@ -112,6 +112,15 @@
       </div>
     </section>
 
+    <section class="screen card" data-screen="worlds" hidden>
+      <header><button type="button" class="icon back" aria-label="Ба қафо"><svg><use href="#i-left"/></svg></button><h2>Ҷаҳони озод</h2></header>
+      <div class="body worlds">
+        <button id="goCity" type="button" class="main big"><svg><use href="#i-car"/></svg><span><b>Душанбе</b><small>Маркази шаҳр, харитаи воқеӣ 1:1</small></span></button>
+        <button id="goBay" type="button" class="world"><svg><use href="#i-reset"/></svg><span><b>Халиҷи Аврора</b><small>Соҳил, дара, қуллаи барфӣ, озмоишҳо</small></span></button>
+        <p class="hint">Харитаи Душанбе: © иштирокчиёни OpenStreetMap (ODbL). Баландиҳо: SRTM</p>
+      </div>
+    </section>
+
     <section class="screen card" data-screen="maps" hidden>
       <header><button type="button" class="icon back" aria-label="Ба қафо"><svg><use href="#i-left"/></svg></button><h2>Харитаро интихоб кун</h2></header>
       <div class="body"><div id="mapCards" class="maps"></div></div>
@@ -129,7 +138,7 @@
         <label class="field">Рамз
           <input id="passInput" maxlength="12" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go">
         </label>
-        <div class="field" id="kindRow">Режим<div class="seg" id="kindSeg"><button type="button" data-v="race" class="on">Пойгаҳо</button><button type="button" data-v="free">Ҷаҳони озод</button></div></div>
+        <div class="field" id="kindRow">Режим<div class="seg" id="kindSeg"><button type="button" data-v="race" class="on">Пойгаҳо</button><button type="button" data-v="dushanbe">Душанбе</button><button type="button" data-v="bay">Аврора</button></div></div>
         <p id="roomErr" class="err" role="alert"></p>
       </div>
       <footer><button id="friendsGo" type="button" class="main"></button></footer>

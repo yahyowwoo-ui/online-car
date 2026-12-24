@@ -130,11 +130,28 @@ function base(x, z) {
 
 const KC = 48, key = (x, z) => Math.floor(x / KC) * 4096 + Math.floor(z / KC);
 
+// описание мира «Залив Аврора»; город из настоящих данных — dushanbe.js
+export const BAY = { id: 'bay', name: tr('Залив Аврора'), nodes: NODES, roads: ROADS, base, pads: PADS, garages: GARAGES, district: districtOf };
+
 export class OpenTrack {
-  constructor() {
-    this.id = 'bay';
+  constructor(def = BAY) {
+    this.def = def;
+    this.id = def.id;
+    this.base = def.base;
+    this.yards = def.pads;
+    this.garages = def.garages;
+    this.district = def.district;
+    this.water = def.sea === false ? -1e4 : SEA;
+    this.parks = [];
+    this.lots = [];
+    this.boxes = [];
+    this.cranes = [];
+    this.stations = [];
+    this.parked = [];
+    this.lights = [];
+    this.stops = null;
     this.free = true;
-    this.map = { name: tr('Залив Аврора'), laps: 0 };
+    this.map = { name: def.name, laps: 0 };
     this.half = HALF;
     this.wall = this.open = 1e6;
     this.grip = 1;
@@ -153,7 +170,8 @@ export class OpenTrack {
     this.solidGrid = new Map();
     this.buildings = [];
     this.trees = [];
-    for (const g of GARAGES) g.y = this.groundAt(g.x, g.z);
+    for (const g of this.garages) g.y = this.groundAt(g.x, g.z);
+    if (def.fill) return void (def.fill(this), this.garageWalls());
     this.fillCity();
     this.garageWalls();
     this.fillPort();
@@ -166,7 +184,8 @@ export class OpenTrack {
   buildRoads() {
     const pts = (this.pts = []), tan = (this.tan = []), road = (this.road = []), node = (this.nodeAt = []);
     const G = [];
-    for (const R of ROADS) {
+    const NODES = this.def.nodes;
+    for (const R of this.def.roads) {
       const ctrl = R.pts.map((p) => (typeof p === 'string' ? NODES[p] : p)), straight = R.k === 'st' && R.pts.every((p) => /^c\d\d$/.test(p)) || (R.k === 'ave' && /^c/.test(R.pts[0]) && R.pts.length > 4);
       const cu = new THREE.CatmullRomCurve3(ctrl.map(([x, z]) => new THREE.Vector3(x, 0, z)), !!R.loop, 'centripetal');
       const spans = R.loop ? ctrl.length : ctrl.length - 1, from = pts.length, id = this.roads.length;
@@ -185,9 +204,9 @@ export class OpenTrack {
         pts.push(new THREE.Vector3(e[0], 0, e[1]));
         road.push(id);
       }
-      this.roads.push({ ...KINDS[R.k], k: R.k, name: R.name, loop: !!R.loop, from, to: pts.length });
+      this.roads.push({ ...KINDS[R.k], ...(R.half && { half: R.half, lanes: R.lanes, one: R.one, r: R.r }), k: R.k, name: R.name, loop: !!R.loop, from, to: pts.length });
       // пустой промежуток между дорогами: помощник не должен заглядывать в чужую улицу
-      for (let k = 0; k < 40; k++) pts.push(pts[pts.length - 1].clone()), road.push(-1);
+      for (let k = 0; k < (this.def.gap || 40); k++) pts.push(pts[pts.length - 1].clone()), road.push(-1);
       G.push([from, this.roads[id].to]);
     }
     const N = (this.N = pts.length);
@@ -212,7 +231,7 @@ export class OpenTrack {
       this.curv[i] = Math.atan2(Math.sin(d), Math.cos(d)) / 16;
     }
     // высоты: дорога повторяет рельеф, но плавно; общий перекрёсток — одна высота на всех
-    const T = pts.map((p, i) => (road[i] < 0 ? 0 : Math.max(base(p.x, p.z), SEA + 5.5)));
+    const T = pts.map((p, i) => (road[i] < 0 ? 0 : this.def.over ? this.def.over(p.x, p.z) : Math.max(this.base(p.x, p.z), SEA + 5.5)));
     // сначала сглаживаем рельеф вдоль каждой дороги, потом сводим перекрёстки
     const wide = { hw: 34, pass: 16, dirt: 13, road: 18, ave: 10, st: 10 };
     for (const R of this.roads)
@@ -246,7 +265,7 @@ export class OpenTrack {
     };
     for (let r = 0; r < 120; r++) relax(0.02), join();
     // круче положенного дорога не бывает
-    for (let r = 0; r < 700; r++) {
+    for (let r = 0; r < (this.def.passes || 700); r++) {
       if (r % 2) { for (let i = 0; i < N; i++) if (road[i] >= 0 && step(i, 1) !== i) clamp(step(i, 1), i); }
       else for (let i = N - 1; i >= 0; i--) if (road[i] >= 0 && step(i, 1) !== i) clamp(step(i, 1), i);
       join();
@@ -254,7 +273,7 @@ export class OpenTrack {
     for (let r = 0; r < 14; r++) relax(0), join();
     for (let i = 0; i < N; i++) if (road[i] >= 0) pts[i].y = y[i]; else pts[i].y = pts[i - 1].y;
     // мост: под дорогой глубоко
-    this.bridge = pts.map((p, i) => road[i] >= 0 && base(p.x, p.z) < SEA + 1);
+    this.bridge = pts.map((p, i) => road[i] >= 0 && (this.def.under ? this.def.under(p.x, p.z) : this.base(p.x, p.z) < SEA + 1));
     // перекрёстки: чем ближе, тем сильнее (помощник и разметка там выключены)
     this.crossR = new Float32Array(N);
     for (const [nm, g] of Object.entries(this.nodes)) {
@@ -321,7 +340,7 @@ export class OpenTrack {
 
   // рельеф с учётом дорог (в узлах сетки): у дороги земля подходит к ней вплотную
   terrain(x, z) {
-    const n = this.onto(x, z), far = base(x, z);
+    const n = this.onto(x, z), far = this.base(x, z);
     if (!n) return far;
     const h = n.R.half, k = smoothstep(h + 7, h + 41, n.d);
     if (this.bridge[n.i]) return far;
@@ -354,12 +373,13 @@ export class OpenTrack {
     return this.soil(x, z) + (this.padHere(x, z) ? 0.04 : 0);
   }
   padHere(x, z) {
-    return PADS.find((p) => Math.abs(x - p.x) < p.hx && Math.abs(z - p.z) < p.hz);
+    return this.yards.find((p) => Math.abs(x - p.x) < p.hx && Math.abs(z - p.z) < p.hz);
   }
   surface(x, z) {
     const n = this.onto(x, z);
     if (n && n.d < n.R.half + 1) return n.R.dirt ? 'dirt' : 'road';
     if (this.padHere(x, z)) return 'road';
+    if (this.def.surface) return this.def.surface(x, z);
     if (z > 985 || (x < -1000 && z > 900)) return 'sand';
     return x < -850 && z < 420 ? 'sand' : z < -900 && this.soil(x, z) > 165 ? 'snow' : 'grass';
   }
@@ -408,17 +428,24 @@ export class OpenTrack {
     return { best, bd };
   }
   garageNear(x, z) {
-    return GARAGES.some((g) => Math.hypot(g.x - x, g.z - z) < 16);
+    return this.garages.some((g) => Math.hypot(g.x - x, g.z - z) < 16);
   }
   // начало: улица у гаража в центре
   gridPose(slot = 0) {
+    if (this.def.city) {
+      // улица у первого гаража: машины в ряд, лицом по ходу
+      const g = this.garages[0] || { x: 0, z: 0 }, c = this.nearestGlobal(g.x, g.z).best, R = this.roads[this.road[c]], i = Math.max(R.from + 1, Math.min(R.to - 2, c - 6 - Math.floor(slot / 2) * 3)), t = this.tan[i], q = this.at(i, R.one && slot % 2 ? 2 : -2);
+      return { pos: new THREE.Vector3(q.x, this.groundAt(q.x, q.z), q.z), yaw: Math.atan2(t.x, t.z), i };
+    }
     const x = -260 + (slot % 8) * 14, z = slot % 2 ? 801.5 : 808.5, i = this.nearest(x, z).i, east = slot % 2 === 0;
     return { pos: new THREE.Vector3(x, this.groundAt(x, z), z), yaw: east ? Math.PI / 2 : Math.PI / 2, i };
   }
   // место на дороге рядом: справа по ходу
   roadPose(x, z, yaw = 0) {
     const i = this.nearestGlobal(x, z).best, t = this.tan[i], fw = t.x * Math.sin(yaw) + t.z * Math.cos(yaw) >= 0 ? 1 : -1, R = this.roads[this.road[i]];
-    return { pos: this.at(i, -fw * Math.min(R.half * 0.5, 4.5)), yaw: Math.atan2(t.x * fw, t.z * fw), i };
+    // на односторонней — только по ходу движения
+    const d = R.one ? 1 : fw;
+    return { pos: this.at(i, R.one ? 0 : -d * Math.min(R.half * 0.5, 4.5)), yaw: Math.atan2(t.x * d, t.z * d), i };
   }
 
   // ---------- твёрдые предметы ----------
@@ -566,7 +593,7 @@ export class OpenTrack {
   }
   garageWalls() {
     // стены гаража твёрдые, спереди ворота 9 м; крышу и начинку рисует openworld.js
-    for (const g of GARAGES) {
+    for (const g of this.garages) {
       const c = Math.cos(g.yaw), s = Math.sin(g.yaw), at = (u, v) => [g.x + u * c + v * s, g.z - u * s + v * c];
       for (const [u, v, hx, hz] of [[-13, 0, 0.35, 10], [13, 0, 0.35, 10], [0, -10, 13.3, 0.35], [-9, 10, 4.3, 0.35], [9, 10, 4.3, 0.35]]) this.box(...at(u, v), hx, hz, g.yaw, 7);
       for (const [u, v] of [[-10.5, -6], [10.5, -6]]) this.box(...at(u, v), 1.6, 2.4, g.yaw, 2);
@@ -623,7 +650,7 @@ export class OpenTrack {
     };
     for (const p of this.lots) for (let x = p.x0 + 29.5; x < p.x1 - 28; x += 3) for (const [z, y] of [[p.z0 + 29.8, 0], [p.z1 - 29.8, Math.PI]]) if (r() < 0.42) put(x, z, y);
     for (let k = 0; k < 7; k++) if (r() < 0.75) put(-690 + k * 7, 560, 0);
-    for (const g of GARAGES) for (const u of [-17, -20.5]) { const c = Math.cos(g.yaw), n = Math.sin(g.yaw), x = g.x + u * c + 4 * n, z = g.z - u * n + 4 * c; if (this.clear(x, z, 2.4) && !(this.onto(x, z)?.d < this.onto(x, z)?.R.half + 3)) put(x, z, g.yaw); }
+    for (const g of this.garages) for (const u of [-17, -20.5]) { const c = Math.cos(g.yaw), n = Math.sin(g.yaw), x = g.x + u * c + 4 * n, z = g.z - u * n + 4 * c; if (this.clear(x, z, 2.4) && !(this.onto(x, z)?.d < this.onto(x, z)?.R.half + 3)) put(x, z, g.yaw); }
     // светофоры на перекрёстках проспектов
     this.lights = Object.entries(this.nodes).filter(([, g]) => g.length > 1 && g.every((i) => this.roads[this.road[i]].walk) && g.some((i) => this.roads[this.road[i]].k === 'ave')).map(([, g]) => g);
   }
@@ -645,10 +672,10 @@ export class OpenTrack {
   roomFor(x, z, r) {
     const n = this.onto(x, z);
     if (n && n.d < n.R.half + r + 3.4) return false;
-    if (PADS.some((p) => Math.abs(x - p.x) < p.hx + r + 2 && Math.abs(z - p.z) < p.hz + r + 2)) return false;
+    if (this.yards.some((p) => Math.abs(x - p.x) < p.hx + r + 2 && Math.abs(z - p.z) < p.hz + r + 2)) return false;
     if (!this.clear(x, z, r)) return false;
     const h = this.soil(x, z);
-    return h > SEA + 1.6 && Math.abs(this.soil(x + r, z) - h) + Math.abs(this.soil(x, z + r) - h) < r * 1.1;
+    return h > this.water + 1.6 && Math.abs(this.soil(x + r, z) - h) + Math.abs(this.soil(x, z + r) - h) < r * 1.1;
   }
   fillTrees() {
     const r = seeded(909), add = (x, z, kind, h) => {
@@ -686,7 +713,7 @@ export class OpenTrack {
           if (this.crossR[i]) continue;
           for (const s of [-1, 1]) {
             const x = this.pts[i].x + this.side[i].x * s * (R.half + 3.2), z = this.pts[i].z + this.side[i].z * s * (R.half + 3.2);
-            if (r() < 0.8 && this.clear(x, z, 0.4) && !GARAGES.some((g) => Math.hypot(g.x - x, g.z - z) < 38)) add(x, z, R.k === 'ave' ? 'palm' : 'round', 5 + r() * 2);
+            if (r() < 0.8 && this.clear(x, z, 0.4) && !this.garages.some((g) => Math.hypot(g.x - x, g.z - z) < 38)) add(x, z, R.k === 'ave' ? 'palm' : 'round', 5 + r() * 2);
           }
         }
     for (const k of this.parks) for (let q = 0; q < 46; q++) {

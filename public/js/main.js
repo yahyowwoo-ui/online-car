@@ -5,6 +5,7 @@ import { Track, MAPS, MAP_IDS, useRoad } from './track.js';
 import { World, THEMES } from './world.js';
 import { OpenTrack } from './open.js';
 import { OpenWorld } from './openworld.js';
+import { loadDushanbe, dushanbe } from './dushanbe.js';
 import { Free } from './free.js';
 import { setupTone, Eye, GAIN, GOAL } from './tone.js';
 import { MOOD, setCarSky } from './nature.js';
@@ -125,8 +126,8 @@ addEventListener('resize', onResize);
 
 // ================= Мир =================
 let mapPick = MAPS[localStorage.getItem('nr_map')] ? localStorage.getItem('nr_map') : 'day'; // карта для офлайна и своей комнаты
-const isMap = (id) => id === 'bay' || !!MAPS[id];
-const makeTrack = (id) => (id === 'bay' ? new OpenTrack() : new Track(id));
+const isMap = (id) => id === 'bay' || (id === 'dushanbe' && !!dushanbe()) || !!MAPS[id];
+const makeTrack = (id) => (id === 'bay' ? new OpenTrack() : id === 'dushanbe' ? new OpenTrack(dushanbe()) : new Track(id));
 const makeWorld = (t) => (t.free ? new OpenWorld(t, scene, sunDir) : new World(t, scene, sunDir));
 let track = new Track(mapPick);
 useRoad(track);
@@ -1016,7 +1017,9 @@ function shopCar() {
   markCar();
   renderTune();
 }
-$('worldBtn').onclick = () => needName() || enter('FREE', 'race', false);
+$('worldBtn').onclick = () => needName() || showScreen('worlds');
+$('goBay').onclick = () => enter('FREE', 'race', false);
+$('goCity').onclick = () => enter('DUSH', 'race', false);
 $('minimap').addEventListener('click', () => free.on && free.showMap(true));
 $('friendsBtn').onclick = () => showScreen('friends');
 $('offlineBtn').onclick = () => needName() || showScreen('maps');
@@ -1468,7 +1471,7 @@ function startLoading() {
       throw e;
     })
     .then(() => {
-      if (/^Загрузка/.test($('menuErr').textContent)) $('menuErr').textContent = '';
+      if (/^(Загрузка|Боркун)/.test($('menuErr').textContent)) $('menuErr').textContent = '';
       showPreview();
       returnAfterReload();
       loadRest(want);
@@ -1578,6 +1581,18 @@ async function enter(code, mode, quick) {
     }
     $('menuErr').textContent = '';
   }
+  // карта Душанбе — отдельный файл: качаем только тем, кто туда едет
+  if ((code === 'DUSH' || (!code && roomKind === 'dushanbe') || /^\d{6}$/.test(code || '')) && !dushanbe()) {
+    $('menuErr').textContent = tr('Загрузка карты Душанбе…');
+    try {
+      await Promise.race([loadDushanbe(), new Promise((_, no) => setTimeout(() => no(new Error(tr('сеть не отвечает'))), 60000))]);
+    } catch (e) {
+      menuBusy(false);
+      $('menuErr').textContent = tr`Карта Душанбе не загрузилась (${e.message}). Нажми ещё раз.`;
+      return;
+    }
+    $('menuErr').textContent = '';
+  }
   room = code || 'MAIN';
   chaseMode = mode;
   autoReady = quick;
@@ -1597,10 +1612,10 @@ async function enter(code, mode, quick) {
   try {
     if (!net.open) await net.connect();
   } catch {
-    if (code === 'FREE') {
+    if (code === 'FREE' || code === 'DUSH') {
       // нет интернета — в открытый мир можно и одному
       net.use('offline');
-      net.send({ type: 'join', name: myName, color: myColor, model: myModel, look: lookOf(myModel), room: 'FREE' });
+      net.send({ type: 'join', name: myName, color: myColor, model: myModel, look: lookOf(myModel), room: code });
       return;
     }
     $('menuErr').textContent = tr('Нет связи с сервером. Проверь интернет и нажми ещё раз.');
@@ -1609,7 +1624,7 @@ async function enter(code, mode, quick) {
   } finally {
     clearInterval(tick);
   }
-  net.send({ type: 'join', name: myName, color: myColor, model: myModel, look: lookOf(myModel), room: code || undefined, map: !code && roomKind === 'free' ? 'bay' : mapPick, create: !code, pass: roomPass, role: chaseMode });
+  net.send({ type: 'join', name: myName, color: myColor, model: myModel, look: lookOf(myModel), room: code || undefined, map: !code && roomKind !== 'race' ? roomKind : mapPick, create: !code, pass: roomPass, role: chaseMode });
 }
 $('playBtn').onclick = () => (needName() ? 0 : net.canOnline ? enter('MAIN', 'race', true) : $('offlineBtn').onclick());
 $('friendsGo').onclick = () => {
@@ -1647,6 +1662,7 @@ let token = '', lostAt = 0, lapDirty = false;
 let keepSolo = false;
 const soloChase = () => chase.active && !chase.online;
 net.on('welcome', (m) => {
+  if (m.map === 'dushanbe' && !dushanbe()) return loadDushanbe().then(() => net.emit('welcome', m), () => (net.quiet(), menuBusy(false), ($('menuErr').textContent = tr('Нет связи с сервером. Проверь интернет и нажми ещё раз.'))));
   setMap(m.map);
   myId = m.id;
   token = m.token || '';
@@ -3010,6 +3026,7 @@ function frame(at = 0) {
     freeMood(joined);
     rain.update(dt, camera.position, studioOn || !joined ? 0 : free.rain, joined ? phys.vx : 0, joined ? phys.vz : 0);
     world.clock = serverNow();
+    world.eye = camera.position;
     world.update(dt, spot.x, spot.z, joined ? phys.vx : 0, joined ? phys.vz : 0);
   } else world.update(dt * ts);
   air.pts.visible = !!air.cfg && !track.free && !studioOn && !(joined && phys.proj && track.under(phys.proj.i)); // под землёй ни снега, ни листьев

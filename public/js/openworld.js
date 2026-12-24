@@ -5,9 +5,11 @@ import { Builder, setPalette, PAL, World } from './world.js';
 import { groundMaterial, Leaves, leafMaterial, skyMaterial, waterMaterial, KIND, MOOD } from './nature.js';
 import { drawTower, PLAZA } from './city.js';
 import { parkedCar } from './car.js';
-import { SIZE, SEA, CHUNK, CELL, GRID, PADS, GARAGES, noise, seeded } from './open.js';
+import { SIZE, SEA, CHUNK, CELL, GRID, noise, seeded } from './open.js';
+import { drawHouse, drawSights, peaksGeometry, PEAK_K, COVER, SIGHTS } from './dushanbe.js';
 
 const NEAR = 430, SECTOR = 500, SECTOR_R = 1500;
+const TOWN = 0xa79d8a; // утоптанная земля и старый асфальт дворов
 const BOX = [0xc23b2e, 0x2a6cb0, 0x2f8f5b, 0xe39a1f, 0x7d8790, 0xe6e2d8];
 const HOUSE = ['wallA', 'wallB', 'wallC', 'wallD'];
 const mix = (a, b, k) => a + (b - a) * k;
@@ -31,9 +33,10 @@ export class OpenWorld {
     this.far();
     this.skyMesh = this.sky();
     this.group.add(this.skyMesh);
-    // море до горизонта
+    // море до горизонта, а в городе — река и озёра
     const w = new Builder(), y = SEA - 0.05;
-    for (let i = -8; i < 8; i++) for (let j = 0; j < 9; j++) {
+    if (track.def.city) this.cityWater(w);
+    else for (let i = -8; i < 8; i++) for (let j = 0; j < 9; j++) {
       const x0 = i * 420, z0 = 820 + j * 330;
       w.quad([x0, y, z0 + 330], [x0 + 420, y, z0 + 330], [x0 + 420, y, z0], [x0, y, z0], j < 1 ? PAL.water : PAL.waterDeep);
     }
@@ -44,8 +47,9 @@ export class OpenWorld {
     this.bulbMat = new THREE.PointsMaterial({ map: glowTexture(), color: 0xffe2b0, size: 3.4, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
     // светофоры: две группы направлений переключаются по очереди
     this.lamps = [0x35e06a, 0xff3528, 0x35e06a, 0xff3528].map((c) => new THREE.PointsMaterial({ map: glowTexture(), color: c, size: 1.5, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, fog: true }));
-    this.boards();
-    this.garages = GARAGES.map((g) => this.garage(g));
+    if (track.def.city) this.peaks(), this.flag();
+    else this.boards();
+    this.garages = track.garages.map((g) => this.garage(g));
     const s = track.gridPose(0).pos;
     this.startPos = s.clone();
     this.load(s.x, s.z, 0, 0, 14); // первые участки — сразу, остальные по ходу игры
@@ -147,6 +151,10 @@ export class OpenWorld {
     g.setIndex(idx);
   }
   soilColor(x, z, y, flat) {
+    if (this.track.def.city) {
+      const k = this.track.def.coverAt(x, z), q = noise(x * 0.021 + 3, z * 0.021);
+      return k === COVER.river ? (q > 0.5 ? PAL.rock : PAL.rockDark) : k === COVER.park ? (q > 0.5 ? PAL.grass : PAL.grassDark) : q > 0.66 ? PAL.grass : q > 0.5 ? PAL.grassDry : TOWN;
+    }
     const n = noise(x * 0.021 + 3, z * 0.021), canyon = x < -860 && z < 430 && z > -620;
     if (y < SEA + 2.4 || (z > 975 && flat > 0.7)) return PAL.sand;
     if (canyon) return flat < 0.78 ? (n > 0.5 ? 0xc4603a : 0xa8492b) : n > 0.6 ? 0xe89a62 : 0xd97a48;
@@ -232,7 +240,7 @@ export class OpenWorld {
     this.chunks.set(ci + ',' + cj, { g: grp, x: x0 + CHUNK / 2, z: z0 + CHUNK / 2 });
     this.dirty = true;
   }
-  kindOf = (hex) => (this.kinds ??= new Map([[PAL.grass, KIND.grass], [PAL.grassDark, KIND.grass], [PAL.grassDry, KIND.grass], [PAL.sand, KIND.sand], [PLAZA, KIND.sand], [PAL.rock, KIND.rock], [PAL.rockDark, KIND.rock], [PAL.snow, KIND.snow], [0xc4603a, KIND.rock], [0xa8492b, KIND.rock], [0xe89a62, KIND.sand], [0xd97a48, KIND.sand]])).get(hex) ?? KIND.grass;
+  kindOf = (hex) => (this.kinds ??= new Map([[PAL.grass, KIND.grass], [PAL.grassDark, KIND.grass], [PAL.grassDry, KIND.grass], [PAL.sand, KIND.sand], [PLAZA, KIND.sand], [TOWN, KIND.sand], [PAL.rock, KIND.rock], [PAL.rockDark, KIND.rock], [PAL.snow, KIND.snow], [0xc4603a, KIND.rock], [0xa8492b, KIND.rock], [0xe89a62, KIND.sand], [0xd97a48, KIND.sand]])).get(hex) ?? KIND.grass;
 
   // кусок дороги от точки i до следующей
   roadPiece(b, i, pool, bulbs) {
@@ -259,9 +267,13 @@ export class OpenWorld {
     const mark = [], two = R.k !== 'pass', L = R.lanes, w = (h - 0.6) / L, plain = cr > 0;
     if (!plain) {
       mark.push([-h + 0.35, -h + 0.55, PAL.white], [h - 0.55, h - 0.35, PAL.white]);
-      if (two) mark.push([-0.32, -0.12, PAL.center], [0.12, 0.32, PAL.center]);
+      if (R.one) {
+        // односторонняя: только прерывистые линии между полосами
+        const q = (2 * h - 1.2) / L;
+        if (Math.floor(rel / 2) % 2 === 0) for (let k = 1; k < L; k++) mark.push([-h + 0.6 + k * q - 0.08, -h + 0.6 + k * q + 0.08, PAL.white]);
+      } else if (two) mark.push([-0.32, -0.12, PAL.center], [0.12, 0.32, PAL.center]);
       else if (Math.floor(rel / 2) % 2) mark.push([-0.09, 0.09, PAL.center]);
-      if (Math.floor(rel / 2) % 2 === 0) for (let k = 1; k < L; k++) for (const s of [-1, 1]) mark.push([s * k * w - 0.08, s * k * w + 0.08, PAL.white]);
+      if (!R.one && Math.floor(rel / 2) % 2 === 0) for (let k = 1; k < L; k++) for (const s of [-1, 1]) mark.push([s * k * w - 0.08, s * k * w + 0.08, PAL.white]);
       mark.sort((p, q) => p[0] - q[0]);
     }
     let o = -h;
@@ -269,6 +281,8 @@ export class OpenWorld {
     strip(o, h, PAL.road);
     if (R.walk && !bridge) {
       for (const s of [-1, 1]) {
+        // рядом другая проезжая часть — вместо тротуара газон
+        if (T.def.city) { const e = T.at(i, s * (h + 4)), o = T.nearest(e.x, e.z); if (o && T.road[o.i] !== T.road[i] && o.d < T.roads[T.road[o.i]].half + 1.5) { const v = s > 0 ? [h, h + 2.4] : [-h - 2.4, -h]; strip(...v, PAL.verge, 0.02); continue; } }
         const q = (a, c, hex, ya, yc) => (s > 0 ? strip(a, c, hex, ya, yc) : strip(-c, -a, hex, yc, ya));
         q(h, h + 0.02, 0xa9a59b, 0, 0.16);
         q(h + 0.02, h + 0.3, 0xd6d2c8, 0.16);
@@ -332,7 +346,8 @@ export class OpenWorld {
   places(b, x0, z0, pool, bulbs) {
     const T = this.track, inside = (x, z) => x >= x0 && x < x0 + CHUNK && z >= z0 && z < z0 + CHUNK, up = (x, z, y = 0) => [x, T.groundAt(x, z) + y, z];
     // асфальт площадок по сетке рельефа
-    for (const P of PADS) {
+    if (T.def.city) drawSights(b, T, inside);
+    for (const P of T.yards) {
       const a0 = Math.max(x0, P.x - P.hx), a1 = Math.min(x0 + CHUNK, P.x + P.hx), c0 = Math.max(z0, P.z - P.hz), c1 = Math.min(z0 + CHUNK, P.z + P.hz);
       if (a0 >= a1 || c0 >= c1) continue;
       const nx = Math.ceil((a1 - a0) / CELL), nz = Math.ceil((c1 - c0) / CELL), hex = P.kind === 'port' ? 0x8b8c8a : PAL.road;
@@ -374,7 +389,7 @@ export class OpenWorld {
       bulbs.push(...f(0, 27, -20));
       pool.push([c.x, 0, c.z - 8, 20]);
     }
-    if (inside(T.tower.x, T.tower.z)) {
+    if (T.tower && inside(T.tower.x, T.tower.z)) {
       const q = up(T.tower.x, T.tower.z), f = (x, y, z) => [q[0] + x, q[1] + y, q[2] + z];
       b.lathe(f, 14, [[4.6, -1], [3.4, 4], [3.1, 26], [6.4, 30]], 0xe6e2d8);
       b.lathe(f, 14, [[6.4, 30], [7.4, 34.5]], 0x2f6c80);
@@ -458,11 +473,19 @@ export class OpenWorld {
       pool.push([g.x, 0, g.z, 15]);
       bulbs.push(...f(-4, 4.8, 0), ...f(4, 4.8, 0));
     }
+    for (const q of T.stops || []) if (inside(q.x, q.z)) {
+      const i = T.nearestGlobal(q.x, q.z).best, R = T.roads[T.road[i]], p0 = T.pts[i], sg = (q.x - p0.x) * T.side[i].x + (q.z - p0.z) * T.side[i].z >= 0 ? 1 : -1, p = T.at(i, sg * (R.half + 3.9)), t = T.tan[i], s = T.side[i], f = (x, y, z) => [p.x + t.x * x - s.x * sg * z, p.y + 0.16 + y, p.z + t.z * x - s.z * sg * z];
+      if (Math.hypot(q.x - p0.x, q.z - p0.z) > R.half + 16 || !T.clear(p.x, p.z, 1.2)) continue;
+      b.box(f, -2.6, 2.6, 2.5, 2.66, -0.9, 0.9, 0x1f6f54);
+      for (const x of [-2.5, 2.5]) b.box(f, x - 0.06, x + 0.06, 0, 2.5, -0.85, -0.73, 0x2b3036);
+      b.box(f, -2.5, 2.5, 0.5, 2.3, -0.84, -0.79, 0x8fc3d4);
+      b.box(f, -1.6, 1.6, 0.4, 0.52, -0.7, -0.2, 0x9c6b3f);
+    }
     // по точкам дорог: остановки в городе и провода за городом
     const key = Math.floor(x0 / CHUNK) + ',' + Math.floor(z0 / CHUNK);
     for (const i of this.pointsOf.get(key) || []) {
       const R = T.roads[T.road[i]], rel = i - R.from;
-      if (R.walk && rel % 34 === 17 && !T.crossR[i]) {
+      if (!T.stops && R.walk && rel % 34 === 17 && !T.crossR[i]) {
         const sd = Math.floor(rel / 34) % 2 ? 1 : -1, p = T.at(i, sd * (R.half + 3.9)), t = T.tan[i], s = T.side[i], f = (x, y, z) => [p.x + t.x * x - s.x * sd * z, p.y + 0.16 + y, p.z + t.z * x - s.z * sd * z];
         b.box(f, -2.6, 2.6, 2.5, 2.66, -0.9, 0.9, 0x2b3036);
         for (const x of [-2.5, 2.5]) b.box(f, x - 0.06, x + 0.06, 0, 2.5, -0.85, -0.73, 0x2b3036);
@@ -486,6 +509,88 @@ export class OpenWorld {
           }
       }
     }
+  }
+  // ---------- Душанбе: вода, флаг, горы ----------
+  cityWater(w) {
+    const T = this.track, D = T.def;
+    for (const r of D.rivers)
+      for (let q = 0; q < r.p.length - 1; q++) {
+        const [ax, az] = r.p[q], [bx, bz] = r.p[q + 1], L = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.ceil(L / 40)), sx = (-(bz - az) / L) * (r.w / 2 + 7), sz = ((bx - ax) / L) * (r.w / 2 + 7);
+        for (let k = 0; k < n; k++) {
+          const p = (u) => { const x = mix(ax, bx, u), z = mix(az, bz, u); return [x, D.over(x, z) - 4.3, z]; }, a = p(k / n), c = p((k + 1.06) / n);
+          if (Math.max(Math.abs(a[0]), Math.abs(a[2])) > 2080) continue;
+          w.quad([a[0] - sx, a[1], a[2] - sz], [a[0] + sx, a[1], a[2] + sz], [c[0] + sx, c[1], c[2] + sz], [c[0] - sx, c[1], c[2] - sz], PAL.water);
+        }
+      }
+    for (const l of D.lakes) {
+      const v = l.p.map(([x, z]) => new THREE.Vector2(x, z));
+      let y = -1e9;
+      for (const [x, z] of l.p) y = Math.max(y, T.groundAt(x, z));
+      for (const t of THREE.ShapeUtils.triangulateShape(v, [])) {
+        const q = t.map((i) => [l.p[i][0], y + 0.1, l.p[i][1]]);
+        if ((q[1][0] - q[0][0]) * (q[2][2] - q[0][2]) - (q[1][2] - q[0][2]) * (q[2][0] - q[0][0]) > 0) q.reverse();
+        w.tri(...q, PAL.water);
+      }
+    }
+    if (!w.p.length) w.tri([0, -50, 0], [1, -50, 0], [0, -50, 1], PAL.water);
+  }
+  // горы стоят вокруг города: масштаб 1:18 вокруг камеры даёт точно тот же вид, что и настоящие 38 км
+  peaks() {
+    const m = new THREE.ShaderMaterial({
+      uniforms: { uSun: MOOD.sunDir, uSunC: MOOD.sunCol, uLow: MOOD.low, uTop: MOOD.top, uNight: MOOD.night, uWet: MOOD.wet, uK: { value: PEAK_K } },
+      vertexShader: 'varying vec3 vP, vN; varying float vD; uniform float uK; void main(){ vP = position; vN = normal; vec4 mv = modelViewMatrix * vec4(position, 1.0); vD = length(mv.xyz) * uK; gl_Position = projectionMatrix * mv; }',
+      fragmentShader: `varying vec3 vP, vN; varying float vD; uniform vec3 uSun, uSunC, uLow, uTop; uniform float uNight, uWet;
+float h2(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+float ns(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h2(i), h2(i + vec2(1.0, 0.0)), f.x), mix(h2(i + vec2(0.0, 1.0)), h2(i + 1.0), f.x), f.y); }
+void main(){
+  vec3 n = normalize(vN); float r = ns(vP.xz * 0.0021) * 0.6 + ns(vP.xz * 0.0067) * 0.4, y = vP.y + (r - 0.5) * 520.0;
+  n = normalize(n + vec3(ns(vP.xz * 0.004) - 0.5, 0.0, ns(vP.zx * 0.004 + 7.0) - 0.5) * 0.55);
+  vec3 c = mix(vec3(0.17, 0.21, 0.07), vec3(0.31, 0.22, 0.12), smoothstep(200.0, 1000.0, y));
+  c = mix(c, vec3(0.27, 0.23, 0.20), smoothstep(0.86, 0.62, n.y));
+  c = mix(c, vec3(0.82, 0.86, 0.92), smoothstep(1750.0, 2250.0, y) * smoothstep(0.42, 0.7, n.y));
+  float d = max(dot(n, uSun), 0.0);
+  c = c * (uSunC * d * 0.95 + mix(uTop, vec3(dot(uTop, vec3(0.33))), 0.45) * (0.30 + 0.16 * n.y));
+  // дымка: чем дальше гора, тем ближе её цвет к горизонту
+  float f = 1.0 - exp(-vD / mix(80000.0, 12000.0, uWet));
+  gl_FragColor = vec4(mix(c, uLow, clamp(f, 0.0, 0.94)), 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`,
+    });
+    const p = (this.peakMesh = new THREE.Mesh(peaksGeometry(this.track.def), m));
+    p.renderOrder = -9;
+    p.frustumCulled = false;
+    p.scale.setScalar(1 / PEAK_K);
+    p.onAfterRender = (r) => r.clearDepth(); // дальше рисуется город — всегда поверх гор
+    this.group.add(p);
+  }
+  // государственный флаг 60 × 30 м на мачте 165 м
+  flag() {
+    const T = this.track, [x, z] = T.def.at(...SIGHTS[0].at), c = document.createElement('canvas'), g = c.getContext('2d');
+    c.width = 1024;
+    c.height = 512;
+    const h = 512 / 7;
+    g.fillStyle = '#cc1417'; g.fillRect(0, 0, 1024, h * 2);
+    g.fillStyle = '#ffffff'; g.fillRect(0, h * 2, 1024, h * 3);
+    g.fillStyle = '#0a6b25'; g.fillRect(0, h * 5, 1024, h * 2);
+    // корона и семь звёзд
+    g.fillStyle = '#f3bd19';
+    const X = 512, Y = 282, star = (sx, sy, r) => { g.beginPath(); for (let k = 0; k < 10; k++) { const a = -Math.PI / 2 + (k * Math.PI) / 5, q = k % 2 ? r * 0.42 : r; g.lineTo(sx + Math.cos(a) * q, sy + Math.sin(a) * q); } g.fill(); };
+    g.beginPath(); g.moveTo(X - 46, Y + 34); g.lineTo(X + 46, Y + 34); g.lineTo(X + 42, Y + 20); g.lineTo(X - 42, Y + 20); g.fill();
+    for (const [dx, w, t] of [[-32, 15, 16], [0, 19, 34], [32, 15, 16]]) { g.beginPath(); g.moveTo(X + dx - w, Y + 18); g.quadraticCurveTo(X + dx - w, Y - 2, X + dx, Y - t); g.quadraticCurveTo(X + dx + w, Y - 2, X + dx + w, Y + 18); g.fill(); }
+    for (let k = 0; k < 7; k++) { const a = Math.PI + ((k + 0.5) / 7) * Math.PI; star(X + Math.cos(a) * 84, Y + 14 + Math.sin(a) * 78, 11); }
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 8;
+    const m = new THREE.MeshLambertMaterial({ map: t, side: THREE.DoubleSide, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.12 });
+    m.onBeforeCompile = (s) => {
+      s.uniforms.uT = this.time;
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform float uT;').replace('#include <begin_vertex>', '#include <begin_vertex>\nfloat q = uv.x; transformed.z += sin(q * 7.5 - uT * 2.1) * 3.4 * q + sin(q * 15.0 - uT * 3.3 + uv.y * 2.0) * 0.9 * q; transformed.y -= q * q * 4.5;');
+    };
+    const f = new THREE.Mesh(new THREE.PlaneGeometry(60, 30, 48, 12).translate(30, 0, 0), m);
+    f.position.set(x + 0.6, T.groundAt(x, z) + 148, z);
+    f.frustumCulled = false;
+    this.group.add(f);
   }
   // большие указатели над шоссе
   boards() {
@@ -550,6 +655,7 @@ export class OpenWorld {
     this.sectors.set(id, { g: grp, x: s.x, z: s.z });
   }
   building(b, h) {
+    if (h.poly) return drawHouse(b, h);
     const c = Math.cos(h.yaw), s = Math.sin(h.yaw), f = (x, y, z) => [h.x + x * c + z * s, h.y + y, h.z - x * s + z * c], r = seeded(h.id * 97 + 5);
     if (h.house) {
       // домики те же, что на других картах; тени и занятость места здесь не нужны
@@ -639,6 +745,7 @@ export class OpenWorld {
     // по очереди: участок земли, потом порция домов или деревьев
     this.load(x, z, vx, vz, this.tick % 2 ? 1 : 0);
     this.skyMesh.position.set(x, 0, z);
+    if (this.peakMesh && this.eye) this.peakMesh.position.set(this.eye.x * (1 - 1 / PEAK_K), this.eye.y * (1 - 1 / PEAK_K), this.eye.z * (1 - 1 / PEAK_K));
     this.lampMat.opacity = MOOD.night.value;
     this.bulbMat.opacity = MOOD.night.value;
     this.lampMat.visible = this.bulbMat.visible = MOOD.night.value > 0.03;

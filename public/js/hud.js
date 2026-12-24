@@ -247,7 +247,7 @@ export class Hud {
     const e = (this.pingEl ??= $('ping'));
     e.hidden = !ms;
     e.textContent = tr`${Math.round(ms)} мс`;
-    e.classList.toggle('bad', ms > 180);
+    e.dataset.q = ms <= 60 ? 0 : ms <= 120 ? 1 : ms <= 200 ? 2 : 3; // зелёный, жёлтый, оранжевый, красный
   }
 
   setRace(visible, pos, total, lap, laps, timeMs) {

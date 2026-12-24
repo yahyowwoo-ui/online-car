@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { ROAD_HALF, CURB_W, WALL, smoothstep } from './track.js';
 import { KIND, groundMaterial, Leaves, leafMaterial, skyMaterial, waterMaterial } from './nature.js';
+import { STONE } from './dushanbe.js';
 import { buildCity, Wheel, FACADES, ROUND, PLAZA } from './city.js';
 
 // Единая палитра мира. Меняйте цвета здесь.
@@ -79,6 +80,7 @@ export const THEMES = {
     },
   },
 };
+THEMES.dushanbe = THEMES.bay;
 export const PAL = { ...BASE };
 
 // повторяемая случайность: мир одинаковый у всех игроков
@@ -121,6 +123,7 @@ export function setPalette(id) {
   if (id === 'city' || id === 'bay') {
     for (const h of FACADES) kinds.set(h, KIND.tower);
     for (const h of ROUND) kinds.set(h, KIND.band);
+    for (const h of STONE) kinds.set(h, KIND.tower);
     kinds.set(PLAZA, KIND.sand);
   }
   put(id === 'canyon' || id === 'snow' ? KIND.rock : KIND.grass, 'mid');

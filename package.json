@@ -1,7 +1,7 @@
 {
   "name": "nitro-rush",
-  "version": "1.0.0",
-  "description": "Онлайн 3D-гонки в браузере (Three.js + Node.js WebSocket)",
+  "version": "2.0.0",
+  "description": "TOJIKISTON RP: открытый мир и гонки в браузере (Three.js + Node.js WebSocket)",
   "main": "server.js",
   "private": true,
   "scripts": {

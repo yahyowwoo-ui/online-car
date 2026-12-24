@@ -5,7 +5,7 @@ import * as THREE from 'three';
 const web = typeof document !== 'undefined'; // на сервере и в проверках картинок нет
 
 // из чего поверхность: по этому коду шейдер выбирает рисунок
-export const KIND = { plain: 0, asphalt: 1, grass: 2, rock: 3, sand: 4, snow: 5 };
+export const KIND = { plain: 0, asphalt: 1, grass: 2, rock: 3, sand: 4, snow: 5, tower: 6, band: 7 };
 
 function rand(seed) {
   let s = seed;
@@ -112,6 +112,20 @@ float relief(vec2 uv, float e, vec4 ch) { return dot(texture2D(uN, uv) - texture
     float rip = texture2D(uN, vec2(g.x * 0.05 + g.y * 0.02, g.y * 0.16)).b, grain = texture2D(uN, g * 0.5).r, big = texture2D(uN, g * 0.012).a;
     c *= (0.84 + 0.22 * rip) * mix(0.84 + 0.3 * grain, 1.0, far) * (0.84 + 0.32 * big);
     c *= 1.0 + relief(vec2(g.x * 0.05 + g.y * 0.02, g.y * 0.16), 0.02, vec4(0.0, 0.0, 1.0, 0.0)) * 0.45 * (1.0 - far);
+  } else if (k > 5.5) {
+    // фасад: этажи и окна по сетке; стекло отражает небо, вдали сетка сливается в ровный тон
+    vec2 T = normalize(vec2(-vN.z, vN.x) + 1e-5);
+    vec2 w = vec2(dot(g, T) / 3.1, vP.y / 3.4), q = fract(w), id = floor(w), fw = max(fwidth(w), vec2(1e-4));
+    float side = step(abs(vN.y), 0.5), soft = clamp(max(fw.x, fw.y) * 1.6, 0.0, 1.0);
+    vec2 e0 = smoothstep(vec2(0.12, 0.2) - fw, vec2(0.12, 0.2) + fw, q), e1 = 1.0 - smoothstep(vec2(0.88, 0.86) - fw, vec2(0.88, 0.86) + fw, q);
+    if (k > 6.5) e0.x = e1.x = 1.0, id.x = 0.0; // круглые башни: сплошные ленты стекла
+    float win = mix(e0.x * e0.y * e1.x * e1.y, 0.5, soft) * side, rnd = fract(sin(dot(id, vec2(12.9898, 78.233))) * 43758.5453);
+    vec3 V = normalize(cameraPosition - vP);
+    float up = clamp(reflect(-V, vN).y * 1.6 + 0.35, 0.0, 1.0), fres = 0.35 + 0.65 * pow(1.0 - abs(dot(V, vN)), 2.0);
+    vec3 glass = mix(vec3(0.05, 0.085, 0.115), mix(vec3(0.62, 0.74, 0.8), vec3(0.16, 0.4, 0.72), up), fres * 0.75) * (0.72 + 0.5 * mix(rnd, 0.5, soft));
+    glass += vec3(0.5, 0.42, 0.3) * step(0.93, rnd) * (1.0 - soft) * 0.5;
+    c *= 0.86 + 0.14 * texture2D(uN, vec2(dot(g, T), vP.y) * 0.05).a;
+    c = mix(c, glass, win * 0.94);
   } else {
     // снег: мягкие наносы, голубые тени, искры
     float drift = mix(texture2D(uN, g * vec2(0.035, 0.06)).a, texture2D(uN, g * 0.0058).a, smoothstep(90.0, 420.0, length(vViewPosition))), grain = texture2D(uN, g * 0.6).r;

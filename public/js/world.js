@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { ROAD_HALF, CURB_W, WALL, smoothstep } from './track.js';
 import { KIND, groundMaterial, Leaves, leafMaterial, skyMaterial, waterMaterial } from './nature.js';
+import { buildCity, Wheel, FACADES, ROUND, PLAZA } from './city.js';
 
 // Единая палитра мира. Меняйте цвета здесь.
 const BASE = {
@@ -50,6 +51,14 @@ export const THEMES = {
       skyTop: 0x0f7fe0, skyMid: 0x46b4f4, skyLow: 0xc8eefa,
       grass: 0x8dc04c, grassDark: 0x69a53e, grassDry: 0xd8cf7c, verge: 0xe3d196, sand: 0xf3dfa6, rock: 0xb09a7e, rockDark: 0x907b62, water: 0x18c5cf, waterDeep: 0x0b93bd, mid: 0x8aa85a, high: 0xa3aeb4,
       wallA: 0xffffff, wallB: 0xffd9b8, wallC: 0xf7efe0, wallD: 0xf2a98c, roof: 0xe0734a,
+    },
+  },
+  city: {
+    fog: 0xcfe3ee, fogNear: 340, fogFar: 2400, sky: 0xe8f2ff, bounce: 0xb9ae9c, hemi: 1.8, sun: 0xffeccb, sunPower: 2.9,
+    pal: {
+      skyTop: 0x1a6fce, skyMid: 0x63b2ee, skyLow: 0xe3eff2,
+      road: 0x55585f, roadDark: 0x4d5057, pave: 0xd8d4ca, paveDark: 0xcac5ba,
+      grass: 0x82b34c, grassDark: 0x69993f, grassDry: 0xb7b56a, verge: 0x84b049, sand: 0xf0dcab, rock: 0xa79a8a, rockDark: 0x8a7d6e, water: 0x1db4cc, waterDeep: 0x0a7fb4, mid: 0x869e62, high: 0xa4adb6,
     },
   },
   canyon: {
@@ -101,6 +110,11 @@ function setPalette(id) {
   put(soil, 'grass', 'grassDark', 'grassDry');
   put(id === 'coast' ? KIND.sand : soil, 'verge');
   put(KIND.sand, 'sand');
+  if (id === 'city') {
+    for (const h of FACADES) kinds.set(h, KIND.tower);
+    for (const h of ROUND) kinds.set(h, KIND.band);
+    kinds.set(PLAZA, KIND.sand);
+  }
   put(id === 'canyon' || id === 'snow' ? KIND.rock : KIND.grass, 'mid');
   put(KIND.rock, 'rock', 'rockDark', 'high');
   put(id === 'canyon' ? KIND.rock : KIND.snow, 'snow');
@@ -139,7 +153,7 @@ class Builder {
     const key = (i) => (Math.round(P[i * 3] * 6) + 60000) * 137438953472 + (Math.round(P[i * 3 + 2] * 6) + 60000) * 262144 + Math.round(P[i * 3 + 1] * 6) + 60000;
     const sum = [];
     for (let i = 0; i < n; i++) {
-      if (K[i] < 2) continue;
+      if (K[i] < 2 || K[i] > 5) continue;
       const k = key(i), q = i * 3;
       let s = near.get(k);
       if (s === undefined) near.set(k, (s = sum.length / 7)), sum.push(0, 0, 0, 0, 0, 0, 0);
@@ -149,7 +163,7 @@ class Builder {
     }
     const nn = N.slice();
     for (let i = 0; i < n; i++) {
-      if (K[i] < 2) continue;
+      if (K[i] < 2 || K[i] > 5) continue;
       const q = i * 3, o = near.get(key(i)) * 7, L = Math.hypot(sum[o], sum[o + 1], sum[o + 2]) || 1, x = sum[o] / L, y = sum[o + 1] / L, z = sum[o + 2] / L;
       if (x * N[q] + y * N[q + 1] + z * N[q + 2] > 0.45) (nn[q] = x), (nn[q + 1] = y), (nn[q + 2] = z);
       for (let j = 0; j < 3; j++) C[q + j] = C[q + j] * 0.25 + (sum[o + 3 + j] / sum[o + 6]) * 0.75;
@@ -216,7 +230,8 @@ export class World {
     this.chunks = Array.from({ length: CHUNKS }, () => new Builder());
     this.shade = new Builder();
     this.groundY = Math.min(...track.pts.map((p) => p.y)) - 0.6;
-    this.lake = !this.home ? (track.id === 'coast' ? { x: 0, z: -1130, r: 690, y: this.groundY - 1.2 } : { x: 1e5, z: 1e5, r: 1, y: this.groundY - 1.2 }) : { x: -72, z: 2, r: 92, y: this.groundY - 1.2 };
+    this.city = track.id === 'city';
+    this.lake = this.city ? { ...track.map.sea, y: this.groundY - 1.2 } : !this.home ? (track.id === 'coast' ? { x: 0, z: -1130, r: 690, y: this.groundY - 1.2 } : { x: 1e5, z: 1e5, r: 1, y: this.groundY - 1.2 }) : { x: -72, z: 2, r: 92, y: this.groundY - 1.2 };
     this.taken = []; // занятые места: [x, z, радиус]
 
     this.road();
@@ -232,6 +247,9 @@ export class World {
       this.cliffs();
       this.arches();
       this.desert();
+    } else if (this.city) {
+      buildCity(this);
+      this.forest();
     } else if (!this.home) {
       this.hamlets();
       this.boulders();
@@ -249,6 +267,7 @@ export class World {
     this.group.add(...near, this.mountains(), this.sky());
     this.meadow();
     if (this.lake.r > 1) this.group.add(this.water());
+    if (this.city) this.group.add((this.wheel = new Wheel(this)).group);
     this.group.add((this.sky2 = this.balloons()));
     // «запечённые» тени деревьев и домов: лежат на дороге, в реальном времени не считаются
     const sh = this.shade.mesh(
@@ -268,6 +287,7 @@ export class World {
   update(dt) {
     this.t = (this.t || 0) + dt;
     this.time.value = this.t;
+    if (this.wheel) this.wheel.update(this.t);
     this.sky2.position.y = Math.sin(this.t * 0.35) * 5;
     this.sky2.updateMatrix();
   }
@@ -285,6 +305,7 @@ export class World {
           if (r() > q || this.track.under(i)) continue;
           const w = this.e(i, s), from = ROAD_HALF + CURB_W + 1.2;
           if (this.paved(i) && w < WALL + 5) continue;
+          if (this.city && s > 0 && i > 40 && i < 434) continue; // на пляже трава не растёт
           const off = s * (from + r() ** 1.7 * Math.min(34, w + 9 - from)), p = this.v(i, off), a = Math.abs(off);
           if (a > w - 1.2 && a < w + 1.2) continue;
           if (this.track.ramps.some((t) => i > t.i - 14 && i < t.i + 14 && Math.abs(off - t.off) < t.w / 2 + 1.5) || this.track.pads.some((t) => i > t.i - 3 && i < t.i + 28 && Math.abs(off - t.off) < t.w)) continue;
@@ -314,6 +335,7 @@ export class World {
     this.group.removeFromParent();
     this.group.traverse((o) => {
       if (o.geometry) o.geometry.dispose();
+      if (o.isInstancedMesh) o.dispose();
       if (o.material) o.material.dispose();
     });
   }
@@ -415,6 +437,9 @@ export class World {
     }
   }
 
+  newBuilder() {
+    return new Builder();
+  }
   chunk(i) {
     const N = this.track.N;
     return this.chunks[Math.floor(((((i % N) + N) % N) / N) * CHUNKS)];
@@ -446,6 +471,7 @@ export class World {
   // город и крутые повороты: вместо травы у дороги — широкий асфальт и светлый тротуар
   paved(i) {
     const t = this.track, N = t.N, k = ((i % N) + N) % N;
+    if (t.map.streets && (t.onBridge(k, 14) || t.map.streets.some(([a, b]) => k > a && k < b))) return true;
     if (k > N - 34 || k < (this.home ? 196 : 40)) return true;
     for (let d = -24; d <= 24; d += 8) if (t.corner[(k + d + N) % N] > 0.3) return true;
     return false;
@@ -475,10 +501,11 @@ export class World {
     };
     const paint = (o, seg, i, c) => {
       const a = Math.abs(o), out = Math.min(c, C - 2 - c); // 0 — дальний склон, 1 — за забором, 2…4 — поле, 5 — обочина
-      if (out < 2) return [out ? PAL.grass : PAL.grassDark, 0.94 + hash2(seg, Math.sign(o) * 3) * 0.12];
+      if (out < 2) return [this.city && o > 0 && i > 46 && i < 428 ? PAL.sand : out ? PAL.grass : PAL.grassDark, 0.94 + hash2(seg, Math.sign(o) * 3) * 0.12];
       if (out < F) {
         const under = this.track.under(i), tight = this.e(i, o) < WALL + 5;
         if (under || (tight && this.paved(i))) return out === 5 ? [PAL.apron, 1] : [seg % 2 ? PAL.pave : PAL.paveDark, 1];
+        if (this.city && o > 0 && i > 46 && i < 428) return out === 5 ? [PAL.apron, 1] : out === 4 ? [seg % 2 ? PAL.pave : PAL.paveDark, 1] : [PAL.sand, 1]; // набережная и пляж
         if (out === 5) return [PAL.verge, 0.95 + hash2(seg, Math.sign(o)) * 0.1];
         // поле пятнами: трава, сухая трава, тропинки
         const n = noise(i * 0.045 + o * 0.03, o * 0.06 + 5);
@@ -497,6 +524,7 @@ export class World {
       for (let c = 0; c < C - 1; c++) {
         const [hex, k0] = paint((p0[c] + p0[c + 1]) / 2, s, i0, c);
         if (under && (c < 3 || c > C - 5)) continue;
+        if ((c < 2 || c > C - 4) && this.track.onBridge(i0) && this.track.onBridge(i1)) continue; // у моста нет насыпи
         const k = under ? k0 * (under.dark ? 0.24 : 0.5) : k0; // под землёй темнее
         b.quad(this.v(i0, p0[c], dy(c, i0)), this.v(i1, p1[c], dy(c, i1)), this.v(i1, p1[c + 1], dy(c + 1, i1)), this.v(i0, p0[c + 1], dy(c + 1, i0)), hex, k);
       }
@@ -675,12 +703,12 @@ export class World {
   }
   forest() {
     const r = this.rnd, id = this.track.id, N = this.track.N;
-    const kind = { snow: () => (r() < 0.86 ? 'pine' : 'bush'), drift: () => (r() < 0.45 ? 'round' : r() < 0.6 ? 'poplar' : r() < 0.5 ? 'pine' : 'bush'), peak: () => (r() < 0.8 ? 'pine' : 'bush'), coast: () => (r() < 0.62 ? 'palm' : r() < 0.4 ? 'round' : 'bush') }[id];
+    const kind = { city: () => (r() < 0.5 ? 'palm' : r() < 0.75 ? 'round' : 'bush'), snow: () => (r() < 0.86 ? 'pine' : 'bush'), drift: () => (r() < 0.45 ? 'round' : r() < 0.6 ? 'poplar' : r() < 0.5 ? 'pine' : 'bush'), peak: () => (r() < 0.8 ? 'pine' : 'bush'), coast: () => (r() < 0.62 ? 'palm' : r() < 0.4 ? 'round' : 'bush') }[id];
     // деревья рощами: где-то густой лес, где-то открытый вид
     for (let i = 0; i < N; i += 2)
       for (const s of [-1, 1]) {
         const grove = smoothstep(0.32, 0.62, noise(i * 0.016 + s * 7, 2.5));
-        if (r() > (id === 'coast' ? 0.12 + grove * 0.5 : 0.2 + grove * 0.75)) continue;
+        if (r() > (id === 'coast' || id === 'city' ? 0.12 + grove * 0.5 : 0.2 + grove * 0.75)) continue;
         this.tree(i, s * (this.e(i, s) + 3.6 + r() * r() * 74), kind(), 6 + r() * 7);
       }
   }
@@ -1034,13 +1062,13 @@ export class World {
   shadowBox(f, x, z, H) {
     // тень от трёх стен, полосами по высоте
     for (const [a, b] of [[[-x, z], [x, z]], [[x, z], [x, -z]], [[-x, -z], [-x, z]]])
-      for (let k = 0; k < 5; k++)
+      for (let k = 0, K = Math.max(5, Math.ceil(H / 8)); k < K; k++)
         for (let m = 0; m < 3; m++) {
           const pt = (u, h) => {
             const p = f(a[0] + (b[0] - a[0]) * u, 0, a[1] + (b[1] - a[1]) * u);
             return this.drop(p[0], p[2], h);
           };
-          const u0 = m / 3, u1 = (m + 1) / 3, h0 = (H * k) / 5, h1 = (H * (k + 1)) / 5;
+          const u0 = m / 3, u1 = (m + 1) / 3, h0 = (H * k) / K, h1 = (H * (k + 1)) / K;
           this.shadowPoly([pt(u0, h0), pt(u1, h0), pt(u1, h1), pt(u0, h1)]);
         }
   }
@@ -1065,12 +1093,14 @@ export class World {
     // холмы и овраги помельче — чтобы склоны не были ровными
     far += (noise(x * 0.045 + 9, z * 0.045) - 0.5) * 9 * sh + (noise(x * 0.11, z * 0.11 + 4) - 0.5) * 3.4 * sh;
     const w = this.e(best, this.track.project(x, z, best).off), k = smoothstep(w + 14, w + 50, d);
-    return (this.track.pts[best].y - 3.2) * (1 - k) + far * k;
+    const B = this.track.map.bridge, br = B ? smoothstep(0, 16, best - B.a) * smoothstep(0, 16, B.b - best) : 0; // под мостом — вода
+    const kk = k + (1 - k) * br;
+    return (this.track.pts[best].y - 3.2) * (1 - kk) + far * kk;
   }
   // высота, на которой стоят деревья: лента обочины у дороги или рельеф
   height(x, z) {
     const pr = this.track.project(x, z), a = Math.abs(pr.off), w = this.e(pr.i, pr.off);
-    const rib = a > w + 12 ? -99 : pr.y - (a < w + 4.5 ? 0.45 : 0.5 + ((a - w - 4.5) / 7.5) * 5);
+    const rib = a > w + 12 || this.track.onBridge(pr.i) ? -99 : pr.y - (a < w + 4.5 ? 0.45 : 0.5 + ((a - w - 4.5) / 7.5) * 5);
     return Math.max(rib, this.terrain(x, z) - 0.5);
   }
   ground() {
@@ -1084,7 +1114,9 @@ export class World {
       const y = (a[1] + c[1] + d[1]) / 3, x = (a[0] + c[0] + d[0]) / 3, z = (a[2] + c[2] + d[2]) / 3;
       const steep = Math.max(a[1], c[1], d[1]) - Math.min(a[1], c[1], d[1]), n = noise(x * 0.025 + 3, z * 0.025);
       let hex = n > 0.66 ? PAL.grassDry : n > 0.42 ? PAL.grass : PAL.grassDark;
-      if (Math.hypot(x - L.x, z - L.z) < L.r + 40 && y < L.y + 2) hex = PAL.sand;
+      if (Math.hypot(x - L.x, z - L.z) < L.r + (this.city ? 95 : 40) && y < L.y + (this.city ? 5 : 2)) hex = PAL.sand;
+      else if (this.city && !this.inside(x, z) && Math.hypot(x - L.x, z - L.z) < L.r + 190 && x < 260) hex = PAL.sand; // пляж
+      else if (this.city && this.inside(x, z) && noise(x * 0.012 + 40, z * 0.012) > 0.34) hex = PLAZA; // дворы и площади между домами
       else if (steep > (S * 13) / 18) hex = noise(x * 0.012, z * 0.012 + 9) > 0.5 ? PAL.rock : PAL.rockDark;
       b.tri(a, c, d, hex);
     };
@@ -1108,6 +1140,15 @@ export class World {
         b.tri(p(j, i), p(j + 1, i + 1), p(j + 1, i), c(0));
         if (j) b.tri(p(j, i), p(j, i + 1), p(j + 1, i + 1), c(1));
       }
+    if (this.city) {
+      // открытое море за заливом
+      const y = L.y - 0.25, X = 2600, Z = -940, q = 8;
+      for (let i = 0; i < q; i++)
+        for (let j = 0; j < 4; j++) {
+          const x0 = -X + (i / q) * 2 * X, x1 = x0 + (2 * X) / q, z0 = Z - j * 450, z1 = z0 - 450;
+          b.quad([x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1], j > 1 ? PAL.water : PAL.waterDeep);
+        }
+    }
     const m = b.mesh(waterMaterial(PAL, this.sunDir, this.time));
     m.renderOrder = -5;
     return m;
@@ -1132,6 +1173,11 @@ export class World {
       for (const [pa, w, ph] of peaks) h += ph * m * Math.max(0, 1 - Math.abs(Math.atan2(Math.sin(a - pa), Math.cos(a - pa))) / w) ** 1.15;
       const rough = Math.sin(Math.min(1, t * 1.25) * Math.PI) * (26 + h * 0.3);
       h += (ridge(u * 0.55 + f, v * 0.55) - 0.6) * rough + (ridge(u * 1.3, v * 1.3 + f) - 0.55) * rough * 0.42;
+      if (this.city) {
+        // со стороны моря гор нет — вода до горизонта
+        const q = Math.abs(Math.atan2(Math.sin(a + 1.45), Math.cos(a + 1.45))), k = smoothstep(0.72, 1.12, q);
+        h = h * k - 60 * (1 - k);
+      }
       return [cx + Math.cos(a) * r, this.groundY + h, cz + Math.sin(a) * r];
     };
     const face = (a, c, d) => {
@@ -1153,7 +1199,7 @@ export class World {
 
   sky() {
     const id = this.track.id;
-    const m = new THREE.Mesh(new THREE.SphereGeometry(2700, 32, 18), skyMaterial(PAL, this.sunDir, this.time, { cover: { day: 0.5, canyon: 0.42, snow: 0.72, drift: 0.55, peak: 0.6, coast: 0.45 }[id], warm: id === 'canyon' || id === 'drift' ? 1 : 0 }));
+    const m = new THREE.Mesh(new THREE.SphereGeometry(2700, 32, 18), skyMaterial(PAL, this.sunDir, this.time, { cover: { city: 0.4, day: 0.5, canyon: 0.42, snow: 0.72, drift: 0.55, peak: 0.6, coast: 0.45 }[id], warm: id === 'canyon' || id === 'drift' ? 1 : 0 }));
     m.position.set(this.track.cx, 0, this.track.cz);
     m.renderOrder = -10;
     m.frustumCulled = false;

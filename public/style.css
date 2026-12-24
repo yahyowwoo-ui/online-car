@@ -261,8 +261,8 @@ body.roomOpen :is(#hud, #touch) { visibility: hidden; }
 #vote .card { width: 860px; }
 #vote header { justify-content: space-between; }
 #voteTime { color: var(--acc); }
-#voteCards { grid-template-columns: repeat(3, 1fr); }
-#voteCards img { height: 112px; }
+#voteCards { grid-template-columns: repeat(4, 1fr); }
+#voteCards img { height: 96px; }
 #voteCards button:disabled { opacity: 1; }
 #voteCards button.off { opacity: .3; }
 #voteCards .n { position: absolute; top: 8px; right: 8px; min-width: 36px; padding: 4px 8px; font-style: normal; text-align: center; color: var(--navy); background: var(--acc); border-radius: 8px; }

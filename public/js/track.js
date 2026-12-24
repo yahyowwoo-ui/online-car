@@ -134,6 +134,31 @@ export const MAPS = {
     ],
   },
 };
+MAPS.city = {
+  name: 'Город у моря',
+  about: 'Небоскрёбы, мост над морем, пляж',
+  half: 13, wall: 21, open: 58, laps: 2,
+  sea: { x: 150, z: -1130, r: 720 },
+  control: [[-420, 3, -330], [-200, 3, -360], [0, 4, -370], [180, 9, -430], [330, 14, -560], [500, 14, -610], [650, 10, -510], [690, 6, -330], [620, 5, -160], [460, 6, -80], [440, 6, 60], [560, 8, 170], [510, 10, 320], [320, 9, 340], [190, 8, 215], [40, 8, 180], [-60, 8, 300], [-220, 7, 350], [-390, 6, 260], [-370, 5, 90], [-480, 4, -20], [-570, 3, -190]],
+  bridge: { a: 430, b: 712 }, // дорога идёт по мосту: земля и вода остаются внизу
+  streets: [[1010, 1400], [1840, 2230]], // улицы между домами: забор близко
+  tunnels: [{ a: 1636, in: 1670, out: 1770, b: 1804, depth: 7, dark: true, split: true }],
+  ramps: [
+    { i: 230, off: -5.5, w: 6.4, len: 11, h: 1.7 },
+    { i: 266, off: 5.5, w: 6.4, len: 11, h: 1.7 },
+    { i: 930, off: 0, w: 6.4, len: 11, h: 1.8 },
+    { i: 1545, off: 4, w: 6.4, len: 11, h: 1.6 },
+    { i: 2400, off: -4, w: 6.4, len: 11, h: 1.8 },
+  ],
+  pads: [
+    { i: 110, off: 0, w: 4.6, len: 36 },
+    { i: 470, off: 0, w: 4.6, len: 36 },
+    { i: 620, off: 6, w: 4.6, len: 36 },
+    { i: 1700, off: -5.8, w: 4.6, len: 36 },
+    { i: 2090, off: 0, w: 4.6, len: 36 },
+    { i: 2590, off: 0, w: 4.6, len: 36 },
+  ],
+};
 export const MAP_IDS = Object.keys(MAPS);
 
 export function smoothstep(a, b, x) {
@@ -206,6 +231,7 @@ export class Track {
       let w = open;
       if (i < 24 || i > N - 36 || i < (map.city || 0)) w = wall;
       if (this.tunnels.some((t) => i > t.in - 24 && i < t.out + 24)) w = wall;
+      if ((map.streets || []).some(([a, b]) => i > a && i < b) || this.onBridge(i, 12)) w = wall;
       if ((map.narrow || []).some((k) => Math.abs(i - k) < 16)) w = wall;
       if (curv[i] * sd > 1e-4) w = Math.min(w, 0.78 / (curv[i] * sd) - 3);
       if (w > wall)
@@ -262,6 +288,11 @@ export class Track {
   rampAt(i, along, off) {
     const n = this.rampNear(i, along, off);
     return n ? this.rampH(n.r, n.s) : 0;
+  }
+  // на мосту ли эта точка (pad — с запасом в обе стороны)
+  onBridge(i, pad = 0) {
+    const b = this.map.bridge;
+    return !!b && i >= b.a - pad && i <= b.b + pad;
   }
   // под землёй ли эта точка трассы
   under(i) {

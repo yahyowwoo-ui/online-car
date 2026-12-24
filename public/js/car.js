@@ -2,8 +2,8 @@
 // Ниже — подвеска и аркадная физика.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { ROAD_HALF, CURB_W, WALL, smoothstep } from './track.js';
-import { ENGINE, GEARS, engineAccel, airDrag, nitroAccel, sideGrip, PLAIN } from './drive.js';
+import { ROAD_HALF, CURB_W } from './track.js';
+import { ENGINE, GEARS, cornerSpeed, engineAccel, airDrag, nitroAccel, sideGrip, PLAIN } from './drive.js';
 import { attachLook, mountsFromBox, PLATE_SHARED } from './plates.js';
 
 export const MAX_SPEED = 68;   // м/с ≈ 245 км/ч (получается из drive.js: мотор против воздуха)
@@ -440,7 +440,7 @@ export function rideHeight(o, ground, ramp, dt) {
 const AXLE = 1.4;
 export function seat(track, x, z, yaw, hint, pr) {
   const sn = Math.sin(yaw), cs = Math.cos(yaw);
-  const low = (p) => p.y - 0.3 * smoothstep(ROAD_HALF + CURB_W, ROAD_HALF + CURB_W + 1.5, Math.abs(p.off));
+  const low = (p) => p.y - 0.02 * Math.min(1, Math.max(0, Math.abs(p.off) - ROAD_HALF)); // обочина и поле вровень с дорогой
   const F = track.project(x + sn * AXLE, z + cs * AXLE, hint), B = track.project(x - sn * AXLE, z - cs * AXLE, hint);
   let hf = low(F), hb = low(B), ramp = 0;
   const n = track.rampNear(pr.i, pr.along, pr.off, AXLE, AXLE);
@@ -490,6 +490,7 @@ export class CarPhysics {
     this.ride = {}; // прыжок: высота, скорость падения, сколько в воздухе
     this.land = 0;
     this.pull = 0; // без колеса машину тянет в сторону
+    this.help = false; // помощь в управлении: держит дорогу, притормаживает перед крутым поворотом
     this.sens = 1; // чувствительность руля из настроек: 0,5…2
     this.spec = PLAIN; // характер машины (drive.js → CAR_STATS)
     this.gear = 1;
@@ -572,7 +573,7 @@ export class CarPhysics {
     this.steer += (target - this.steer) * Math.min(1, dt * rate * this.sens * (this.driftMode ? 1.5 : 1));
     const low = Math.max(this.onRoad || Math.abs(fwd) < 0.8 ? 0 : 0.45, Math.min(1, Math.abs(fwd) / 8)); // на обочине руль слушается и на малой скорости
     // быстрее, чем держат шины, повернуть нельзя: на скорости дуга шире, перед крутым поворотом надо тормозить или дрифтовать
-    const hold = sideGrip(Math.abs(fwd)) * S.g * track.grip * (this.onRoad ? 1 : 0.9);
+    const hold = sideGrip(Math.abs(fwd)) * S.g * track.grip * (this.onRoad ? 1 : 0.9) * (this.help ? 1.3 : 1);
     const gain = this.sens < 1 ? 0.5 + 0.5 * this.sens : 1 + (this.sens - 1) * 0.18;
     let yawRate = this.steer * gain * Math.min(H.yawMax * low, hold / Math.max(1, Math.abs(fwd))) * (fwd < 0 ? -1 : 1);
     // ---- управляемый дрифт ----
@@ -628,17 +629,35 @@ export class CarPhysics {
     // скорость собираем в старых осях, поворот применяем после — так появляется занос
     this.vx = hx * fwd + rx * lat;
     this.vz = hz * fwd + rz * lat;
-    // руль отпущен — помогаем встать вдоль дороги
-    if (!this.driftMode && target === 0 && !flying && this.onRoad && fwd > 10) {
+    if (this.help && !this.driftMode && !flying && this.onRoad && fwd > 8) {
+      let da = Math.atan2(pr0.t.x, pr0.t.z) - this.yaw;
+      da = Math.atan2(Math.sin(da), Math.cos(da));
+      if (Math.abs(da) < 0.9) {
+        // машина сама поворачивает вместе с дорогой; руль — чтобы перестроиться. Рулишь — помощь слабее
+        const N = track.N, near = track.curv[(pr0.i + Math.round((fwd * 0.12) / track.seg)) % N];
+        const free = 1 - Math.min(1, Math.abs(this.steer)) * 0.55;
+        yawRate += near * fwd * (0.55 + 0.45 * free) + da * 2.4 * free;
+        // у края асфальта мягко возвращаем к середине
+        const edge = Math.abs(pr0.off) - (ROAD_HALF - 2.5);
+        if (edge > 0 && target === 0) yawRate -= Math.sign(pr0.off) * Math.min(0.35, edge * 0.12);
+        const cap = (hold * 1.15) / Math.max(8, fwd);
+        yawRate = Math.max(-Math.max(cap, 0.4), Math.min(Math.max(cap, 0.4), yawRate));
+      }
+      // впереди крутой поворот, а скорость велика — сама притормаживает
+      let c = 0;
+      for (let k = 4; k < (fwd * 1.05) / track.seg; k += 3) c = Math.max(c, Math.abs(track.curv[(pr0.i + k) % track.N]));
+      const safe = cornerSpeed(c, track.grip * S.g * 1.3) * 0.97;
+      if (fwd > safe && !input.handbrake) fwd -= Math.min(20, (fwd - safe) * 4) * dt;
+    } else if (!this.driftMode && target === 0 && !flying && this.onRoad && fwd > 10) {
       let da = Math.atan2(pr0.t.x, pr0.t.z) - this.yaw;
       da = Math.atan2(Math.sin(da), Math.cos(da));
       if (Math.abs(da) < 0.35) yawRate += da * H.align * Math.min(1, fwd / 30);
     }
-    // съехал с дороги — машина сама подруливает обратно; руль игрока важнее
-    if (!this.onRoad && !this.driftMode && !flying && fwd > 1) {
+    // в поле можно кататься свободно; отпустил руль — машина сама возвращается к дороге
+    if (!this.onRoad && !this.driftMode && !flying && fwd > 1 && target === 0) {
       let da = Math.atan2(pr0.t.x, pr0.t.z) - Math.sign(pr0.off) * H.returnAngle - this.yaw;
       da = Math.atan2(Math.sin(da), Math.cos(da));
-      if (Math.abs(da) < 1.7) yawRate += Math.max(-0.6, Math.min(0.6, da)) * H.returnPull * (target * da < 0 ? 0.35 : 1);
+      if (Math.abs(da) < 1.7) yawRate += Math.max(-0.6, Math.min(0.6, da)) * H.returnPull;
     }
     // у кузова есть вес: поворот набирается и гаснет не мгновенно
     if (this.pull && !flying) yawRate += this.pull * Math.min(1, fwd / 20);
@@ -661,7 +680,7 @@ export class CarPhysics {
     // отбойники
     const pr = track.project(this.pos.x, this.pos.z, this.hint);
     this.hint = pr.i;
-    const lim = WALL - 1.1;
+    const lim = track.edgeAt(pr.i, pr.off, pr.along) - 1.1;
     this.wallHit = 0;
     this.scrape = null;
     if (Math.abs(pr.off) > lim) {
@@ -742,7 +761,7 @@ export class CarPhysics {
       for (const a of [2.32, -2.32])
         for (const b of [0.97, -0.97]) {
           const x = this.pos.x + sn * a + cs * b, z = this.pos.z + cs * a - sn * b, p = track.project(x, z, this.hint);
-          const over = Math.abs(p.off) - (WALL - 0.08);
+          const over = Math.abs(p.off) - (track.edgeAt(p.i, p.off, p.along) - 0.08);
           if (over > 0 && (!wall || over > wall.over)) wall = { over, p, x, z };
           const half = track.splitAt(p.i), into = half + 0.06 - sg * p.off;
           if (half > 0 && into > 0 && (!mid || into > mid.over)) mid = { over: into, p, x, z };

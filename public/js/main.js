@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Track, MAPS, MAP_IDS, useRoad, WALL, ROAD_HALF, CURB_W, smoothstep } from './track.js';
+import { Track, MAPS, MAP_IDS, useRoad } from './track.js';
 import { World, THEMES } from './world.js';
 import { GEARS, carContact, CAR_STATS, PLAIN } from './drive.js';
 import {
@@ -351,6 +351,7 @@ const settings = {
   ctl: localStorage.getItem('nr_ctl'),
   side: localStorage.getItem('nr_side') === 'right' ? 'right' : 'left',
   sens: Number(localStorage.getItem('nr_sens')) || 1,
+  help: localStorage.getItem('nr_help') !== 'off', // помощь в управлении — включена сразу
   gas: localStorage.getItem('nr_gas') === 'manual' ? 'manual' : 'auto', // автогаз на телефоне
 };
 if (!isPhone) settings.ctl = 'keys';
@@ -439,6 +440,8 @@ function applyControls() {
   wheelEl.classList.toggle('hidden', settings.ctl !== 'wheel');
   for (const b of $('ctlSeg').children) b.classList.toggle('on', b.dataset.v === settings.ctl);
   phys.sens = settings.ctl === 'wheel' ? 1 : settings.sens; // экранный руль умножает угол сам
+  phys.help = settings.help;
+  for (const b of $('helpSeg').children) b.classList.toggle('on', (b.dataset.v === 'on') === settings.help);
   $('sens').value = settings.sens;
   $('sensVal').textContent = '×' + settings.sens.toFixed(1);
   for (const b of $('blurSeg').children) b.classList.toggle('on', (b.dataset.v === 'on') === blurOn);
@@ -499,6 +502,14 @@ $('gasSeg').onclick = (e) => {
   releaseKeys();
   applyControls();
 };
+$('helpSeg').onclick = (e) => {
+  const v = e.target.dataset && e.target.dataset.v;
+  if (!v) return;
+  e.target.blur();
+  settings.help = v === 'on';
+  localStorage.setItem('nr_help', v);
+  applyControls();
+};
 $('sens').oninput = (e) => {
   settings.sens = Number(e.target.value);
   localStorage.setItem('nr_sens', String(settings.sens));
@@ -538,11 +549,11 @@ applyControls();
 // ================= Повреждения =================
 // Сильные удары ломают машину: отлетают бамперы, зеркала, спойлер. Прочность кончилась — отлетает колесо, и машина взрывается.
 // Через две секунды игрок снова на трассе в целой машине.
-const HP = { from: 8, perHit: 1.7, heal: 3, healAfter: 4, wheelToBoom: 1.1, boomTime: 1.9 };
+const HP = { from: 9, perHit: 1.35, heal: 3, healAfter: 4, wheelToBoom: 1.1, boomTime: 1.9 };
 const dmg = { hp: 100, mask: 0, cd: 0, calm: 99, wheelT: 0, boomT: 0 };
 const roadY = (x, z) => {
   const pr = track.project(x, z);
-  return pr.y - (Math.abs(pr.off) > ROAD_HALF + CURB_W ? 0.3 : 0);
+  return pr.y;
 };
 // кусок улетает от машины в сторону удара
 function throwPiece(car, bit, vx, vz, dx, dz, up = 4) {
@@ -2161,7 +2172,7 @@ function updateCamera(dt) {
     const c = chase.cine;
     tmpV.set(c.pos.x + Math.sin(c.a) * c.r, c.pos.y + 3.2, c.pos.z + Math.cos(c.a) * c.r);
     const pc = track.project(tmpV.x, tmpV.z, phys.hint);
-    const lim = WALL + 4;
+    const lim = track.edgeAt(pc.i, pc.off) + 4;
     if (Math.abs(pc.off) > lim) {
       const k = Math.sign(pc.off) * (Math.abs(pc.off) - lim);
       tmpV.x -= pc.s.x * k;
@@ -2191,7 +2202,7 @@ function updateCamera(dt) {
     tmpV.set(p.x - Math.sin(camYaw) * dist, p.y + height, p.z - Math.cos(camYaw) * dist);
     // камера не уходит за отбойник и не проваливается под дорогу
     const pc = track.project(tmpV.x, tmpV.z, phys.hint);
-    const lim = WALL - 0.8;
+    const lim = track.edgeAt(pc.i, pc.off) - 0.8;
     if (Math.abs(pc.off) > lim) {
       const k = Math.sign(pc.off) * (Math.abs(pc.off) - lim);
       tmpV.x -= pc.s.x * k;

@@ -257,7 +257,7 @@ function trackRun(p, pos, moved) {
   p.moved += moved;
   const last = ((p.run % N) + N) % N;
   const pr = track.project(pos[0], pos[2], last);
-  if (Math.abs(pr.off) > 20) return; // далеко от дороги — путь не идёт
+  if (Math.abs(pr.off) > track.open + 6) return; // далеко от дороги — путь не идёт
   let d = pr.i - last;
   d -= Math.round(d / N) * N;
   // продвинулся по трассе сильно больше, чем проехал (срезал, перескочил) — этот круг не в счёт

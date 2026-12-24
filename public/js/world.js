@@ -243,7 +243,7 @@ export class World {
       // высота стены в каждой точке: шум, проходы между скалами, и не лезем на соседний участок дороги
       const H = [];
       for (let i = 0; i < N; i += S) {
-        const p = this.v(i, sd * 58);
+        const p = this.v(i, sd * (this.e(i, sd) + 43));
         let near = 1e9;
         for (let j = 0; j < N; j += 4) if (Math.min(Math.abs(i - j), N - Math.abs(i - j)) > 45) near = Math.min(near, (pts[j].x - p[0]) ** 2 + (pts[j].z - p[2]) ** 2);
         const open = smoothstep(0.34, 0.5, noise(i * 0.021 + sd * 9, 3.3)), room = smoothstep(26, 44, Math.sqrt(near)), town = i < 40 || i > N - 40 ? 0 : 1;
@@ -258,7 +258,7 @@ export class World {
       for (let k = 0; k < n; k++) {
         const i = k * S, j = i + S > N ? N : i + S, h0 = smooth[k], h1 = smooth[(k + 1) % n], b = this.chunk(i);
         if (h0 < 2.5 && h1 < 2.5) continue;
-        const P = (q, a, h) => this.v(q, sd * (WALL + 4.5 + prof[a][1] + (hash2(q % N, a * 3 + sd) - 0.5) * 2.2), -1.5 + prof[a][0] * h);
+        const P = (q, a, h) => this.v(q, sd * (this.e(q, sd) + 4.5 + prof[a][1] + (hash2(q % N, a * 3 + sd) - 0.5) * 2.2), -1.5 + prof[a][0] * h);
         for (let a = 0; a < prof.length - 1; a++) {
           const A = P(i, a, h0), B = P(j, a, h1), C = P(j, a + 1, h1), D = P(i, a + 1, h0), flat = a === 1 || a === 3 || a > 4;
           const hex = flat ? PAL.grass : bands[(a + Math.floor(h0 / 7)) % bands.length], m = 0.92 + hash2(k, a) * 0.16;
@@ -297,8 +297,8 @@ export class World {
     for (let i = 0; i < N; i += 4)
       for (const s of [-1, 1]) {
         if (r() > 0.6) continue;
-        const off = s * (WALL + 3 + r() * r() * 60), [x, , z] = this.v(i, off), kind = r();
-        if (!this.free(x, z, 1, WALL + 1)) continue;
+        const off = s * (this.e(i, s) + 3 + r() * r() * 60), [x, , z] = this.v(i, off), kind = r();
+        if (!this.free(x, z, 1, 1)) continue;
         this.taken.push([x, z, 1.2]);
         const y = this.height(x, z), b = this.chunk(i), q = r() * 6.28, cq = Math.cos(q), sq = Math.sin(q);
         const f = (a, h, e) => [x + a * cq - e * sq, y + h, z + a * sq + e * cq];
@@ -337,6 +337,11 @@ export class World {
     const N = this.track.N;
     return this.chunks[Math.floor(((((i % N) + N) % N) / N) * CHUNKS)];
   }
+  // где отбойник: sd — сторона дороги
+  e(i, sd) {
+    const N = this.track.N;
+    return this.track.edgeAt(((Math.round(i) % N) + N) % N, sd);
+  }
   v(i, off, dy = 0) {
     const N = this.track.N, k = ((i % N) + N) % N, p = this.track.pts[k], s = this.track.side[k];
     return [p.x + s.x * off, p.y + dy, p.z + s.z * off];
@@ -349,9 +354,10 @@ export class World {
     const zx = ax * c + az * n, zz = az * c - ax * n;
     return (x, y, z) => [o[0] + zz * x + zx * z, o[1] + y, o[2] - zx * x + zz * z];
   }
-  free(x, z, r, road = WALL + 3) {
+  free(x, z, r, pad = 3) {
     const near = this.track.nearestGlobal(x, z);
-    if (Math.sqrt(near.bd) < road + r) return false;
+    const pr = this.track.project(x, z, near.best);
+    if (Math.sqrt(near.bd) < this.e(pr.i, pr.off) + pad + r) return false;
     for (const T of this.track.tunnels) if (near.best > T.in - 10 && near.best < T.out + 10 && near.bd < (WALL + 47) ** 2) return false; // над тоннелем — холм
     return this.taken.every(([a, b, q]) => (a - x) ** 2 + (b - z) ** 2 > (q + r) ** 2);
   }
@@ -371,19 +377,31 @@ export class World {
   road() {
     const { N } = this.track, E = ROAD_HALF, K = ROAD_HALF + CURB_W;
     // границы полос поперёк дороги
-    const A = WALL + 4.5, B = WALL + 12, S = K + 2.6, L = E / 2;
-    const cols = [-B, -A, -WALL - 0.6, -S, -K, -E, -E + 0.35, -E + 0.7, -L - 0.25, -L, -0.42, -0.16, 0.16, 0.42, L, L + 0.25, E - 0.7, E - 0.35, E, K, S, WALL + 0.6, A, B];
-    const dy = (o, i) => {
-      const a = Math.abs(o);
-      if (a === K && this.curb(i)) return 0.1; // поребрик чуть приподнят наружу
-      return a > B - 1 ? -5.5 : a > A - 0.5 ? -0.5 : a > WALL ? -0.3 : a > K - 0.01 ? -0.02 : 0;
+    const S = K + 2.6, L = E / 2, mid = [-K, -E, -E + 0.35, -E + 0.7, -L - 0.25, -L, -0.42, -0.16, 0.16, 0.42, L, L + 0.25, E - 0.7, E - 0.35, E, K];
+    // от обочины до забора — поле; дальше склон. Считается от того, где в этой точке стоит отбойник
+    const field = (i, sd) => {
+      const w = this.e(i, sd);
+      return [S, S + (w - S) * 0.33, S + (w - S) * 0.67, w + 0.6, w + 4.5, w + 12].map((o) => o * sd);
     };
-    const paint = (o, seg, i) => {
-      const a = Math.abs(o);
-      if (a > K && this.track.under(i)) return [a < S ? PAL.apron : seg % 2 ? PAL.pave : PAL.paveDark, 1];
-      if (a > WALL) return [a > A ? PAL.grassDark : PAL.grass, 0.94 + hash2(seg, Math.sign(o) * 3) * 0.12];
-      if (a > K && this.paved(i)) return a < S ? [PAL.apron, 1] : [seg % 2 ? PAL.pave : PAL.paveDark, 1];
-      if (a > K) return [PAL.verge, 0.95 + hash2(seg, Math.sign(o)) * 0.1];
+    const line = (i) => [...field(i, -1).reverse(), ...mid, ...field(i, 1)];
+    const deep = [-5.5, -0.5, -0.3, -0.02, -0.02, -0.02], F = deep.length, C = F * 2 + mid.length;
+    const dy = (c, i) => {
+      if (c < F) return deep[c];
+      if (c >= C - F) return deep[C - 1 - c];
+      if (c === F || c === C - F - 1) return this.curb(i) ? 0.1 : -0.02; // поребрик чуть приподнят наружу
+      return 0;
+    };
+    const paint = (o, seg, i, c) => {
+      const a = Math.abs(o), out = Math.min(c, C - 2 - c); // 0 — дальний склон, 1 — за забором, 2…4 — поле, 5 — обочина
+      if (out < 2) return [out ? PAL.grass : PAL.grassDark, 0.94 + hash2(seg, Math.sign(o) * 3) * 0.12];
+      if (out < F) {
+        const under = this.track.under(i), tight = this.e(i, o) < WALL + 5;
+        if (under || (tight && this.paved(i))) return out === 5 ? [PAL.apron, 1] : [seg % 2 ? PAL.pave : PAL.paveDark, 1];
+        if (out === 5) return [PAL.verge, 0.95 + hash2(seg, Math.sign(o)) * 0.1];
+        // поле пятнами: трава, сухая трава, тропинки
+        const n = noise(i * 0.045 + o * 0.03, o * 0.06 + 5);
+        return [n > 0.64 ? PAL.grassDry : n > 0.36 ? PAL.grass : PAL.verge, 0.93 + hash2(seg, c) * 0.1];
+      }
       if (a > E) return this.curb(i) ? [seg % 2 ? PAL.red : PAL.white, 1] : [PAL.shoulder, 1];
       if (a > E - 0.7 && a < E - 0.35) return [PAL.line, 1];
       if (a > L && a < L + 0.25) return [seg % 4 < 2 ? PAL.line : PAL.road, 1];
@@ -393,11 +411,12 @@ export class World {
     const M = Math.floor(N / STEP);
     for (let s = 0; s < M; s++) {
       const i0 = s * STEP, i1 = s === M - 1 ? N : i0 + STEP, b = this.chunk(i0), under = this.track.under(i0);
-      for (let c = 0; c < cols.length - 1; c++) {
-        const o0 = cols[c], o1 = cols[c + 1], [hex, k0] = paint((o0 + o1) / 2, s, i0);
-        if (under && Math.abs(o0 + o1) / 2 > WALL + 0.6) continue;
+      const p0 = line(i0), p1 = line(i1 % N);
+      for (let c = 0; c < C - 1; c++) {
+        const [hex, k0] = paint((p0[c] + p0[c + 1]) / 2, s, i0, c);
+        if (under && (c < 3 || c > C - 5)) continue;
         const k = under ? k0 * (under.dark ? 0.24 : 0.5) : k0; // под землёй темнее
-        b.quad(this.v(i0, o0, dy(o0, i0)), this.v(i1, o0, dy(o0, i1)), this.v(i1, o1, dy(o1, i1)), this.v(i0, o1, dy(o1, i0)), hex, k);
+        b.quad(this.v(i0, p0[c], dy(c, i0)), this.v(i1, p1[c], dy(c, i1)), this.v(i1, p1[c + 1], dy(c + 1, i1)), this.v(i0, p0[c + 1], dy(c + 1, i0)), hex, k);
       }
     }
   }
@@ -407,18 +426,18 @@ export class World {
     const { N } = this.track;
     const prof = [[0.14, 0.42], [-0.04, 0.6], [0.06, 0.72], [-0.04, 0.84], [0.14, 1.02]];
     for (const sd of [-1, 1]) {
-      for (let i = 0; i < N; i += STEP * 2) {
-        const j = Math.min(N, i + STEP * 2), b = this.chunk(i), o = sd * WALL;
+      for (let i = 0; i < N; i += STEP) {
+        const j = Math.min(N, i + STEP), b = this.chunk(i), o = sd * this.e(i, sd), o2 = sd * this.e(j % N, sd);
         // красно-белые секции в поворотах — издалека видно, куда уходит дорога
-        const hex = this.curb(i) ? ((i / (STEP * 2)) % 2 ? PAL.red : PAL.white) : PAL.rail;
+        const hex = this.curb(i) ? (Math.floor(i / (STEP * 2)) % 2 ? PAL.red : PAL.white) : PAL.rail;
         const face = (a0, h0, a1, h1, front, col, k) => {
-          const A = this.v(i, o + sd * a0, h0), B = this.v(j, o + sd * a0, h0), C = this.v(j, o + sd * a1, h1), D = this.v(i, o + sd * a1, h1);
+          const A = this.v(i, o + sd * a0, h0), B = this.v(j, o2 + sd * a0, h0), C = this.v(j, o2 + sd * a1, h1), D = this.v(i, o + sd * a1, h1);
           if (sd > 0 === front) b.quad(A, B, C, D, col, k);
           else b.quad(A, D, C, B, col, k);
         };
         for (let k = 0; k < prof.length - 1; k++) face(...prof[k], ...prof[k + 1], true, hex, k % 2 ? 0.8 : 1);
         face(0.15, 0.4, 0.15, 1.03, false, PAL.railDark, 1);
-        b.box(this.frame(i, o + sd * 0.25), -0.08, 0.08, -0.6, 0.95, -0.08, 0.08, PAL.railDark);
+        if (i % (STEP * 2) === 0) b.box(this.frame(i, o + sd * 0.25), -0.08, 0.08, -0.6, 0.95, -0.08, 0.08, PAL.railDark);
       }
     }
   }
@@ -553,7 +572,7 @@ export class World {
     for (let i = 50, n = 0; i < N - 60; i += 13 + Math.floor(r() * 5)) {
       if (noise(i * 0.008, 7) < 0.55 || corner[i] > 0.4) continue;
       const sd = n++ % 2 ? 1 : -1;
-      this.house(i, sd * (WALL + 13 + r() * 9), 8 + r() * 4, 7 + r() * 2, r() > 0.5 ? 2 : 1, walls[n % 4], { gable: r() > 0.2, turn: (r() - 0.5) * 0.4 });
+      this.house(i, sd * (this.e(i, sd) + 13 + r() * 9), 8 + r() * 4, 7 + r() * 2, r() > 0.5 ? 2 : 1, walls[n % 4], { gable: r() > 0.2, turn: (r() - 0.5) * 0.4 });
     }
   }
   boulders() {
@@ -561,8 +580,8 @@ export class World {
     for (let i = 0; i < this.track.N; i += 7)
       for (const s of [-1, 1]) {
         if (r() > rocky) continue;
-        const R = (this.track.id === 'peak' ? 2.5 : 1.4) + r() * r() * 7, p = this.v(i, s * (WALL + 5 + R + r() * 16)), x = p[0], z = p[2];
-        if (!this.free(x, z, R * 1.15, WALL + 1.5) || Math.hypot(x - this.lake.x, z - this.lake.z) < this.lake.r + 6) continue;
+        const R = (this.track.id === 'peak' ? 2.5 : 1.4) + r() * r() * 7, p = this.v(i, s * (this.e(i, s) + 5 + R + r() * 16)), x = p[0], z = p[2];
+        if (!this.free(x, z, R * 1.15, 1.5) || Math.hypot(x - this.lake.x, z - this.lake.z) < this.lake.r + 6) continue;
         this.taken.push([x, z, R * 0.8]);
         const y = this.height(x, z) - R * 0.2, q = r() * 9, h = R * (0.9 + r() * 1.1);
         const g = (a, hh, e) => {
@@ -578,7 +597,7 @@ export class World {
     for (let i = 0; i < N; i += 4)
       for (const s of [-1, 1]) {
         if (r() > (id === 'coast' ? 0.45 : 0.62)) continue;
-        this.tree(i, s * (WALL + 3.6 + r() * r() * 62), kind(), 5.5 + r() * 6);
+        this.tree(i, s * (this.e(i, s) + 3.6 + r() * r() * 62), kind(), 5.5 + r() * 6);
       }
   }
 
@@ -589,11 +608,11 @@ export class World {
       let m = 0;
       for (let i = a; i < a + n; i++) if (Math.abs(t.curv[i]) > Math.abs(m)) m = t.curv[i];
       const left = m > 0, out = left ? -1 : 1;
-      for (let k = 0; k < 5; k++) this.arrow(a - 2 + k * 8, out * (WALL + 2.6), left);
-      for (const sd of [-1, 1]) this.arrow(a - 34, sd * (WALL + 2.2), left); // заранее, с обеих сторон
+      for (let k = 0; k < 5; k++) this.arrow(a - 2 + k * 8, out * (this.e(a - 2 + k * 8, out) + 2.6), left);
+      for (const sd of [-1, 1]) this.arrow(a - 34, sd * (this.e(a - 34, sd) + 2.2), left); // заранее, с обеих сторон
       // жёлто-белые бочки за отбойником на входе в поворот
       for (let k = 0; k < 4; k++) {
-        const f = this.frame(a - 14 + k * 2, out * (WALL + 1.1), -0.3);
+        const f = this.frame(a - 14 + k * 2, out * (this.e(a - 14 + k * 2, out) + 1.1), -0.3);
         this.chunk(a).lathe(f, 8, [[0.55, 0], [0.6, 0.45], [0.6, 0.85], [0.55, 1.3], [0, 1.32]], (j) => (j === 1 ? PAL.white : PAL.center));
       }
     }
@@ -636,7 +655,9 @@ export class World {
     const H = 8.4;
     for (let i = 8, k = 0; i < this.track.N - 6; i += 22, k++) {
       if (this.track.under(i)) continue;
-      const sd = k % 2 ? 1 : -1, b = this.chunk(i), f = this.frame(i, sd * (WALL + 0.9), -0.3), c = f(0, 0, 0);
+      const sd = k % 2 ? 1 : -1;
+      if (this.e(i, sd) > WALL + 7) continue; // на просторе фонари у забора дорогу не освещают
+      const b = this.chunk(i), f = this.frame(i, sd * (this.e(i, sd) + 0.9), -0.3), c = f(0, 0, 0);
       this.taken.push([c[0], c[2], 0.5]);
       b.lathe(f, 5, [[0.16, -0.6], [0.09, H]], PAL.railDark);
       b.box(f, -0.07, 0.07, H - 0.12, H, 0, 2.6, PAL.railDark);
@@ -708,7 +729,7 @@ export class World {
   house(i, off, w, d, fl, hex, o = {}) {
     const b = this.chunk(i), f = this.frame(i, off, -0.5, o.turn || 0), c = f(0, 0, 0);
     const fh = 3.1, H = fl * fh + 0.5, x = w / 2, z = d / 2;
-    if (!this.free(c[0], c[2], Math.max(x, z) * 0.9, WALL + 1)) return;
+    if (!this.free(c[0], c[2], Math.max(x, z) * 0.9, 1)) return;
     this.taken.push([c[0], c[2], Math.hypot(x, z) * 0.8]);
     b.box(f, -x, x, -4, H, -z, z, hex);
     b.box(f, -x - 0.08, x + 0.08, -4, 0.9, -z - 0.08, z + 0.08, 0xb9aa95);
@@ -742,7 +763,7 @@ export class World {
   // торговый ряд: столбы, полосатый навес, ящики с фруктами
   stall(i, off, hex) {
     const b = this.chunk(i), f = this.frame(i, off, -0.4), c = f(0, 0, 0);
-    if (!this.free(c[0], c[2], 1.2, WALL + 0.6)) return;
+    if (!this.free(c[0], c[2], 1.2, 0.6)) return;
     this.taken.push([c[0], c[2], 2.6]);
     const x = 2.6, z = 1.6;
     for (const a of [-x, x]) for (const e of [-z, z]) b.box(f, a - 0.07, a + 0.07, -1, e > 0 ? 2.5 : 3.2, e - 0.07, e + 0.07, PAL.trunk);
@@ -798,7 +819,7 @@ export class World {
       for (let i = a, k = 0; i < e; i += st, k++)
         for (const sd of [-1, 1]) {
           if (r() > 0.78) continue;
-          this.house(i + Math.floor(r() * 5), sd * (WALL + 11 + r() * 7), 8 + r() * 4, 7 + r() * 2, r() > 0.45 ? 2 : 1, walls[(k + (sd > 0 ? 1 : 0)) % 4], { gable: r() > 0.3, turn: (r() - 0.5) * 0.3 });
+          this.house(i + Math.floor(r() * 5), sd * (this.e(i, sd) + 11 + r() * 7), 8 + r() * 4, 7 + r() * 2, r() > 0.45 ? 2 : 1, walls[(k + (sd > 0 ? 1 : 0)) % 4], { gable: r() > 0.3, turn: (r() - 0.5) * 0.3 });
         }
   }
 
@@ -849,7 +870,7 @@ export class World {
     const t = this.track, r = this.rnd;
     const put = (i, off, R) => {
       const p = this.v(i, off), x = p[0], z = p[2];
-      if (!this.free(x, z, R * 1.15, WALL + 1.5)) return;
+      if (!this.free(x, z, R * 1.15, 1.5)) return;
       this.taken.push([x, z, R * 0.8]);
       const y = p[1] - 1.5 - R * 0.15, q = r() * 9, h = R * (0.9 + r() * 0.9);
       const g = (a, hh, e) => {
@@ -859,8 +880,11 @@ export class World {
       this.chunk(i).lathe(g, 7, [[R, -3], [R * 0.95, h * 0.35], [R * 0.7, h * 0.75], [R * 0.3, h], [0, h * 1.02]], (j, k) => (j > 1 ? PAL.grass : (j + k) % 2 ? PAL.rock : PAL.rockDark), 0.5);
     };
     for (const [a, b] of [[215, 390], [600, 700], [820, 960], [1070, 1150]])
-      for (let i = a; i < b; i += 5) if (r() > 0.25) put(i, WALL + 8 + r() * 5, 4 + r() * 5);
-    for (let i = 0; i < t.N; i += 23) put(i, (r() > 0.5 ? 1 : -1) * (WALL + 8 + r() * 14), 1.6 + r() * 2);
+      for (let i = a; i < b; i += 5) if (r() > 0.25) put(i, this.e(i, 1) + 8 + r() * 5, 4 + r() * 5);
+    for (let i = 0; i < t.N; i += 23) {
+      const sd = r() > 0.5 ? 1 : -1;
+      put(i, sd * (this.e(i, sd) + 8 + r() * 14), 1.6 + r() * 2);
+    }
   }
 
   // ---------- деревья ----------
@@ -868,17 +892,17 @@ export class World {
     const r = this.rnd;
     // аллеи тополей вдоль дороги
     for (const [a, b, sides] of [[195, 400, [-1]], [400, 490, [1, -1]], [560, 660, [1]], [700, 960, [-1, 1]], [1070, 1185, [1, -1]]])
-      for (let i = a; i < b; i += 7) for (const s of sides) if (r() > 0.12) this.tree(i, s * (WALL + 3.6 + r() * 1.2), 'poplar', 9 + r() * 5);
+      for (let i = a; i < b; i += 7) for (const s of sides) if (r() > 0.12) this.tree(i, s * (this.e(i, s) + 3.6 + r() * 1.2), 'poplar', 9 + r() * 5);
     for (let i = 0; i < this.track.N; i += 5)
       for (const s of [-1, 1]) {
         if (r() > 0.55) continue;
         const k = r();
-        this.tree(i, s * (WALL + 5 + r() * r() * 70), k < 0.35 ? 'pine' : k < 0.6 ? 'poplar' : k < 0.8 ? 'round' : 'bush', 5 + r() * 5);
+        this.tree(i, s * (this.e(i, s) + 5 + r() * r() * 70), k < 0.35 ? 'pine' : k < 0.6 ? 'poplar' : k < 0.8 ? 'round' : 'bush', 5 + r() * 5);
       }
   }
   tree(i, off, kind, h) {
     const [x, , z] = this.v(i, off), r = this.rnd, L = this.lake;
-    if (!this.free(x, z, kind === 'bush' ? 0.8 : 1.1, WALL + 1.2)) return;
+    if (!this.free(x, z, kind === 'bush' ? 0.8 : 1.1, 1.2)) return;
     if (Math.hypot(x - L.x, z - L.z) < L.r + 14) return;
     this.taken.push([x, z, 1]);
     const y = this.height(x, z), b = this.chunk(i), q = r() * 6.28, cq = Math.cos(q), sq = Math.sin(q);
@@ -920,9 +944,8 @@ export class World {
   drop(x, z, h) {
     const s = this.sunDir, k = h / s.y, px = x - s.x * k, pz = z - s.z * k;
     const pr = this.track.project(px, pz), a = Math.abs(pr.off);
-    if (a > WALL + 4) return null;
-    const dip = a > ROAD_HALF + CURB_W ? Math.min(0.3, ((a - ROAD_HALF - CURB_W) / 6) * 0.28) : 0;
-    return [px, pr.y - dip + 0.07, pz];
+    if (a > this.e(pr.i, pr.off) + 4) return null;
+    return [px, pr.y + 0.07, pz];
   }
   shadowPoly(list) {
     if (list.some((p) => !p)) return; // тень не у дороги — её не видно
@@ -973,13 +996,13 @@ export class World {
     const ld = Math.hypot(x - L.x, z - L.z) - (L.r + (noise(x * 0.03, z * 0.03) - 0.5) * 34);
     const sh = smoothstep(-6, 45, ld);
     far = far * sh + (L.y + 1.6) * (1 - sh) - (1 - smoothstep(-14, 8, ld)) * 6;
-    const k = smoothstep(WALL + 14, WALL + (this.home || this.canyon ? 62 : 48), d);
+    const w = this.e(best, this.track.project(x, z, best).off), k = smoothstep(w + 14, w + 50, d);
     return (this.track.pts[best].y - 3.2) * (1 - k) + far * k;
   }
   // высота, на которой стоят деревья: лента обочины у дороги или рельеф
   height(x, z) {
-    const pr = this.track.project(x, z), a = Math.abs(pr.off);
-    const rib = a > WALL + 12 ? -99 : pr.y - (a < WALL + 4.5 ? 0.45 : 0.5 + ((a - WALL - 4.5) / 7.5) * 5);
+    const pr = this.track.project(x, z), a = Math.abs(pr.off), w = this.e(pr.i, pr.off);
+    const rib = a > w + 12 ? -99 : pr.y - (a < w + 4.5 ? 0.45 : 0.5 + ((a - w - 4.5) / 7.5) * 5);
     return Math.max(rib, this.terrain(x, z) - 0.5);
   }
   ground() {

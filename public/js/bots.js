@@ -51,7 +51,7 @@ export class BotField {
       const g = track.gridPose(b.slot);
       return {
         b, q: (g.i > track.N / 2 ? g.i - track.N : g.i) * track.seg, off: b.slot % 2 ? 3.4 : -3.4, vo: 0, v: 0, yaw: g.yaw,
-        skill: 0.68 + (k / Math.max(1, list.length - 1)) * 0.15, hold: k * 16 - 24, lane: (Math.random() - 0.5) * 3.6, phase: Math.random() * 6.28, wait: 0.1 + Math.random() * 0.35, brake: 0,
+        skill: 0.74 + (k / Math.max(1, list.length - 1)) * 0.16, hold: k * 16 - 24, lane: (Math.random() - 0.5) * 3.6, phase: Math.random() * 6.28, wait: 0.1 + Math.random() * 0.35, brake: 0,
       };
     });
   }
@@ -77,7 +77,7 @@ export class BotField {
     for (const h of humans) {
       const pr = track.project(h.p[0], h.p[2], h.hint ?? -1);
       h.hint = pr.i;
-      if (Math.abs(pr.off) < track.wall) all.push({ q: pr.i * track.seg + pr.along, off: pr.off, v: h.s, human: true });
+      if (Math.abs(pr.off) < track.open) all.push({ q: pr.i * track.seg + pr.along, off: pr.off, v: h.s, human: true });
       if (!h.finished) lead = Math.max(lead, (h.prog >= N ? h.prog - N : h.prog) * track.seg);
     }
     for (const c of this.cars) {
@@ -111,8 +111,8 @@ export class BotField {
       // трамплин впереди: либо ровно на него, либо мимо — но не боком сквозь него
       for (const r of track.ramps) {
         const ahead = (r.i - i) * track.seg;
-        if (ahead > 120 || ahead < -r.len - 3) continue;
-        if (track.ramps.some((q) => q !== r && q.i < r.i && (q.i - i) * track.seg > -q.len - 3 && q.i > i - 20)) continue; // сначала ближний
+        if (ahead > 120 || ahead < -r.len - 3 || Math.abs(r.off) > track.half + 3) continue;
+        if (track.ramps.some((q) => q !== r && Math.abs(q.off) <= track.half + 3 && q.i < r.i && (q.i - i) * track.seg > -q.len - 3 && q.i > i - 20)) continue; // сначала ближний
         const d = c.off - r.off;
         want = Math.abs(d) < r.w / 2 - 0.4 ? r.off : r.off + Math.sign(d) * Math.max(r.w / 2 + 1.8, Math.abs(want - r.off));
         if (Math.abs(want) > 6.6 && Math.abs(r.off + Math.sign(d) * (r.w / 2 + 1.8)) > track.wall - 4) want = r.off;

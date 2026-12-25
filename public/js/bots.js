@@ -89,10 +89,12 @@ export class BotField {
   }
 
   // humans: [{ p:[x,y,z], s, prog, finished }] — их боты объезжают и под них подстраивают темп
-  step(dt, humans) {
+  // clock — секунд от старта по часам гонки: по ним стоит поток машин (raceflow.js), он один на всех
+  step(dt, humans, clock) {
     const { track, line } = this, N = track.N, L = N * track.seg;
     this.t += dt;
     const all = this.cars.map((c) => ({ c, q: ((c.q % L) + L) % L, off: c.off, v: c.v }));
+    if (this.flow) for (const c of this.flow.set(clock ?? this.t)) all.push({ q: c.q, off: c.off, v: c.v, flow: true });
     let lead = -Infinity;
     // все живые игроки едут в «Симуляторе» — боты едут по тем же правилам; хоть один в другом режиме — по обычным
     const live = humans.filter((h) => !h.finished), sim = live.length ? live.every((h) => h.sim) : !!this.sim, speed = sim ? simLine(track) : line.v;

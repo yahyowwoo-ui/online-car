@@ -593,7 +593,8 @@ export class OpenWorld {
       const m = parkedCar(c.id, [0xc42a2a, 0xe8e8e4, 0x23272d, 0x2a5ea8, 0x8d949b, 0xd8a21c][c.c]);
       if (!m) continue;
       m.position.set(c.x, c.y + 0.02, c.z);
-      m.rotation.y = c.yaw;
+      m.rotation.set(c.pitch || 0, c.yaw, c.roll || 0, 'YXZ');
+      c.mesh = m;
       grp.add(m);
     }
     for (const g of T.stations) if (inside(g.x, g.z)) {

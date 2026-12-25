@@ -343,7 +343,7 @@ function* nearPrivate(b, h) {
     b.lathe((X, Y, Z) => [0, 1, 2].map((i) => p[i] + a[i] * Y + m[i] * X * -1 + w[i] * Z), n, [[rad, y], [rad, L]], c);
   };
   for (let k = 0; k < S.length; k++) {
-    const s = S[k], { L } = s;
+    const s = S[k], { L } = s, p = k === S.main && porchOf(h, s);
     yield;
     for (const { u, y, w, H, door, id } of holes[k]) {
       if (door) {
@@ -361,7 +361,7 @@ function* nearPrivate(b, h) {
         const c = u + e * (w + 0.13 + 0.31);
         bar(b, s, c - 0.29, c + 0.29, y - 0.03, y + H + 0.03, 0.02, 0.06, dark, 0.92);
         for (let q = 0; q < 8; q++) bar(b, s, c - 0.22, c + 0.22, y + 0.08 + (q * (H - 0.16)) / 8, y + 0.08 + ((q + 0.55) * (H - 0.16)) / 8, 0.06, 0.085, dark, 1.12, false);
-      } else if (id < 0.16) { const x = u + w + 0.3; bar(b, s, x, x + 0.78, y + 0.2, y + 0.74, 0.08, 0.4, 0xe9ebea); wall(b, s.at(x + 0.12, 0.41), s.at(x + 0.6, 0.41), y + 0.25, y + 0.69, 0x8b9296); }
+      } else if (id < 0.16 && !(p && Math.abs(u + w + 0.7 - p.u) < p.w + 0.6)) { const x = u + w + 0.3; bar(b, s, x, x + 0.78, y + 0.2, y + 0.74, 0.08, 0.4, 0xe9ebea); wall(b, s.at(x + 0.12, 0.41), s.at(x + 0.6, 0.41), y + 0.25, y + 0.69, 0x8b9296); }
     }
     // пояс под карнизом и водосток
     bar(b, s, -0.02, L + 0.02, top - 0.36, top - 0.22, 0, 0.07, fr, 0.98, false);
@@ -371,7 +371,6 @@ function* nearPrivate(b, h) {
       const c = s.at(0.08, 0.12), e = s.at(0.08, 0.62);
       pole([e[0], y, e[1]], 0, [c[0], y - 0.55, c[1]], 0.05, 6, 0x8f979b), pole([c[0], y - 0.55, c[1]], 0, [c[0], h.y + 0.2, c[1]], 0.05, 6, 0x8f979b);
     }
-    const p = k === S.main && porchOf(h, s);
     if (p) {
       yield;
       const { u, w, o } = p, n = w > 2 ? 6 : 2, base = h.y + 0.15, y = h.y + 2.36;

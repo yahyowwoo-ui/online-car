@@ -101,10 +101,40 @@ export function simStep(q, dt, k) {
   return Object.assign(q, { u, w, r, spin, delta: d, beta });
 }
 
+// ---------- удар ----------
+// Удар приходится в точку, а не в центр: вскользь углом — машину закручивает, прямо — останавливает.
+// A — кто ударил: { x, z, vx, vz, w — поворот, рад/с, m — масса, i — квадрат радиуса инерции, м² }; B — такое же тело или null (стена).
+// h — место удара { x, z } и направление (nx, nz) от A к препятствию. Меняет скорости, возвращает силу удара в м/с.
+export const inertiaOf = (c) => c.L * c.f * c.L * (1 - c.f) + 0.18;
+export function strike(A, B, h, mu = 0.32) {
+  const ax = h.x - A.x, az = h.z - A.z, bx = B ? h.x - B.x : 0, bz = B ? h.z - B.z : 0;
+  const push = (nx, nz, j) => {
+    A.vx -= nx * j;
+    A.vz -= nz * j;
+    A.w -= ((az * nx - ax * nz) * j) / A.i;
+    if (!B) return;
+    const q = (j * A.m) / B.m;
+    B.vx += nx * q;
+    B.vz += nz * q;
+    B.w += ((bz * nx - bx * nz) * q) / B.i;
+  };
+  // скорость сближения в точке касания и то, насколько легко точка поддаётся
+  const speed = (nx, nz) => (A.vx + A.w * az) * nx + (A.vz - A.w * ax) * nz - (B ? (B.vx + B.w * bz) * nx + (B.vz - B.w * bx) * nz : 0);
+  const give = (nx, nz) => 1 + (az * nx - ax * nz) ** 2 / A.i + (B ? (A.m / B.m) * (1 + (bz * nx - bx * nz) ** 2 / B.i) : 0);
+  const vn = speed(h.nx, h.nz);
+  if (vn <= 0) return 0;
+  const j = vn / give(h.nx, h.nz), e = vn > 1.5 ? 0.2 : 0;
+  push(h.nx, h.nz, j * (1 + e));
+  // трение борта о препятствие
+  const tx = h.nz, tz = -h.nx, vt = speed(tx, tz), f = Math.min(mu * j * (1 + e), Math.abs(vt) / give(tx, tz));
+  push(tx, tz, Math.sign(vt) * f);
+  return j;
+}
+
 // ---------- касание двух машин ----------
 // Машина — капсула: отрезок вдоль кузова с радиусом. Борта гладкие, поэтому машины скользят друг вдоль друга, а не цепляются.
 const HALF = 1.34, RADIUS = 1.02;
-// a, b: { x, z, yaw }. Возвращает глубину касания и направление (nx, nz) от b к a, либо null
+// a, b: { x, z, yaw }. Возвращает глубину касания, направление (nx, nz) от b к a и место удара (x, z) на машине a, либо null
 export function carContact(a, b) {
   const dx = a.x - b.x, dz = a.z - b.z;
   if (dx * dx + dz * dz > 24) return null;
@@ -113,7 +143,7 @@ export function carContact(a, b) {
   let best = null;
   const near = (s, t) => {
     const x = dx + ux * s - wx * t, z = dz + uz * s - wz * t, d = Math.hypot(x, z);
-    if (!best || d < best.d) best = { d, x, z };
+    if (!best || d < best.d) best = { d, x, z, s };
   };
   // ближайшие точки двух отрезков: достаточно проверить концы каждого против другого
   for (const s of [HALF, -HALF]) near(s, lim((dx + ux * s) * wx + (dz + uz * s) * wz));
@@ -123,9 +153,10 @@ export function carContact(a, b) {
   if (best.d < 0.05) {
     // кузова пересеклись — расходимся от центра к центру
     const d = Math.hypot(dx, dz) || 1;
-    return { depth, nx: dx / d || 1, nz: dz / d };
+    return { depth, nx: dx / d || 1, nz: dz / d, x: a.x, z: a.z };
   }
-  return { depth, nx: best.x / best.d, nz: best.z / best.d };
+  const nx = best.x / best.d, nz = best.z / best.d;
+  return { depth, nx, nz, x: a.x + ux * best.s - nx * RADIUS, z: a.z + uz * best.s - nz * RADIUS };
 }
 
 export const TYRES = {

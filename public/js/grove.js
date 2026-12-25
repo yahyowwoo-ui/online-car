@@ -131,7 +131,7 @@ function treeGeometry(o) {
         if (n.dot(dir) < -0.45) continue; // внутрь кроны не смотрим
         const f = n.clone().add(new V3(r() - 0.5, r() - 0.5, r() - 0.5).multiplyScalar(0.8)).normalize(), e1 = new V3().crossVectors(Math.abs(f.y) > 0.95 ? new V3(1, 0, 0) : up, f).normalize().applyAxisAngle(f, r() * 6.28), e2 = new V3().crossVectors(f, e1), s = o.size * (0.82 + r() * 0.4), at = c.clone().addScaledVector(n, R * (0.62 + r() * 0.2));
         // низ шапки и глубина кроны темнее: солнце туда не доходит
-        const deep = Math.min(1, at.clone().sub(mid).divide(new V3(o.rx, o.ry, o.rx)).length()), lit = (0.56 + 0.44 * deep) * (0.8 + 0.2 * n.y) * (0.82 + 0.18 * ((at.y - o.cy) / o.ry));
+        const deep = Math.min(1, at.clone().sub(mid).divide(new V3(o.rx, o.ry, o.rx)).length()), lit = 0.2 + 0.84 * (0.56 + 0.44 * deep) * (0.8 + 0.2 * n.y) * (0.82 + 0.18 * ((at.y - o.cy) / o.ry));
         card(at, e1.multiplyScalar(s), e2.multiplyScalar(s), f, s * 0.38, (p) => p.clone().sub(c).normalize().multiplyScalar(0.75).add(p.clone().sub(mid).normalize().multiplyScalar(0.6)).addScaledVector(up, 0.3).normalize(), () => lit);
       }
     }
@@ -204,9 +204,9 @@ export class Grove {
       s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uCut;')
         .replace('#include <map_fragment>', 'if (vViewPosition.z < uCut) { vec2 q = mod(gl_FragCoord.xy, 4.0); float d = fract(dot(floor(q), vec2(0.4375, 0.8125)) + 0.03); if (smoothstep(uCut * 0.7, uCut, vViewPosition.z) * 0.9 + 0.1 < d) discard; }\n#include <map_fragment>')
         // веточка, повёрнутая к нам ребром, превращается в полоску — такие растворяем
-        .replace('#include <alphatest_fragment>', 'vec3 cardN = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))); float edgeOn = abs(dot(cardN, normalize(vViewPosition)));\nif (vLeaf > 0.32) diffuseColor.a *= smoothstep(0.1, 0.34, edgeOn + diffuseColor.a * 0.05);\n#include <alphatest_fragment>')
+        .replace('#include <alphatest_fragment>', 'vec3 cardN = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))); float edgeOn = abs(dot(cardN, normalize(vViewPosition)));\nif (vLeaf > 0.32) { diffuseColor.a *= smoothstep(0.1, 0.34, edgeOn + diffuseColor.a * 0.05); diffuseColor.rgb *= vec3(1.22, 1.2, 1.1); }\n#include <alphatest_fragment>')
         .replace('#include <normal_fragment_begin>', 'float faceDirection = 1.0;\nvec3 normal = normalize(vNormal);\nvec3 nonPerturbedNormal = normal;')
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\nif (vLeaf > 0.32) totalEmissiveRadiance += diffuseColor.rgb * uSunC * (0.06 + 0.3 * pow(max(0.0, dot(-normalize(vViewPosition), normalize((viewMatrix * vec4(uSunD, 0.0)).xyz))), 4.0)) * vec3(1.05, 1.0, 0.6);')
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\nif (vLeaf > 0.32) totalEmissiveRadiance += diffuseColor.rgb * uSunC * (0.17 + 0.3 * pow(max(0.0, dot(-normalize(vViewPosition), normalize((viewMatrix * vec4(uSunD, 0.0)).xyz))), 4.0)) * vec3(1.05, 1.0, 0.6);')
         .replace('uniform float uCut;', 'uniform float uCut;\nuniform vec3 uSunC, uSunD;\nvarying float vLeaf;'); // свет сквозь листья: тень кроны не чёрная
       s.uniforms.uSunC = MOOD.sunCol;
       s.uniforms.uSunD = MOOD.sunDir;

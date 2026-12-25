@@ -14,7 +14,7 @@ import { clouds } from './clouds.js';
 import { Shards, hitDents, levelOf as dentAt, withLevel, repairCost, ZONES, MAX_DENTS } from './damage.js';
 import { Cabin } from './cabin.js';
 import { frameTick, diagFrame, initDiag, toggleDiag, spend, gpuBegin, gpuEnd } from './diag.js';
-import { carContact, CAR_STATS, PLAIN, figures, chassisOf, modeOf, MODES } from './drive.js';
+import { carContact, CAR_STATS, PLAIN, figures, chassisOf, inertiaOf, modeOf, MODES } from './drive.js';
 import { download, plantWheels,
   createCar, modelsLoaded, animateCar, setTurn, setCarDetail, makeLabel, disposeCar, CarPhysics, rideHeight, seat, flightPitch, pieceOf, PARTS, WHEEL_BIT, BOOM, MAX_SPEED, CAR_MODELS, loadModel, loadRest, onModel, hasModel,
   PAINTS, POLICE_MODELS, CAR_SPECS, DEFAULT_MODEL, DEFAULT_PAINT, paintHex,
@@ -115,6 +115,11 @@ function shadowSize(r) {
   SHADOW_R = r;
   Object.assign(sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r });
   sun.shadow.camera.updateProjectionMatrix();
+  shadowBias();
+}
+// отступ тени — по размеру её точки: иначе на стене под косым солнцем появляются полосы
+function shadowBias() {
+  sun.shadow.normalBias = Math.max(0.04, (SHADOW_R * 2 * 2.2) / SHADOW_PX);
 }
 // ближний свет: настоящий прожектор только в открытом мире (на трассах всегда день)
 const headLamp = new THREE.SpotLight(0xfff1d6, 0, 110, 0.5, 0.85, 0.55);
@@ -124,7 +129,7 @@ let SHADOW_PX = 1024;
 sun.shadow.mapSize.set(SHADOW_PX, SHADOW_PX);
 Object.assign(sun.shadow.camera, { left: -SHADOW_R, right: SHADOW_R, top: SHADOW_R, bottom: -SHADOW_R, near: 1, far: 260 });
 sun.shadow.bias = -0.0006;
-sun.shadow.normalBias = 0.04;
+shadowBias();
 sun.shadow.radius = 2.2; // мягкий край тени
 scene.add(sun, sun.target);
 
@@ -159,6 +164,7 @@ function applyQuality() {
     sun.shadow.mapSize.set(SHADOW_PX, SHADOW_PX);
     sun.shadow.map?.dispose();
     sun.shadow.map = null;
+    shadowBias();
   }
   renderer.setPixelRatio((Q.pr < 1 ? devicePixelRatio * Q.pr : Math.min(devicePixelRatio, Q.pr)) * Q.scale);
   onResize();
@@ -2500,6 +2506,7 @@ function updateLocal(dt, now) {
   while (physAcc >= PHYS_DT && steps < 30) {
     savePose();
     phys.update(PHYS_DT, inp, track);
+    if (track.moved?.size) track.tickParked(PHYS_DT, phys.pos.x, phys.pos.z);
     hitMax = Math.max(hitMax, phys.wallHit);
     land = Math.max(land, phys.land);
     if (phys.ride.air > 0) airT = phys.ride.air;
@@ -2508,6 +2515,7 @@ function updateLocal(dt, now) {
     steps++;
   }
   if (steps === 30) physAcc = 0;
+  if (track.moved) for (const b of track.moved) if (b.dirty) (b.dirty = false), b.mesh?.position.set(b.x, b.y + 0.02, b.z), b.mesh?.rotation.set(b.pitch, b.yaw, b.roll, 'YXZ');
   phys.wallHit = hitMax; // удары между шагами не теряются
   phys.scrape = scrape;
   if (!phys.proj) phys.proj = track.project(phys.pos.x, phys.pos.z);
@@ -2849,6 +2857,8 @@ function collideRemotes(dt, now, gas) {
       const away = side ? (1 - Math.max(0, vn)) * Math.min(1, dt * 12) : 0;
       phys.vx += nx * (j + away);
       phys.vz += nz * (j + away);
+      // удар в край кузова закручивает: в корму сбоку — разворот
+      if (vn < -2) phys.twist((((c.z - phys.pos.z) * nx - (c.x - phys.pos.x) * nz) * j) / inertiaOf(phys.chassis));
     }
     const turn = Math.sign(hz * nx - hx * nz) || 1; // куда крутить руль, чтобы отвернуть от неё
     if (side && face < 0) phys.yaw += turn * Math.min(1, -face * 4) * 1.3 * dt;

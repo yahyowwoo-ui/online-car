@@ -111,10 +111,12 @@ const server = http.createServer((req, res) => {
     return res.end(JSON.stringify({
       ok: true,
       version: VERSION,
+      build: (process.env.RENDER_GIT_COMMIT || '').slice(0, 7) || undefined,
+      protocol: 1,
       uptimeMin: Math.round(process.uptime() / 60),
       players: [...players.values()].filter((p) => p.joined).length,
       rooms: rooms.size,
-      accounts: { database: account.on, google: account.google, keys: account.keys, waiting: account.waiting() },
+      accounts: { configured: account.on, database: account.alive(), google: account.google, keys: account.keys, waiting: account.waiting() },
       selfPing: SELF_URL ? { lastOkMinAgo: lastSelfPing ? Math.round((Date.now() - lastSelfPing) / 60000) : null } : 'off',
     }));
   }

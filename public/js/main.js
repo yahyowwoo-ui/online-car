@@ -9,7 +9,8 @@ import { loadDushanbe, dushanbe, cityPart } from './dushanbe.js';
 import { Free } from './free.js';
 import { setupTone, Eye, GAIN, GOAL } from './tone.js';
 import { MOOD, setCarSky, leafCut } from './nature.js';
-import { GEARS, carContact, CAR_STATS, PLAIN, figures } from './drive.js';
+import { frameTick, diagFrame, initDiag, toggleDiag, spend } from './diag.js';
+import { carContact, CAR_STATS, PLAIN, figures, chassisOf, modeOf, MODES } from './drive.js';
 import { download, plantWheels,
   createCar, modelsLoaded, animateCar, setCarDetail, makeLabel, disposeCar, CarPhysics, rideHeight, seat, flightPitch, pieceOf, PARTS, WHEEL_BIT, BOOM, MAX_SPEED, CAR_MODELS, loadModel, loadRest, onModel, hasModel,
   PAINTS, POLICE_MODELS, CAR_SPECS, DEFAULT_MODEL, DEFAULT_PAINT, paintHex,
@@ -535,7 +536,9 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyE' && walker.on) return takeCar();
   if (e.code === 'KeyC' && !walker.on) nextCam();
   if (e.code === 'KeyF') toggleFullscreen();
+  if (e.code === 'F3') e.preventDefault(), toggleDiag();
   if (e.code === 'KeyE' && free.on) free.use();
+  if (!e.repeat && joined && !walker.on && (e.code === 'KeyX' || e.code === 'KeyZ')) shiftGear(e.code === 'KeyX' ? 1 : -1);
   if (e.code === 'KeyH') hud.message([tr('Фары: сами'), tr('Фары включены'), tr('Фары выключены')][(lampMode = (lampMode + 1) % 3)], 1300);
   if (e.code === 'KeyM' && free.on) free.showMap($('worldMap').classList.contains('hidden'));
   else if (e.code === 'KeyM') hud.message(engine.toggleMute() ? tr('Звук выключен') : tr('Звук включён'), 1500);
@@ -555,7 +558,10 @@ document.addEventListener('visibilitychange', () => {
   releaseKeys();
   clock.getDelta(); // после возврата во вкладку не накапливаем большой шаг времени
 });
-let autoGo = false;
+let autoGo = false, pingMs = 0;
+function shiftGear(d) {
+  if (phys.manual && phys.shift(d)) engine.burst(0.12);
+}
 const readInput = () => {
   const inp = {
     up: keys.KeyW || keys.ArrowUp,
@@ -589,6 +595,7 @@ const isPhone = isTouch && matchMedia('(pointer: coarse)').matches;
       b.classList.add('on');
       if (k === 'KeyR' && joined) respawn();
       if (k === 'KeyC' && joined) nextCam();
+      if ((k === 'KeyX' || k === 'KeyZ') && joined) shiftGear(k === 'KeyX' ? 1 : -1);
     };
     const off = (e) => {
       e.preventDefault();
@@ -626,7 +633,8 @@ const settings = {
   ctl: localStorage.getItem('nr_ctl'),
   side: localStorage.getItem('nr_side') === 'right' ? 'right' : 'left',
   sens: Number(localStorage.getItem('nr_sens')) || 1,
-  help: localStorage.getItem('nr_help') !== 'off', // помощь в управлении — включена сразу
+  mode: modeOf(localStorage.getItem('nr_mode') || (localStorage.getItem('nr_help') === 'off' ? 'sport' : 'easy')), // режим езды; раньше была только помощь
+  box: localStorage.getItem('nr_box') === 'manual' ? 'manual' : 'auto', // коробка передач
   gas: localStorage.getItem('nr_gas') === 'manual' ? 'manual' : 'auto', // автогаз на телефоне
 };
 if (!isPhone) settings.ctl = 'keys';
@@ -715,8 +723,13 @@ function applyControls() {
   wheelEl.classList.toggle('hidden', settings.ctl !== 'wheel');
   for (const b of $('ctlSeg').children) b.classList.toggle('on', b.dataset.v === settings.ctl);
   phys.sens = settings.ctl === 'wheel' ? 1 : settings.sens; // экранный руль умножает угол сам
-  phys.help = settings.help;
-  for (const b of $('helpSeg').children) b.classList.toggle('on', (b.dataset.v === 'on') === settings.help);
+  phys.mode = settings.mode;
+  phys.help = MODES[settings.mode].help;
+  phys.manual = settings.box === 'manual';
+  document.body.classList.toggle('manualbox', phys.manual);
+  for (const b of $('modeSeg').children) b.classList.toggle('on', b.dataset.v === settings.mode);
+  for (const b of $('boxSeg').children) b.classList.toggle('on', b.dataset.v === settings.box);
+  $('modeHint').textContent = { easy: tr('Машина помогает держать дорогу и тормозит перед крутым поворотом.'), sport: tr('Без помощи, руль острее.'), drift: tr('Задние колёса легко срываются: газ и руль до упора — занос.'), sim: tr('Настоящие масса, шины и привод. Разгон и тормоза как в жизни, в гонке это труднее.') }[settings.mode];
   $('sens').value = settings.sens;
   $('sensVal').textContent = '×' + settings.sens.toFixed(1);
   for (const b of $('blurSeg').children) b.classList.toggle('on', (b.dataset.v === 'on') === blurOn);
@@ -778,12 +791,12 @@ $('gasSeg').onclick = (e) => {
   releaseKeys();
   applyControls();
 };
-$('helpSeg').onclick = (e) => {
+for (const [id, key] of [['modeSeg', 'mode'], ['boxSeg', 'box']]) $(id).onclick = (e) => {
   const v = e.target.dataset && e.target.dataset.v;
   if (!v) return;
   e.target.blur();
-  settings.help = v === 'on';
-  localStorage.setItem('nr_help', v);
+  settings[key] = v;
+  localStorage.setItem('nr_' + key, v);
   applyControls();
 };
 $('sens').oninput = (e) => {
@@ -1060,7 +1073,7 @@ function closeShop(quiet) {
   $('menu').classList.add('hidden');
   if (!quiet) for (const s of document.querySelectorAll('#menu .screen')) s.hidden = s.dataset.screen !== 'home';
   menuScreen = 'home';
-  phys.spec = specOf(myModel);
+  setSpec(myModel);
   camYaw = phys.yaw;
   if (free.on) free.coinsText();
   if (!quiet) net.send({ type: 'look', model: myModel, color: myColor, look: lookOf(myModel) });
@@ -1448,6 +1461,10 @@ function addCoins(n, info) {
   setCoins(coins + n);
   if (info) acct.earn(info);
 }
+function setSpec(id) {
+  phys.spec = specOf(id);
+  phys.chassis = chassisOf(id);
+}
 const specOf = (id) => Object.fromEntries(Object.entries({ ...PLAIN, ...CAR_STATS[id] }).map(([k, v]) => [k, v + upOf(id, k) * UP_STEP]));
 // что прокачиваем: ключ, название, единица, меньше — лучше
 const UPS = [['v', tr('Скорость'), tr('км/ч')], ['a', tr('До 200'), tr('с')], ['t', tr('Турбо'), tr('% тяги')], ['b', tr('Тормоза'), tr('м со 100')], ['g', tr('Руль'), '%'], ['d', tr('Дрифт'), tr('% угла')], ['n', tr('Нитро'), '%']];
@@ -1482,13 +1499,13 @@ function renderStats() {
             localStorage.setItem('nr_ups', JSON.stringify(ups));
           }
           if (r.result !== 'ok') hud.message(r.result === 'poor' ? tr('Не хватает монет') : r.result === 'net' ? tr('Нет связи с сервером, покупка не прошла') : tr('Уже изменено на другом устройстве'), 3000);
-          phys.spec = specOf(myModel);
+          setSpec(myModel);
           return renderStats();
         }
         addCoins(-cost);
         ups[myModel] = { ...ups[myModel], [k]: lvl + 1 };
         localStorage.setItem('nr_ups', JSON.stringify(ups));
-        phys.spec = specOf(myModel);
+        setSpec(myModel);
         renderStats();
       };
       return [dt, dd, b];
@@ -1797,7 +1814,7 @@ net.on('pong', (m) => {
   const now = Date.now();
   const rtt = now - m.c;
   if (rtt < 0 || rtt > 5000) return;
-  hud.setPing(net.offline ? 0 : rtt);
+  hud.setPing((pingMs = net.offline ? 0 : rtt));
   const off = m.s + rtt / 2 - now;
   // точнее те замеры, где задержка меньше; плавно подстраиваемся
   if (rtt <= bestRtt * 1.5) timeOffset += (off - timeOffset) * 0.3;
@@ -2049,7 +2066,7 @@ function buildMyCar() {
     disposeCar(myCar.group, myCar);
   }
   const model = chaseMode === 'cop' ? 'police' : myModel;
-  phys.spec = specOf(model);
+  setSpec(model);
   myCar = createCar(myColor, model, lookOf(model));
   myCar.own = true;
   scene.add(myCar.group);
@@ -2331,6 +2348,19 @@ let wasAir = false, sprayAcc = 0;
 let physAcc = 0, airT = 0, paidFor = 0;
 const tmpV = new THREE.Vector3();
 
+// Физика идёт шагами по 1/120 с, а кадр попадает между ними. Рисуем машину и камеру между двумя последними шагами,
+// иначе на экранах 75, 90 и 144 Гц машина мелко дрожит.
+const seen = { pos: new THREE.Vector3(), yaw: 0, pitch: 0, roll: 0 }, last = { pos: new THREE.Vector3(), yaw: 0, pitch: 0, roll: 0 };
+function savePose() {
+  last.pos.copy(phys.pos);
+  (last.yaw = phys.yaw), (last.pitch = phys.pitch), (last.roll = phys.roll);
+}
+function viewPose(k) {
+  if (last.pos.distanceToSquared(phys.pos) > 4) savePose(); // переставили машину — не тянем её через карту
+  seen.pos.lerpVectors(last.pos, phys.pos, k);
+  for (const a of ['yaw', 'pitch', 'roll']) seen[a] = last[a] + (Math.abs(phys[a] - last[a]) > 1 ? phys[a] - last[a] : (phys[a] - last[a]) * k);
+}
+
 function updateLocal(dt, now) {
   const locked = (racing && now < startAt) || shopOpen || free.locked || !!free.view || chase.lockPlayer || walker.on || dmg.boomT > 0 || phase === 'vote' || document.body.classList.contains('roomOpen');
   const inp = locked ? NO_INPUT : { ...readInput(), draft: computeDraft() };
@@ -2338,6 +2368,7 @@ function updateLocal(dt, now) {
   physAcc += dt;
   let steps = 0, hitMax = 0, scrape = null, land = 0;
   while (physAcc >= PHYS_DT && steps < 30) {
+    savePose();
     phys.update(PHYS_DT, inp, track);
     hitMax = Math.max(hitMax, phys.wallHit);
     land = Math.max(land, phys.land);
@@ -2401,9 +2432,10 @@ function updateLocal(dt, now) {
 
   // визуал машины
   const g = myCar.group;
-  g.position.copy(phys.pos);
-  g.rotation.set(phys.pitch, phys.yaw, phys.roll, 'YXZ');
-  if (track.free && phys.ride.air <= 0) plantWheels(myCar, track, phys.pos.y);
+  viewPose(Math.min(1, physAcc / PHYS_DT));
+  g.position.copy(seen.pos);
+  g.rotation.set(seen.pitch, seen.yaw, seen.roll, 'YXZ');
+  if (track.free && phys.ride.air <= 0) plantWheels(myCar, track, seen.pos.y);
   else myCar.plant = null;
   // крен, клевок и приседание считает подвеска в animateCar (car.js → SUSPENSION)
   setCarDetail(myCar, 0);
@@ -2411,7 +2443,7 @@ function updateLocal(dt, now) {
 
   // дым и пыль
   const hx = Math.sin(phys.yaw), hz = Math.cos(phys.yaw), rx = Math.cos(phys.yaw), rz = -Math.sin(phys.yaw);
-  const launch = inp.up && !locked && phys.fwd > 0.5 && phys.fwd < 9; // пробуксовка на старте
+  const launch = settings.mode === 'sim' ? phys.spin > 0.25 && phys.fwd > 0.5 : inp.up && !locked && phys.fwd > 0.5 && phys.fwd < 9; // пробуксовка на старте
   const skidding = phys.drifting || launch || (inp.handbrake && Math.abs(phys.fwd) > 8);
   // частицы по времени и пройденному пути — одинаково при любом FPS
   const spd = Math.hypot(phys.vx, phys.vz);
@@ -2543,16 +2575,16 @@ function updateLocal(dt, now) {
   // звук
   const v = Math.abs(phys.fwd);
   const gear = phys.gear;
-  const rpm = 0.25 + 0.75 * THREE.MathUtils.clamp((v - GEARS[gear - 1]) / (GEARS[gear] - GEARS[gear - 1]), 0, 1);
+  const rpm = THREE.MathUtils.clamp(phys.rpm, 0.12, 1); // доля красной зоны, считает коробка в car.js
   engine.update({
-    rpm, gear, speed: v, throttle: inp.up && !locked && phys.shiftT <= 0 ? 1 : 0, boost: phys.boosting, brake: phys.braking,
+    rpm, red: phys.chassis.red, gear, speed: v, throttle: inp.up && !locked && phys.shiftT <= 0 ? 1 : 0, boost: phys.boosting, brake: phys.braking,
     skid: skidding && phys.onRoad ? Math.min(1, v / 20) : 0, curb: phys.onCurb && v > 5, offroad: dusty,
   });
 
   // интерфейс
   hud.setSpeed(v * 3.6, phys.nitro, phys.boosting, phys.nitroLock);
   hud.setTurbo(phys.spec.t > 1 ? phys.boost : -1);
-  hud.setEngine((rpm - 0.25) / 0.75, phys.fwd < -0.6 ? 'R' : gear);
+  hud.setEngine(rpm, phys.fwd < -0.6 ? 'R' : v < 0.3 && !inp.up ? 'N' : gear, phys.manual && rpm > 0.93);
   const raceVisible = racing && game === 'race';
   const timeMs = finished ? finishTime : Math.max(0, now - startAt);
   boardAcc += dt;
@@ -2872,10 +2904,10 @@ function updateCamera(dt) {
     snapShadow(walker.pos);
     return;
   }
-  const p = phys.pos;
+  const p = seen.pos;
   // в заносе камера смотрит больше туда, куда машина летит, — видно её борт
   const slide = Math.abs(phys.fwd) > 8 ? THREE.MathUtils.clamp(Math.atan2(phys.lat, Math.abs(phys.fwd)), -0.7, 0.7) : 0;
-  let dy = phys.yaw + slide * 0.45 - camYaw;
+  let dy = seen.yaw + slide * 0.45 - camYaw;
   dy = Math.atan2(Math.sin(dy), Math.cos(dy));
   camYaw += dy * (1 - Math.exp(-dt * 5));
   const sp = Math.min(1.3, Math.abs(phys.fwd) / MAX_SPEED);
@@ -2907,7 +2939,7 @@ function updateCamera(dt) {
     }
     tmpV.y = Math.max(tmpV.y, pc.y + track.rampAt(pc.i, pc.along, pc.off) + 1.2);
     camera.position.lerp(tmpV, 1 - Math.exp(-dt * 17));
-    const lx = Math.sin(phys.yaw + slide * 0.5), lz = Math.cos(phys.yaw + slide * 0.5);
+    const lx = Math.sin(seen.yaw + slide * 0.5), lz = Math.cos(seen.yaw + slide * 0.5);
     camera.lookAt(p.x + lx * 5, p.y + 1.1, p.z + lz * 5);
     // лёгкий наклон горизонта в повороте
     camRoll += (THREE.MathUtils.clamp(-phys.yawV * phys.fwd * 0.0008, -0.035, 0.035) - camRoll) * (1 - Math.exp(-dt * 4));
@@ -3095,6 +3127,17 @@ const blobList = [];
 const clock = new THREE.Clock();
 let fpsCap = [30, 60].includes(Number(localStorage.getItem('nr_fps'))) ? Number(localStorage.getItem('nr_fps')) : 0, capAt = 0;
 let loopOn = false; // игровой цикл один на страницу
+initDiag(() => {
+  const R = renderer.info, s = renderer.getDrawingBufferSize(new THREE.Vector2()), mem = performance.memory;
+  return [
+    [tr('Вызовов отрисовки'), drawn.calls], [tr('Треугольников'), Math.round(drawn.tris / 1000) + 'k'], [tr('Текстур'), `${R.memory.textures} · geo ${R.memory.geometries}`],
+    [tr('Участков'), world.chunks ? `${world.chunks.size} · ${tr('в очереди')} ${world.pending || 0}` : '—'], [tr('Машин рядом'), [...remotes.values()].filter((r) => r.shown).length],
+    ...(mem ? [[tr('Память'), Math.round(mem.usedJSHeapSize / 1048576) + ' MB']] : []), [tr('Пинг'), pingMs ? Math.round(pingMs) + ' ms' : '—'],
+    [tr('Качество'), `${quality}${quality === 'auto' ? (autoMin ? ' → min' : autoLow ? ' → low' : '') : ''} · ×${dynScale.toFixed(2)}`], [tr('Экран'), `${s.x}×${s.y}`],
+  ];
+});
+$('diagBtn').onclick = () => (openSettings(false), toggleDiag(true));
+const drawn = { calls: 0, tris: 0 };
 function frame(at = 0) {
   requestAnimationFrame(frame);
   if (fpsCap) {
@@ -3103,7 +3146,8 @@ function frame(at = 0) {
     capAt = at;
   }
   // подвисание (телефон, вкладка): шаг не больше 1/15 с — машина не «прыгает» вперёд, а на миг замедляется
-  const dt = Math.min(clock.getDelta(), 1 / 15);
+  const dt = Math.min(clock.getDelta(), 1 / 15), t0 = performance.now();
+  frameTick(t0);
   adaptResolution(dt);
   updateWheel(dt);
   const now = serverNow();
@@ -3112,6 +3156,7 @@ function frame(at = 0) {
   if (joined && myCar) {
     setStudio(false);
     updateLocal(dt * ts, now);
+    spend('phys', performance.now() - t0);
     updateFoot(dt);
     chase.update(dt, phys);
     updateCamera(dt);
@@ -3157,7 +3202,11 @@ function frame(at = 0) {
     if (free.view) free.drawMap();
   }
   eye.update(renderer, scene, dt, lightGoal());
+  const t1 = performance.now();
   renderer.render(scene, camera);
+  spend('draw', performance.now() - t1);
+  (drawn.calls = renderer.info.render.calls), (drawn.tris = renderer.info.render.triangles);
+  diagFrame(t1);
   // на низкой графике (и когда «Авто» её включило) размытия нет
   const fast = Math.min(1, Math.max(0, (Math.abs(phys.fwd) - 34) / 28));
   if (blurOn && highQuality && joined) speedBlur.render(renderer, dt, chase.cine ? 0 : fast * 0.6 + (phys.boosting ? 0.4 : 0));
@@ -3168,7 +3217,7 @@ window.__boot?.ready();
 if (safeGfx) hud.message(tr('Графика дар режими сабук кор мекунад'), 5000);
 
 // ---------- аккаунт ----------
-const SETS = ['side', 'sens', 'gas', 'help', 'fps', 'blur']; // настройки, которые переезжают на другое устройство
+const SETS = ['side', 'sens', 'gas', 'mode', 'box', 'fps', 'blur']; // настройки, которые переезжают на другое устройство
 const acct = new Account({
   coins: (n) => {
     setCoins(n);
@@ -3184,7 +3233,7 @@ const acct = new Account({
     localStorage.setItem('nr_ups', JSON.stringify(ups));
     Object.assign(free.save, { best: u.best, found: u.found });
     localStorage.setItem('nr_free', JSON.stringify(free.save));
-    phys.spec = specOf(myModel);
+    setSpec(myModel);
     if (menuScreen === 'garage') renderStats();
     if (free.on) free.coinsText();
     if (keepLook || joined) return;

@@ -13,6 +13,94 @@ export const ENGINE = {
 // скорость (м/с), на которой включается следующая передача
 export const GEARS = [0, 13, 24, 36, 48, 59, 90];
 
+// Мотор тянет по-разному на разных оборотах: мало внизу, лучше всего у 86 % от красной зоны.
+// r — обороты в долях красной зоны. В среднем по рабочим оборотам выходит 1, поэтому баланс машин и ботов не меняется.
+export const pullAt = (r) => Math.max(0.4, 1.07 - 1.6 * (r - 0.86) ** 2);
+
+// ---------- ходовая: у каждой машины своя ----------
+// m — масса, кг; L — база, м; f — доля веса спереди; h — высота центра масс, м; tr — колея, м; drv — привод;
+// red — красная зона, об/мин; kw — мощность с завода, кВт; spr, damp, bar — пружины, амортизаторы, стабилизатор (1 — обычные)
+export const CHASSIS = {
+  sport: { m: 1380, air: 0.00034, L: 2.62, f: 0.45, h: 0.44, tr: 1.62, drv: 'RWD', red: 8200, kw: 330, spr: 1.35, damp: 1.25, bar: 1.4 },
+  coupe: { m: 1490, air: 0.00035, L: 2.7, f: 0.51, h: 0.48, tr: 1.6, drv: 'RWD', red: 7400, kw: 290, spr: 1.15, damp: 1.1, bar: 1.2 },
+  hatch: { m: 1240, air: 0.00042, L: 2.56, f: 0.62, h: 0.52, tr: 1.53, drv: 'FWD', red: 7000, kw: 185, spr: 1.05, damp: 1, bar: 1.1 },
+  sedan: { m: 1660, air: 0.00036, L: 2.86, f: 0.53, h: 0.53, tr: 1.6, drv: 'AWD', red: 6800, kw: 260, spr: 0.95, damp: 1, bar: 1 },
+  jeep: { m: 2180, air: 0.00060, L: 2.72, f: 0.52, h: 0.78, tr: 1.62, drv: '4WD', red: 5400, kw: 240, spr: 0.62, damp: 0.8, bar: 0.6 },
+  bus: { m: 2050, air: 0.00066, L: 2.95, f: 0.55, h: 0.8, tr: 1.6, drv: 'RWD', red: 5200, kw: 170, spr: 0.7, damp: 0.85, bar: 0.7 },
+  police: { m: 1740, air: 0.00038, L: 2.88, f: 0.54, h: 0.54, tr: 1.61, drv: 'AWD', red: 6800, kw: 280, spr: 1.1, damp: 1.1, bar: 1.15 },
+};
+export const chassisOf = (id) => CHASSIS[id] || CHASSIS.coupe;
+// доля тяги на передней оси
+export const FRONT = { FWD: 1, RWD: 0, AWD: 0.4, '4WD': 0.5 };
+
+// ---------- режимы езды ----------
+// grip — сцепление, turn — резкость руля, slide — насколько легко сорвать и держать занос, help — помощь на дороге
+export const MODES = {
+  easy: { grip: 1, turn: 1, slide: 1, help: true },
+  sport: { grip: 1, turn: 1.25, slide: 1.12, help: false },
+  drift: { grip: 0.94, turn: 1.2, slide: 1.5, help: false },
+  sim: { grip: 1, turn: 1, slide: 1, help: false },
+};
+export const modeOf = (v) => (MODES[v] ? v : 'easy');
+
+// ---------- «Симулятор»: четыре шины с настоящей нагрузкой ----------
+// Состояние — скорости вперёд u и влево w, поворот r. Нагрузка на колёса меняется при разгоне, торможении и в повороте;
+// у каждой шины свой угол увода, а тяга и боковая сила делят один запас сцепления (круг трения).
+const G = 9.81, MU = 1.22, B = 9.5, C = 1.45;
+export function simStep(q, dt, k) {
+  const { m, L, f, h, tr } = k.c, b = L * f, a = L - b, Iz = m * (a * b + 0.18), steer = q.steer, F = FRONT[k.c.drv];
+  // a — от центра масс до передней оси, b — до задней: чем больше веса спереди, тем ближе передняя ось
+  const speed = Math.abs(q.u), dir = q.u < -0.3 ? -1 : 1, mu = MU * k.grip;
+  const down = 1 + 0.00009 * speed * speed; // прижимная сила
+  // руль: предел — угол, на котором передние шины держат лучше всего; в заносе колёса сами доворачивают в его сторону
+  const beta = speed > 3 ? Math.atan2(q.w, speed) : 0, lim = Math.min(0.58, Math.atan((L * mu * G) / Math.max(9, q.u * q.u)) + 0.07);
+  let d = steer * lim * (dir > 0 ? 1 : 1);
+  if (speed > 6 && dir > 0) d += Math.max(-0.42, Math.min(0.42, beta * 0.85 - (q.r * a) / Math.max(8, speed) * 0.15));
+  d = Math.max(-0.62, Math.min(0.62, d));
+  const cd = Math.cos(d), sd = Math.sin(d);
+  // нагрузка осей и сторон
+  const W = m * G * down, shift = Math.max(-0.34, Math.min(0.34, (q.ax * h) / (G * L))), Nf = W * (b / L - shift), Nr = W * (a / L + shift), roll = Math.max(-0.42, Math.min(0.42, (q.ay * h) / (G * tr)));
+  // тяга и тормоза
+  const drive = k.thrust * m, brake = k.brake * m, fx = { f: 0, r: 0 };
+  let fwd = drive * F, rwd = drive * (1 - F);
+  const lf = mu * Nf, lr = mu * Nr;
+  let spin = 0;
+  const cap = (x, l) => { if (Math.abs(x) <= l) return x; spin = Math.max(spin, Math.min(1, Math.abs(x) / l - 1 + 0.25)); return Math.sign(x) * l * (k.assist ? 0.97 : 0.86); }; // колесо сорвалось — тянет слабее
+  fx.f = cap(fwd, lf * (k.assist ? 0.94 : 1));
+  fx.r = cap(rwd, lr * (k.assist ? 0.94 : 1));
+  if (brake > 0 && speed > 0.05) {
+    // антиблокировка держит колёса у предела; баланс 64 на 36 вперёд
+    fx.f -= dir * Math.min(brake * 0.64, lf * 0.96);
+    fx.r -= dir * Math.min(brake * 0.36, lr * 0.96);
+  }
+  if (k.hand && speed > 0.05) (fx.r = -dir * lr * 0.82), (spin = Math.max(spin, 0.6));
+  // боковые силы: каждая сторона оси со своей нагрузкой — внутреннее колесо в повороте почти висит
+  const side = (alpha, N, long, l, locked) => {
+    let y = 0;
+    for (const s of [0.5 * (1 - roll), 0.5 * (1 + roll)]) {
+      const n = N * s, soft = 1 - 0.1 * (s * 2 - 1); // перегруженная шина держит чуть хуже
+      y -= mu * soft * n * Math.sin(C * Math.atan(B * alpha));
+    }
+    const used = Math.min(1, Math.abs(long) / Math.max(1, l));
+    return y * Math.sqrt(Math.max(locked ? 0.06 : 0.14, 1 - used * used));
+  };
+  const vx = Math.max(2.2, speed), af = Math.atan2(q.w + a * q.r, vx) - d * dir, ar = Math.atan2(q.w - b * q.r, vx);
+  const yf = side(af, Nf, fx.f, lf), yr = side(ar, Nr, fx.r, lr, k.hand);
+  const drag = k.drag * q.u * speed * m + (0.014 * W + k.engine * m) * Math.max(-1, Math.min(1, q.u / 0.6));
+  const X = fx.f * cd - yf * sd + fx.r - drag + k.slope * m, Y = yf * cd + fx.f * sd + yr;
+  const ax = X / m, ay = Y / m;
+  let u = q.u + (ax + q.r * q.w) * dt, w = q.w + (ay - q.r * q.u) * dt, r = q.r + ((a * (yf * cd + fx.f * sd) - b * yr) / Iz) * dt;
+  // почти стоим: катимся ровно по направлению колёс, без дрожания
+  const slow = Math.max(0, 1 - speed / 3.2);
+  if (slow > 0) { const t = Math.min(1, slow * dt * 24); (r += ((u * Math.tan(d)) / L - r) * t), (w += (r * b - w) * t); }
+  if (!k.thrust && !k.slope && Math.abs(u) < 0.12) u = 0;
+  if (brake > 0 && Math.sign(u) !== Math.sign(q.u) && speed > 0.05) u = 0;
+  const e = Math.min(1, dt * 14);
+  q.ax += (ax - q.ax) * e;
+  q.ay += (ay - q.ay) * e;
+  return Object.assign(q, { u, w, r, spin, delta: d, beta });
+}
+
 // ---------- касание двух машин ----------
 // Машина — капсула: отрезок вдоль кузова с радиусом. Борта гладкие, поэтому машины скользят друг вдоль друга, а не цепляются.
 const HALF = 1.34, RADIUS = 1.02;

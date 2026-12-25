@@ -262,15 +262,15 @@ export class EngineAudio {
     return buf;
   }
 
-  // s: { rpm 0.25..1, gear, speed м/с, throttle, boost, brake, skid 0..1, curb, offroad }
+  // s: { rpm 0.12..1 (доля красной зоны red, об/мин), gear, speed м/с, throttle, boost, brake, skid 0..1, curb, offroad }
   update(s) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
     const dt = Math.min(0.1, Math.max(0, t - this.lastT));
     this.lastT = t;
     const moving = s.speed > 0.6;
-    const r = moving ? (s.rpm - 0.25) / 0.75 : 0;
-    const realRpm = moving ? 1200 + r * 6300 : 850 + s.throttle * 1800;
+    const red = s.red || 7500, r = moving ? Math.min(1, Math.max(0, (s.rpm - 0.12) / 0.88)) : 0;
+    const realRpm = moving ? Math.max(850, s.rpm * red) : 850 + s.throttle * 1800;
     const f0 = realRpm / 30; // 4 цилиндра: 2 вспышки за оборот
     const thr = s.throttle;
     const k = 0.035;

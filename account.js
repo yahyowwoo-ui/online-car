@@ -30,6 +30,13 @@ const PLACES = [300, 220, 170, 130, 100, 80];
 const DAY = { km: 6000, drift: 8000, solo: 3000 }; // предел повторяемых наград за сутки
 
 class DbError extends Error {}
+// когда база в последний раз ответила и когда нет: /api/status показывает правду, а не наличие ключей
+const seen = { ok: 0, bad: 0, ask: 0 };
+function alive() {
+  if (!on) return false;
+  if (Date.now() - Math.max(seen.ok, seen.ask) > 60000) (seen.ask = Date.now()), rpc('game_session', { p_hash: sha('status') }, 1).catch(() => {});
+  return seen.ok > seen.bad;
+}
 // У каждой операции свой номер, поэтому повтор после обрыва безопасен
 async function rpc(fn, args, tries = 2) {
   const head = { apikey: KEY, 'Content-Type': 'application/json' };
@@ -44,10 +51,14 @@ async function rpc(fn, args, tries = 2) {
       last = e;
       continue;
     }
-    if (r.ok) return r.status === 204 ? null : r.json().catch(() => null);
+    if (r.ok) {
+      seen.ok = Date.now();
+      return r.status === 204 ? null : r.json().catch(() => null);
+    }
     last = new DbError(`${fn}: ${r.status} ${(await r.text().catch(() => '')).slice(0, 200)}`);
     if (r.status < 500) break;
   }
+  seen.bad = Date.now();
   console.error('База:', last.message);
   throw last;
 }
@@ -322,5 +333,6 @@ module.exports = function account({ push, cleanName, cleanLook, cleanTune, versi
     }
   }
 
-  return { on, google: !!GOOGLE, keys, api, userOf, raceReward, savePlace, moved, waiting: () => queue.length };
+  if (on) alive();
+  return { on, alive, google: !!GOOGLE, keys, api, userOf, raceReward, savePlace, moved, waiting: () => queue.length };
 };

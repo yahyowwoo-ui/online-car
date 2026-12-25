@@ -224,13 +224,14 @@ export class Hud {
   }
 
   // тахометр: 14 делений, последние три — красная зона
-  setEngine(k, gear) {
+  setEngine(k, gear, warn) {
     const L = this.last, n = Math.round(k * 14);
     const bar = (this.tach ??= $('tach')), g = (this.gearEl ??= $('gear'));
     if (L.tach !== n) {
       L.tach = n;
       [...bar.children].forEach((c, i) => c.classList.toggle('on', i < n));
     }
+    if (L.warn !== !!warn) bar.classList.toggle('shift', (L.warn = !!warn)); // ручная коробка: пора вверх
     if (L.gear !== gear) g.textContent = L.gear = gear;
   }
 

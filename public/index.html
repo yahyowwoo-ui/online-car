@@ -76,6 +76,7 @@
         <b data-k="KeyW" class="gas"><svg><use href="#i-up"/></svg><em>Газ</em></b>
       </div>
       <div id="wheel" class="hidden" aria-label="Руль"><svg viewBox="-50 -50 100 100"><circle r="42" fill="none" stroke="currentColor" stroke-width="11"/><circle r="11" fill="currentColor"/><path d="M-40 4 L-9 2 M40 4 L9 2 M0 9 L0 40" stroke="currentColor" stroke-width="10" stroke-linecap="round"/><rect x="-5" y="-48" width="10" height="12" fill="#ffc61a"/></svg></div>
+      <div class="gbox"><b data-k="KeyX" class="gb" aria-label="Дандаи боло">+</b><b data-k="KeyZ" class="gb" aria-label="Дандаи поён">−</b></div>
       <b data-k="KeyR" class="rs" aria-label="Ба роҳ баргаштан"><svg><use href="#i-reset"/></svg></b>
       <b data-k="KeyC" class="rs cm" aria-label="Камера"><svg><use href="#i-cam"/></svg></b>
     </div>
@@ -220,8 +221,11 @@
     <div class="card">
       <header><h2>Танзимот</h2></header>
       <div class="body">
-        <div class="field">Ёрӣ дар рондан
-          <div class="seg" id="helpSeg"><button type="button" data-v="on">Фаъол</button><button type="button" data-v="off">Хомӯш</button></div></div>
+        <div class="field">Тарзи рондан
+          <div class="seg" id="modeSeg"><button type="button" data-v="easy">Оддӣ</button><button type="button" data-v="sport">Варзишӣ</button><button type="button" data-v="drift">Дрифт</button><button type="button" data-v="sim">Симулятор</button></div>
+          <p class="hint" id="modeHint"></p></div>
+        <div class="field">Қуттии суръат
+          <div class="seg" id="boxSeg"><button type="button" data-v="auto">Худкор</button><button type="button" data-v="manual">Дастӣ</button></div></div>
         <div class="field" id="ctlRow">Идоракунӣ
           <div class="seg" id="ctlSeg"><button type="button" data-v="buttons">Тугмаҳо</button><button type="button" data-v="wheel">Руль</button></div></div>
         <div class="field" id="gasRow">Газ
@@ -235,6 +239,7 @@
         <div class="field">Кадр дар сония<div class="seg" id="fpsSeg"><button type="button" data-v="0">Ҳадди аксар</button><button type="button" data-v="60">60</button><button type="button" data-v="30">30</button></div></div>
         <div class="field">Хирагӣ<div class="seg" id="blurSeg"><button type="button" data-v="on">Фаъол</button><button type="button" data-v="off">Хомӯш</button></div></div>
         <div class="field">Садо<div class="seg" id="sndSeg"><button type="button" data-v="on">Фаъол</button><button type="button" data-v="off">Хомӯш</button></div></div>
+        <button id="diagBtn" type="button">Ташхис (F3)</button>
         <button id="fsBtn2" type="button">Тамоми экран</button>
         <p class="hint" id="fsHint"></p>
       </div>

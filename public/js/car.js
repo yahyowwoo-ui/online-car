@@ -4,7 +4,7 @@ import { tr } from './lang.js';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ROAD_HALF, CURB_W } from './track.js';
-import { ENGINE, GEARS, cornerSpeed, engineAccel, airDrag, nitroAccel, sideGrip, brakeOf, turboOf, PLAIN } from './drive.js';
+import { ENGINE, GEARS, cornerSpeed, engineAccel, airDrag, nitroAccel, sideGrip, brakeOf, turboOf, PLAIN, pullAt, chassisOf, MODES, simStep } from './drive.js';
 import { gfx, carMaterial, carUniforms, rimUniforms, wingGeo, neonGeo, neonBar, neonMaterial, CLS } from './paint.js';
 import { COLORS, cleanTune } from './tune.js';
 import { attachLook, mountsFromBox, PLATE_SHARED } from './plates.js';
@@ -506,57 +506,67 @@ export function animateCar(car, dt, speed, steerAngle, boosting, braking) {
 // крен в поворотах. Ускорения считаются по изменению скорости и курса машины, поэтому работает
 // одинаково для своей машины, ботов и соперников по сети.
 export const SUSPENSION = {
-  stiffness: 95, // жёсткость пружины
-  damping: 13, // демпфер: меньше — машина дольше раскачивается
+  spring: 95, // жёсткость пружины, 1/с² (на единицу массы)
+  bump: 8.5, // амортизатор на сжатии
+  rebound: 12.5, // и на отбое: отдаёт медленнее, поэтому машина не прыгает мячиком
+  bar: 38, // стабилизатор поперечной устойчивости
+  stop: 0.085, // м — дальше пружина упирается в отбойник
   pitchPerAcc: 0.003, // рад на м/с²
   rollPerAcc: 0.0021,
-  maxPitch: 0.055,
-  maxRoll: 0.09,
 };
+// Кузов висит на четырёх пружинах, у каждого колеса своя. Состояние: высота h, клевок p, крен r.
+// На кузов действуют разгон, торможение, поворот и толчки колёс; дорога под каждым колесом своя (car.plant).
+const CORNERS = [[1.4, 0.8], [1.4, -0.8], [-1.4, 0.8], [-1.4, -0.8]];
 function suspension(car, dt, speed) {
-  const P = SUSPENSION;
-  // бордюры и стыки: кузов мягко догоняет колёса, а не подпрыгивает вместе с ними
-  const gy = car.group.position.y, S = (car._bob ??= { y: gy, v: 0, b: 0, bv: 0 });
-  if (dt > 0) {
-    const dy = gy - S.y;
-    S.y = gy;
-    if (Math.abs(dy) > 1) S.v = S.b = S.bv = 0;
-    else {
-      S.v += (dy / dt - S.v) * Math.min(1, dt * 7);
-      S.b = Math.max(-0.1, Math.min(0.1, S.b - (dy - S.v * dt)));
-      for (let t = Math.min(dt, 0.1); t > 1e-6; t -= 1 / 120) { const q = Math.min(t, 1 / 120); S.bv += (-150 * S.b - 19 * S.bv) * q; S.b += S.bv * q; }
-      if (Math.abs(S.b) < 2e-4 && Math.abs(S.bv) < 2e-3) S.b = S.bv = 0;
-    }
-  }
-  const st = (car._susp ??= { spd: speed, yaw: car.group.rotation.y, acc: 0, lat: 0, p: 0, pv: 0, r: 0, rv: 0 });
+  const P = SUSPENSION, K = (car.chassis ??= chassisOf(car.model)), g = car.group, gy = g.position.y;
+  const S = (car._susp ??= { spd: speed, yaw: g.rotation.y, acc: 0, lat: 0, y: gy, vy: 0, gp: g.rotation.x, gr: g.rotation.z, h: 0, hv: 0, p: 0, pv: 0, r: 0, rv: 0, w: [0, 0, 0, 0], load: [1, 1, 1, 1] });
   if (dt <= 0) return;
-  let dyaw = car.group.rotation.y - st.yaw;
+  let dyaw = g.rotation.y - S.yaw;
   dyaw = Math.atan2(Math.sin(dyaw), Math.cos(dyaw));
-  const accRaw = (speed - st.spd) / dt;
-  const latRaw = speed * (dyaw / dt);
-  st.spd = speed;
-  st.yaw = car.group.rotation.y;
-  // сглаживание: шаги физики и сетевые снапшоты дают «шумное» ускорение
   const k = Math.min(1, dt * 8);
-  st.acc += (THREE.MathUtils.clamp(accRaw, -60, 60) - st.acc) * k;
-  st.lat += (THREE.MathUtils.clamp(latRaw, -55, 55) - st.lat) * k;
-  const pT = THREE.MathUtils.clamp(-st.acc * P.pitchPerAcc, -P.maxPitch * 0.7, P.maxPitch);
-  const rT = THREE.MathUtils.clamp(st.lat * P.rollPerAcc, -P.maxRoll, P.maxRoll);
-  // пружина с демпфером, мелкими шагами — устойчиво при любом FPS
-  let t = Math.min(dt, 0.1);
-  while (t > 0) {
-    const h = Math.min(t, 1 / 120);
-    st.pv += (P.stiffness * (pT - st.p) - P.damping * st.pv) * h;
-    st.rv += (P.stiffness * (rT - st.r) - P.damping * st.rv) * h;
-    st.p += st.pv * h;
-    st.r += st.rv * h;
-    t -= h;
+  // сглаживание: шаги физики и сетевые снимки дают «шумное» ускорение
+  S.acc += (THREE.MathUtils.clamp((speed - S.spd) / dt, -60, 60) - S.acc) * k;
+  S.lat += (THREE.MathUtils.clamp((speed * dyaw) / dt, -55, 55) - S.lat) * k;
+  // кузов по инерции отстаёт от колёс: бордюр и стык дороги сжимают пружины, а не подбрасывают машину
+  const dy = gy - S.y, dp = g.rotation.x - S.gp, dr = g.rotation.z - S.gr;
+  if (Math.abs(dy) > 1 || Math.abs(dyaw) > 0.6) S.vy = S.h = S.hv = S.p = S.pv = S.r = S.rv = S.acc = S.lat = 0;
+  else {
+    S.vy += (dy / dt - S.vy) * Math.min(1, dt * 7);
+    S.h = THREE.MathUtils.clamp(S.h - (dy - S.vy * dt), -0.11, 0.11);
+    S.p = THREE.MathUtils.clamp(S.p - dp * 0.5, -0.09, 0.09);
+    S.r = THREE.MathUtils.clamp(S.r - dr * 0.5, -0.12, 0.12);
   }
-  car.body.rotation.x = st.p;
-  car.body.rotation.z = st.r;
-  if (Math.abs(speed) < 0.05 && Math.abs(st.p) + Math.abs(st.r) < 6e-4 && Math.abs(st.pv) + Math.abs(st.rv) < 4e-3) st.p = st.r = st.pv = st.rv = 0; // стоим — кузов неподвижен
-  car.body.position.y = car.ride + S.b - Math.abs(st.p) * 0.6; // кузов чуть проседает на пружинах
+  Object.assign(S, { y: gy, gp: g.rotation.x, gr: g.rotation.z, spd: speed, yaw: g.rotation.y });
+  const ks = P.spring * K.spr, cb = P.bump * K.damp, cr = P.rebound * K.damp, bar = P.bar * K.bar;
+  // силы инерции: выше центр масс — сильнее клевок и крен
+  const tall = K.h / 0.5, fp = -S.acc * P.pitchPerAcc * tall * P.spring, fr = S.lat * P.rollPerAcc * tall * (P.spring + P.bar);
+  for (let t = Math.min(dt, 0.1); t > 1e-6; t -= 1 / 120) {
+    const q = Math.min(t, 1 / 120);
+    let Fh = 0, Fp = 0, Fr = 0;
+    for (let i = 0; i < 4; i++) {
+      const [z, x] = CORNERS[i], to = car.plant ? car.plant[i] : 0, was = S.w[i];
+      // колесо следует за дорогой почти сразу, кузов — через пружину
+      S.w[i] += (to - S.w[i]) * Math.min(1, q * 45);
+      const d = S.h - z * S.p + x * S.r - S.w[i], v = S.hv - z * S.pv + x * S.rv - (S.w[i] - was) / q, over = Math.abs(d) - P.stop;
+      let f = -ks * d - (v < 0 ? cb : cr) * v;
+      if (over > 0) f -= Math.sign(d) * over * ks * 6;
+      S.load[i] = Math.max(0, 1 + f / 9.81);
+      (Fh += f / 4), (Fp -= (f * z) / (4 * 1.96)), (Fr += (f * x) / (4 * 0.64));
+    }
+    S.hv += Fh * q;
+    S.pv += (Fp + fp) * q;
+    S.rv += (Fr + fr - bar * S.r) * q;
+    S.h += S.hv * q;
+    S.p += S.pv * q;
+    S.r += S.rv * q;
+  }
+  // стоим — кузов неподвижен
+  if (Math.abs(speed) < 0.05 && Math.abs(S.hv) + Math.abs(S.pv) + Math.abs(S.rv) < 5e-3 && Math.abs(S.acc) + Math.abs(S.lat) < 0.05) S.hv = S.pv = S.rv = 0;
+  car.body.rotation.x = S.p;
+  car.body.rotation.z = S.r;
+  car.body.position.y = car.ride + S.h;
 }
+
 
 // Табличка с ником над машиной
 export function makeLabel(text, color) {
@@ -723,6 +733,20 @@ export class CarPhysics {
     this.brakeT = 0;
     this.kick = 0;
     this.boost = 0; // давление турбины 0…1
+    this.mode = 'easy'; // режим езды (drive.js → MODES)
+    this.chassis = chassisOf(DEFAULT_MODEL);
+    this.manual = false; // ручная коробка: gearUp / gearDown
+    this.rpm = 0.12; // доля красной зоны
+    this.spin = 0; // пробуксовка ведущих колёс 0…1
+    this.sim = { u: 0, w: 0, r: 0, ax: 0, ay: 0, steer: 0 };
+  }
+  // на сколько передач можно вверх и вниз — только в ручной коробке; двигатель не перекрутить
+  shift(d) {
+    const g = this.gear + d;
+    if (!this.manual || g < 1 || g > 6 || (d < 0 && Math.abs(this.fwd) > GEARS[g] * 1.03)) return false;
+    this.gear = g;
+    this.shiftT = ENGINE.shift;
+    return true;
   }
 
   reset(pos, yaw) {
@@ -736,6 +760,9 @@ export class CarPhysics {
     this.charge = this.miniT = 0;
     this.yawV = this.shiftT = this.brakeT = this.kick = this.feint = this.driftT = 0;
     this.gear = 1;
+    this.rpm = 0.12;
+    this.spin = 0;
+    Object.assign(this.sim, { u: 0, w: 0, r: 0, ax: 0, ay: 0 });
     this.grip = DRIFT.grip;
   }
 
@@ -776,13 +803,22 @@ export class CarPhysics {
 
     // коробка: на переключении тяга на миг пропадает
     const v0 = Math.max(0, fwd);
-    if (this.gear < 6 && v0 > GEARS[this.gear]) {
-      this.gear++;
-      if (input.up) this.shiftT = ENGINE.shift;
-    } else if (this.gear > 1 && v0 < GEARS[this.gear - 1] - 2.5) this.gear--;
+    // без газа коробка переходит вверх раньше: мотор не воет на ровном ходу
+    if (!this.manual) {
+      if (this.gear < 6 && v0 > GEARS[this.gear] * (input.up || this.gear < 2 ? 1 : 0.82)) {
+        this.gear++;
+        if (input.up) this.shiftT = ENGINE.shift;
+      } else if (this.gear > 1 && v0 < GEARS[this.gear - 1] * (input.up ? 1 : 0.82) - 2.5) this.gear--;
+    }
+    // обороты связаны со скоростью и передачей; на месте сцепление проскальзывает
+    const turns = fwd < 0 ? -fwd / GEARS[1] : v0 / GEARS[this.gear], slipR = input.up ? Math.max(0, 0.42 - turns) * (v0 < GEARS[1] ? 1 : 0.35) : 0, wantR = Math.min(1.02, Math.max(0.12, turns + slipR + this.spin * 0.18));
+    this.rpm += (wantR - this.rpm) * Math.min(1, dt * (this.shiftT > 0 ? 16 : 24));
+    const cut = this.manual && turns >= 1 ? 0 : 1; // отсечка: на пределе передачи мотор не тянет
     this.shiftT = Math.max(0, this.shiftT - dt);
 
-    const S = this.spec;
+    const S = this.spec, M = MODES[this.mode] || MODES.easy;
+    if (this.mode === 'sim' && !flying) return this.simulate(dt, input, track, pr0, fwd, lat, { useNitro, draft, cut, S });
+    this.spin = 0;
     // турбина: давление растёт на газу и с оборотами, при сбросе газа и переключении уходит
     const rev = Math.min(1, Math.max(0, (v0 - GEARS[this.gear - 1]) / (GEARS[this.gear] - GEARS[this.gear - 1])));
     const want = input.up && !input.down && S.t > 1 ? 0.35 + 0.65 * rev : 0;
@@ -790,7 +826,7 @@ export class CarPhysics {
     if (this.shiftT > 0) this.boost *= 1 - Math.min(1, dt * 4);
     let a = -Math.sign(fwd) * airDrag(fwd) * (S.a / S.v ** 3) * (1 - draft * 0.35);
     if (input.up || useNitro) {
-      a += engineAccel(v0) * S.a * (1 + turboOf(S) * this.boost) * (this.shiftT > 0 && !useNitro ? 0.2 : 1) + draft * 2;
+      a += Math.min(ENGINE.launch, (ENGINE.power * pullAt(Math.max(this.rpm, v0 < GEARS[1] ? 0.7 : 0))) / Math.max(1, v0)) * S.a * (1 + turboOf(S) * this.boost) * (this.shiftT > 0 && !useNitro ? 0.2 : 1) * (input.up || useNitro ? cut || (useNitro ? 0.5 : 0) : 0) + draft * 2;
       if (fwd < 0) a += 20; // катимся назад — газ сначала останавливает
     }
     if (useNitro) a += nitroAccel(v0) * S.n * (this.kick > 0 ? 1.5 : 1);
@@ -798,8 +834,9 @@ export class CarPhysics {
     if (input.down) a -= fwd > 1 ? brakeOf(S) : fwd > -14 ? 15 : 0;
     this.braking = !!(input.down && fwd > 1);
     fwd += a * dt;
-    const drag = (this.onRoad ? 0 : 0.13) + (this.onCurb ? 0.1 : 0) + (input.up || input.down || useNitro || flying ? 0 : 0.16) + (input.handbrake ? 0.75 : 0);
+    const drag = (this.onRoad ? 0 : 0.13) + (this.onCurb ? 0.1 : 0) + (input.up || input.down || useNitro || flying ? 0 : 0.07 + 0.14 * this.rpm) + (input.handbrake ? 0.75 : 0);
     fwd -= fwd * drag * dt;
+    if (!input.up && !input.down && !useNitro && !flying) fwd -= Math.sign(fwd) * Math.min(Math.abs(fwd), 0.5 * dt); // сопротивление качению
 
     // руль: кнопки (−1/0/1) или плавное значение у бота и на экране телефона
     const H = HANDLING;
@@ -807,10 +844,10 @@ export class CarPhysics {
     const fast = Math.min(1, Math.abs(fwd) / MAX_SPEED);
     const turning = Math.abs(target) > Math.abs(this.steer) && target * this.steer >= 0;
     const rate = turning ? H.steerIn + (H.steerInFast - H.steerIn) * fast : H.steerBack;
-    this.steer += (target - this.steer) * Math.min(1, dt * rate * this.sens * (this.driftMode ? 1.5 : 1));
+    this.steer += (target - this.steer) * Math.min(1, dt * rate * this.sens * M.turn * (this.driftMode ? 1.5 : 1));
     const low = Math.max(this.onRoad || Math.abs(fwd) < 0.8 ? 0 : 0.45, Math.min(1, Math.abs(fwd) / 8)); // на обочине руль слушается и на малой скорости
     // быстрее, чем держат шины, повернуть нельзя: на скорости дуга шире, перед крутым поворотом надо тормозить или дрифтовать
-    const hold = sideGrip(Math.abs(fwd)) * S.g * track.grip * (this.onRoad ? 1 : 0.9) * (this.help ? 1.3 : 1);
+    const hold = sideGrip(Math.abs(fwd)) * S.g * M.grip * track.grip * (this.onRoad ? 1 : 0.9) * (this.help ? 1.3 : 1);
     const gain = this.sens < 1 ? 0.5 + 0.5 * this.sens : 1 + (this.sens - 1) * 0.18;
     let yawRate = this.steer * gain * Math.min(H.yawMax * low, hold / Math.max(1, Math.abs(fwd))) * (fwd < 0 ? -1 : 1);
     // ---- управляемый дрифт ----
@@ -827,7 +864,7 @@ export class CarPhysics {
       this.brakeT = 0;
     }
     const sSigned0 = Math.atan2(-lat, Math.max(1, spd));
-    if (!this.driftMode && spd > D.minSpeed && (input.handbrake || (this.feint > 0 && input.up && !input.down))) {
+    if (!this.driftMode && spd > D.minSpeed && (input.handbrake || (this.feint > 0 && input.up && !input.down) || (this.mode === 'drift' && input.up && Math.abs(this.steer) > 0.75 && spd > 14 && spd < 45))) {
       this.driftMode = true;
       this.driftDir = Math.sign(Math.abs(this.steer) > 0.2 ? this.steer : sSigned0) || 1; // сторона заноса фиксируется при входе
     }
@@ -844,12 +881,12 @@ export class CarPhysics {
       const sSigned = Math.atan2(-lat, Math.max(1, Math.abs(fwd)));
       // руль отпущен — угол уходит к нулю, занос заканчивается сам
       const into = Math.min(1, Math.max(0, this.steer * dir * 2.5));
-      const want = dir * Math.max(0, (D.angle * (1 + ((S.d ?? 1) - 1) * 3) + (input.up ? D.angleGas : -D.angleGas)) * into + D.angleSteer * this.steer * dir);
+      const want = dir * Math.max(0, (D.angle * M.slide * (1 + ((S.d ?? 1) - 1) * 3) + (input.up ? D.angleGas : -D.angleGas)) * into + D.angleSteer * this.steer * dir);
       yawRate = yawRate * D.keepYaw + (want - sSigned) * D.angleHold;
     }
     let gripT = (this.onRoad ? D.grip : D.gripOff) * track.grip;
     if (input.handbrake) gripT = D.gripHandbrake;
-    else if (this.driftMode) gripT = input.up ? D.gripDrift : D.gripDriftLift;
+    else if (this.driftMode) gripT = (input.up ? D.gripDrift : D.gripDriftLift) / M.slide;
     if (counter) gripT += D.counterGrip;
     if (slip > D.maxSlip) gripT += (slip - D.maxSlip) * 14; // не даём развернуться волчком
     // сцепление меняется плавно — выход из заноса без рывка
@@ -914,6 +951,51 @@ export class CarPhysics {
     }
     this.heldBrake = !!input.handbrake;
 
+    this.settle(track, dt);
+  }
+
+  // Режим «Симулятор»: те же мотор, коробка и турбина, но движение считают четыре шины (drive.js → simStep)
+  simulate(dt, input, track, pr0, fwd, lat, { useNitro, draft, cut, S }) {
+    const K = this.chassis, q = this.sim, v0 = Math.max(0, fwd), rev = Math.min(1, Math.max(0, this.rpm));
+    const want = input.up && !input.down && S.t > 1 ? 0.25 + 0.75 * rev : 0;
+    this.boost += (want - this.boost) * Math.min(1, dt * (want > this.boost ? 0.9 + rev * 1.6 : 5));
+    const target = input.steer !== undefined ? input.steer : (input.left ? 1 : 0) - (input.right ? 1 : 0), fast = Math.min(1, Math.abs(fwd) / 60);
+    this.steer += (target - this.steer) * Math.min(1, dt * (6.5 - 3.2 * fast) * this.sens);
+    // мощность настоящая: киловатты машины × прокачка; на передаче её меняют обороты
+    const kw = K.kw * S.a * (1 + turboOf(S) * this.boost) * pullAt(Math.max(this.rpm, v0 < GEARS[1] ? 0.6 : 0)) * 0.86;
+    let thrust = 0;
+    if (input.up) thrust = fwd < -0.5 ? 6 : Math.min(9.5, (kw * 1000) / K.m / Math.max(3, v0)) * (this.shiftT > 0 ? 0.1 : 1) * cut;
+    if (useNitro) thrust += 5 * S.n;
+    // лёгкая система стабилизации: корма поехала — тяга убирается, но не до нуля; на ручнике и в контрруле не мешает
+    const loose = Math.abs(q.beta || 0) - 0.13;
+    if (loose > 0 && thrust > 0 && !input.handbrake && this.steer * lat <= 0.5) thrust *= Math.max(0.12, 1 - loose * 7);
+    const back = input.down && fwd < 1;
+    if (back) thrust = fwd > -11 ? -4 : 0;
+    this.braking = !!(input.down && fwd > 1);
+    // бездорожье держит хуже; полный привод 4WD теряет меньше
+    const ground = this.onRoad ? 1 : K.drv === '4WD' ? 0.78 : 0.6;
+    Object.assign(q, { u: fwd, w: lat, r: this.yawV, steer: this.steer });
+    for (let n = 0; n < 2; n++) simStep(q, dt / 2, { c: K, grip: S.g * track.grip ** 2 * ground, thrust, brake: this.braking ? 13.5 * (1 + ((S.b ?? 1) - 1) * 2) : fwd < -1 && input.up ? 8 : 0, hand: !!input.handbrake, assist: false, drag: K.air * (S.a / S.v ** 3) * (1 - draft * 0.35), engine: input.up || back ? 0 : 0.35 + 1.1 * this.rpm, slope: track.free && Math.abs(fwd) > 0.3 ? 9.81 * Math.sin(this.pitch) : 0 });
+    this.spin = q.spin;
+    const hx = Math.sin(this.yaw), hz = Math.cos(this.yaw), rx = Math.cos(this.yaw), rz = -Math.sin(this.yaw);
+    this.vx = hx * q.u + rx * q.w;
+    this.vz = hz * q.u + rz * q.w;
+    this.yawV = q.r + (this.pull ? this.pull * Math.min(1, q.u / 20) * dt * 4 : 0);
+    this.yaw += this.yawV * dt;
+    this.pos.x += this.vx * dt;
+    this.pos.z += this.vz * dt;
+    this.fwd = q.u;
+    this.lat = q.w;
+    this.driftMode = false;
+    this.charge = this.miniT = 0;
+    this.heldBrake = !!input.handbrake;
+    this.drifting = Math.abs(q.beta) > 0.2 && Math.abs(q.u) > 9;
+    this.driftDir = -Math.sign(q.w) || 1;
+    this.settle(track, dt);
+  }
+
+  // стены, посадка на дорогу и наклон — общие для всех режимов
+  settle(track, dt) {
     // отбойники
     const pr = track.project(this.pos.x, this.pos.z, this.hint);
     this.hint = pr.i;

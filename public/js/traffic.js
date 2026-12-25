@@ -4,6 +4,7 @@ import { createCar, disposeCar, animateCar, setTurn, setCarDetail, hasModel, PAI
 import { hitDents } from './damage.js';
 import { randomPlate } from './plates.js';
 import { Flow } from './flow.js';
+import { RaceFlow } from './raceflow.js';
 
 const MODELS = ['sedan', 'hatch', 'jeep', 'bus', 'coupe'], COLORS = ['white', 'black', 'white', 'silver', 'blue', 'red', 'green', 'teal'].filter((c) => PAINTS[c]);
 const TAXI = 'yellow', SHARE = 300; // ближе этого расстояния поток общий
@@ -42,9 +43,9 @@ export class Traffic {
     for (const c of this.list) this.hide(c);
     for (const v of this.pool) this.kill(v);
     this.pool = [];
-    this.flow = this.guest = null;
+    this.flow = this.guest = this.race = null;
   }
-  get list() { return this.flow ? (this.guest ? [...this.guest.cars.values(), ...this.flow.cars] : this.flow.cars) : []; }
+  get list() { return this.race ? this.race.cars : this.flow ? (this.guest ? [...this.guest.cars.values(), ...this.flow.cars] : this.flow.cars) : []; }
 
   // ---------- машины на экране ----------
   paintOf(c) { return c.taxi ? TAXI : COLORS[Math.floor(c.tint * COLORS.length) % COLORS.length]; }
@@ -113,10 +114,32 @@ export class Traffic {
       v.beams.visible = o.lights && d < 110;
     }
   }
+  // ---------- гонка ----------
+  // seed — время старта заезда; null — потока нет
+  setRace(track, seed) {
+    if (seed === (this.race?.seed ?? null) && (!this.race || this.race.track === track)) return;
+    this.stop();
+    if (seed !== null) this.race = new RaceFlow(track, seed);
+  }
+  updateRace(dt, now, cam) {
+    this.made = false;
+    const k = Math.exp(-dt * 0.7);
+    for (const c of this.race.cars) (c.kx *= k), (c.kz *= k); // после удара машина возвращается на своё место
+    for (const c of this.race.set((now - this.race.seed) / 1000)) {
+      const d = Math.hypot(c.x - cam.x, c.z - cam.z);
+      if (d > 420) { this.hide(c); continue; }
+      if (!this.show(c)) continue;
+      c.car.group.position.set(c.x, c.y, c.z);
+      c.car.group.rotation.set(c.pitch, c.yaw, 0, 'YXZ');
+      setCarDetail(c.car, d);
+      if (d < 150) animateCar(c.car, dt, c.v, 0, false, c.brake), setTurn(c.car, c.sig, now);
+      c.car.beams.visible = d < 120 && !!this.race.track.under(c.i)?.dark;
+    }
+  }
   // те, кого надо учесть в столкновениях и тенях
   get shown() { return this.list.filter((c) => c.car); }
   hit(c, force, nx, nz) {
-    if (c.P) this.flow.hit(c, force, nx, nz);
+    if (c.P) this.flow?.hit(c, force, nx, nz);
     else (c.kx = Math.max(-2, Math.min(2, (c.kx || 0) - nx * force * 0.05))), (c.kz = Math.max(-2, Math.min(2, (c.kz || 0) - nz * force * 0.05)));
     c.dents = hitDents(c.dents || 0, Math.sin(c.yaw) * nx + Math.cos(c.yaw) * nz, Math.cos(c.yaw) * nx - Math.sin(c.yaw) * nz, force);
     c.car?.setDents(c.dents);

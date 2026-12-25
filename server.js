@@ -169,11 +169,12 @@ const server = http.createServer((req, res) => {
 // ---------- комнаты: друзья заходят по ID из 6 цифр ----------
 const MAX_CONN = 200;
 // боты и трасса — те же файлы, что в браузере (ES-модули)
-let Bots = null, tracks = null, cleanTune = () => ({});
+let Bots = null, RaceFlow = null, tracks = null, cleanTune = () => ({});
 let MAPS = ['day']; // список карт приходит из public/js/track.js
 const trackOf = (room) => tracks && tracks[room.map];
-Promise.all([import('./public/js/bots.js'), import('./public/js/track.js'), import('./public/js/tune.js')])
-  .then(([b, t, u]) => {
+Promise.all([import('./public/js/bots.js'), import('./public/js/track.js'), import('./public/js/tune.js'), import('./public/js/raceflow.js')])
+  .then(([b, t, u, f]) => {
+    RaceFlow = f.RaceFlow;
     cleanTune = u.cleanTune;
     MAPS = t.MAP_IDS;
     tracks = Object.fromEntries(MAPS.map((id) => [id, new t.Track(id)]));
@@ -241,7 +242,7 @@ function cleanLook(v) {
 function getRoom(code) {
   let r = rooms.get(code);
   if (!r) {
-    r = { code, players: new Set(), phase: 'lobby', game: 'race', startAt: 0, raceSeq: 0, finishOrder: [], graceTimer: null, chaseTimer: null, quickTimer: null, goAt: 0, bots: [], field: null, botT: 0, pass: '', withBots: false, map: 'day' };
+    r = { code, players: new Set(), phase: 'lobby', game: 'race', startAt: 0, raceSeq: 0, finishOrder: [], graceTimer: null, chaseTimer: null, quickTimer: null, goAt: 0, bots: [], traffic: true, field: null, botT: 0, pass: '', withBots: false, map: 'day' };
     rooms.set(code, r);
   }
   return r;
@@ -273,6 +274,7 @@ function goAway(p) {
   if (Bots && p.state && room.phase !== 'free') {
     if (!room.field) {
       room.field = new Bots.BotField(trackOf(room), []);
+      if (room.traffic && room.game === 'race') room.field.flow = new RaceFlow(trackOf(room), room.startAt);
       room.field.t = Math.max(0, (Date.now() - room.startAt) / 1000);
     }
     room.field.add(p, p.state);
@@ -388,6 +390,7 @@ function lobbyInfo(room) {
     goAt: room.goAt,
     host: hostOf(room)?.id,
     bots: room.withBots,
+    traffic: room.traffic,
     map: room.map,
     vote: room.phase === 'vote' ? { at: room.voteAt, picked: room.picked } : undefined,
     laps: lapsOf(room),
@@ -506,6 +509,7 @@ function startCountdown(room, list = joinedPlayers(room)) {
     room.bots = Bots.makeBots(free, () => nextId++);
     room.bots.forEach((b, i) => (b.slot = slots[b.id] = i));
     room.field = new Bots.BotField(trackOf(room), room.bots);
+    if (room.traffic && plan.game === 'race') room.field.flow = new RaceFlow(trackOf(room), room.startAt);
   }
   list.forEach((p, i) => {
     p.gameRole = plan.roles[p.id];
@@ -746,6 +750,11 @@ function handle(p, m) {
       room.withBots = !!m.value;
       broadcast(room, lobbyInfo(room));
       break;
+    case 'traffic': // хозяин комнаты включает или выключает машины на трассе
+      if (!p.joined || room.phase !== 'lobby' || hostOf(room) !== p) return;
+      room.traffic = !!m.value;
+      broadcast(room, lobbyInfo(room));
+      break;
     case 'role': {
       if (!p.joined || room.phase !== 'lobby' || !ROLES.includes(m.value)) return;
       p.role = m.value;
@@ -858,7 +867,7 @@ setInterval(() => {
     const list = [];
     if (room.field) {
       const dt = Math.min(0.25, (t - (room.botT || t)) / 1000);
-      if (t >= room.startAt) room.field.step(dt, joinedPlayers(room).filter((p) => p.racing && p.state && !p.away).map((p) => Object.assign(p.state, { finished: p.finished, sim: p.sim })));
+      if (t >= room.startAt) room.field.step(dt, joinedPlayers(room).filter((p) => p.racing && p.state && !p.away).map((p) => Object.assign(p.state, { finished: p.finished, sim: p.sim })), (t - room.startAt) / 1000);
       if (room.phase === 'race')
         for (const b of room.field.done(lapsOf(room))) {
           if (b.finished) continue; // заезд уже закончился на этом же шаге

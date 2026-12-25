@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { Track, MAPS } from '../public/js/track.js';
 import { BotField, makeBots, GRID } from '../public/js/bots.js';
+import { RaceFlow } from '../public/js/raceflow.js';
 
 // модели и текстура встроены в HTML как data-URL
 const ASSETS = window.__ASSETS || {};
@@ -31,7 +32,7 @@ export class Net {
     const t = Date.now(), p = this.me;
     const dt = Math.min(0.25, (t - (this.botT || t)) / 1000);
     this.botT = t;
-    if (t >= this.startAt) this.field.step(dt, p.state ? [Object.assign(p.state, { finished: p.finished, sim: p.state.y === 1 })] : []);
+    if (t >= this.startAt) this.field.step(dt, p.state ? [Object.assign(p.state, { finished: p.finished, sim: p.state.y === 1 })] : [], (t - this.startAt) / 1000);
     if (this.phase === 'race')
       for (const b of this.field.done(this.laps)) {
         Object.assign(b, { finished: true, place: ++this.order, time: t - this.startAt });
@@ -71,6 +72,7 @@ export class Net {
       startAt: this.startAt,
       laps: this.laps,
       map: this.map,
+      traffic: !!this.traffic,
       players: [...(this.bots || []), { id: p.id, name: p.name, color: p.color, model: p.model, look: p.look, ready: p.ready, racing: p.racing, finished: p.finished, place: p.place, time: p.time }],
     });
   }
@@ -102,6 +104,8 @@ export class Net {
         this.bots = makeBots(GRID - 1, () => 'b' + ++this.botId);
         this.bots.forEach((b, i) => (b.slot = i));
         this.field = new BotField(new Track(this.map), this.bots);
+        this.traffic = typeof localStorage === 'undefined' || localStorage.getItem('nr_traffic') !== 'off';
+        if (this.traffic) this.field.flow = new RaceFlow(this.field.track, this.startAt);
         this.order = 0;
         this.out({ type: 'countdown', startAt: this.startAt, slots: { me: GRID - 1 } });
         clearInterval(this.botTimer);

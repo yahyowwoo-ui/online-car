@@ -356,6 +356,7 @@ function onLapDone(lapMs) {
 const engine = new EngineAudio();
 const net = new Net();
 let traffic = null; // городской поток, создаётся ниже (updateTraffic)
+let raceTraffic = false; // в этой комнате на трассе есть попутные машины
 // режим погони: бот-полицейский или бот-беглец
 let chaseMode = 'race';
 const chase = new Chase({
@@ -1970,6 +1971,7 @@ net.on('lobby', (m) => {
   laps = m.laps;
   startAt = m.startAt;
   if (m.game) game = m.game;
+  raceTraffic = !!m.traffic;
   lobbyPlayers = m.players;
   syncRemotes(m.players);
   if (phase === 'lobby') {
@@ -2221,6 +2223,7 @@ $('roleSeg').onclick = (e) => {
   buildMyCar();
   net.send({ type: 'role', value: v, model: v === 'cop' ? 'police' : myModel, tune: tunes[v === 'cop' ? 'police' : myModel] });
 };
+$('trafBtn').onclick = () => net.send({ type: 'traffic', value: !raceTraffic });
 $('botsBtn').onclick = () => net.send({ type: 'bots', value: !roomBots });
 
 // ================= Возврат после обрыва связи =================
@@ -2459,6 +2462,9 @@ function renderLobby() {
   $('botsBtn').textContent = tr`Боты: ${roomBots ? tr('да') : tr('нет')}`;
   $('botsBtn').setAttribute('aria-pressed', roomBots);
   $('botsBtn').classList.toggle('hidden', !host || lobbyPlayers.length < 2 || game === 'chase');
+  $('trafBtn').textContent = tr`Машины на трассе: ${raceTraffic ? tr('да') : tr('нет')}`;
+  $('trafBtn').setAttribute('aria-pressed', raceTraffic);
+  $('trafBtn').classList.toggle('hidden', !host || game === 'chase');
   lobbyHint();
   const soloBot = chase.active && !chase.online;
   const lobbyOpen = joined && phase !== 'free' && !racing && phase !== 'results' && phase !== 'vote' && !soloBot;
@@ -3332,6 +3338,12 @@ function frame(at = 0) {
   }
   updateRemotes(dt, now);
   if (traffic.flow && joined && myCar) updateTraffic(dt, now);
+  else if (!track.free) {
+    // поток на гоночной трассе: включён в комнате и идёт заезд
+    const on = joined && raceTraffic && game === 'race' && !chase.active && startAt && (phase === 'countdown' || phase === 'race' || phase === 'results' && traffic.race);
+    traffic.setRace(track, on ? startAt : null);
+    if (traffic.race) traffic.updateRace(dt, now, camera.position);
+  }
   smoke.update(dt * ts);
   sparks.update(dt * ts);
   debris.update(dt * ts);

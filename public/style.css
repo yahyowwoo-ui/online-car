@@ -269,8 +269,8 @@ kbd { min-width: 32px; padding: 4px 8px; font: inherit; text-align: center; colo
 .panel.room #lobbyList .st { font-size: 14px; }
 #roomSet { display: flex; gap: 8px; align-items: center; }
 #roomSet .seg { flex: 1; margin: 0; }
-#roomSet #botsBtn { width: auto; flex: none; padding: 4px 16px; }
-#botsBtn[aria-pressed=true] { background: var(--acc); box-shadow: 0 4px 0 var(--acc2); }
+#roomSet :is(#botsBtn, #trafBtn) { width: auto; flex: none; padding: 4px 16px; }
+:is(#botsBtn, #trafBtn)[aria-pressed=true] { background: var(--acc); box-shadow: 0 4px 0 var(--acc2); }
 body.roomOpen :is(#hud, #touch) { visibility: hidden; }
 .code { letter-spacing: 6px; text-align: center; }
 .err { color: var(--acc); }
@@ -291,7 +291,7 @@ body.roomOpen :is(#hud, #touch) { visibility: hidden; }
   #roomCard { flex-wrap: wrap; gap: 8px 24px; }
   #roomCard button { width: 100%; margin: 0; }
   #roomSet { flex-direction: column; align-items: stretch; }
-  #roomSet #botsBtn { width: 100%; }
+  #roomSet :is(#botsBtn, #trafBtn) { width: 100%; }
 }
 
 /* главный экран: режимы плитками; гараж: характеристики; список комнат */

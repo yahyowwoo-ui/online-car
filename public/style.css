@@ -548,3 +548,151 @@ body.manualbox #touch b.gb { display: flex; }
 #fixBox div span { min-width: 0; }
 #fixBox i { justify-self: start; height: 5px; background: #e74848; border-radius: 3px; }
 #fixBox button { min-width: 76px; min-height: 32px; padding: 0 10px; font-size: 14px; border-radius: 8px; }
+
+/* ---------- телефон: ничего не перекрывается и не обрезано ----------
+   Гонка боком: сверху приборы, снизу кнопки, посередине сообщения; ряды не налезают друг на друга от 300px высоты. */
+/* настройки: варианты, которым не хватило строки, переходят на следующую, а не прячутся за краем */
+#settings .field { grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); }
+#settings .seg { flex-wrap: wrap; }
+#settings .seg button { flex: 1 0 auto; padding: 4px 8px; }
+body.wheelmode #touch .gbox { left: calc(24px + var(--sl)); bottom: calc(192px + var(--sb)); }
+body.swapped.wheelmode #touch .gbox { left: auto; right: calc(24px + var(--sr)); }
+body.foot #touch .gbox { display: none; } /* пешком коробка передач не нужна */
+@media (max-height: 520px) and (orientation: landscape) {
+  body.touch { --e: 12px; --turn: 80px; --act: 96px; --sub: 60px; --mini: 44px; --whl: 122px; --map: 108px;
+    --up: calc(var(--e) + var(--turn) + 8px + var(--sb)); } /* --up — ряд над поворотами */
+  /* верх */
+  body.touch #raceInfo { top: calc(8px + var(--st)); left: calc(16px + var(--sl)); }
+  body.touch #posNum { font-size: 48px; letter-spacing: -2px; }
+  body.touch #posOf { font-size: 20px; }
+  body.touch #lap { font-size: 16px; }
+  body.touch #timer { font-size: 18px; }
+  body.touch #minimap { top: calc(8px + var(--st)); right: calc(8px + var(--sr)); width: var(--map); height: var(--map); }
+  body.touch #setBtn { top: calc(8px + var(--st)); right: calc(var(--map) + 16px + var(--sr)); width: 44px; min-height: 44px; }
+  body.touch #ping { top: calc(58px + var(--st)); right: calc(var(--map) + 16px + var(--sr)); padding: 4px 6px; font-size: 12px; }
+  body.touch #freeHud { top: calc(8px + var(--st)); left: calc(8px + var(--sl)); gap: 8px; padding: 8px 10px; font-size: 13px; line-height: 18px; }
+  body.touch #footBtn { top: calc(50px + var(--st)); left: calc(8px + var(--sl)); transform: none; min-height: 44px; padding: 0 12px; font-size: 14px; }
+  body.touch #footBtn:active { transform: translateY(4px); }
+  /* середина */
+  body.touch :is(#msg, #rejoin, #evBox, #freeBtn) { max-width: calc(100vw - var(--sl) - var(--sr) - 388px); }
+  body.touch :is(#msg, #rejoin, #evBox) { top: calc(50px + var(--st)); width: max-content; padding: 6px 12px; font-size: 13px; line-height: 1.25; white-space: normal; }
+  body.touch :is(#evBox b, #evBox span) { font-size: 13px; }
+  body.touch #rejoin b { font-size: 15px; }
+  body.touch :is(#evBox, #chaseHud):not(.hidden) ~ #msg, body.touch.lobbyOpen #msg { top: auto; bottom: calc(108px + var(--sb)); max-width: calc(100vw - var(--sl) - var(--sr) - 8 * var(--mini) - 76px); }
+  body.touch #chaseHud { top: calc(8px + var(--st)); min-width: 0; padding: 6px 12px; font-size: 13px; }
+  body.touch #chTime { font-size: 22px; }
+  body.touch #chMeterBox .bar { height: 8px; margin-top: 4px; }
+  body.touch #lights { top: calc(8px + var(--st)); gap: 6px; padding: 8px; }
+  body.touch #lights i { width: 24px; height: 24px; }
+  body.touch #drift { top: calc(12px + var(--st)); gap: 8px; }
+  body.touch #drift span { font-size: 24px; }
+  body.touch :is(#drift small, #drift.ready small::after) { font-size: 14px; }
+  body.touch #drift.ready small { font-size: 0; }
+  body.touch #hud:has(#chaseHud:not(.hidden)) #drift { top: calc(92px + var(--st)); }
+  body.touch #freeBtn { bottom: calc(152px + var(--sb)); min-height: 44px; padding: 4px 16px; font-size: 15px; line-height: 1.15; }
+  /* низ: скорость между кнопками */
+  body.touch #speedo { bottom: calc(8px + var(--sb)); }
+  body.touch #speed { font-size: 44px; letter-spacing: -2px; }
+  body.touch #gear { width: 28px; height: 28px; font-size: 18px; vertical-align: 6px; }
+  body.touch .unit { margin-left: 4px; font-size: 13px; }
+  body.touch #tach { width: 152px; }
+  body.touch #tach i { height: 8px; }
+  /* кнопки: подпись внутри, поэтому над ними ничего не торчит */
+  body.touch #touch b { flex-direction: column; }
+  body.touch #touch b svg { width: 32px; height: 32px; }
+  body.touch #touch em { position: static; transform: none; font-size: 11px; line-height: 1.1; }
+  body.touch #touch .tl { left: calc(var(--e) + var(--sl)); bottom: calc(var(--e) + var(--sb)); gap: 12px; }
+  body.touch #touch .tl b { width: var(--turn); height: var(--turn); }
+  body.touch #touch .tr { right: calc(var(--e) + var(--sr)); bottom: calc(var(--e) + var(--sb)); grid-template: "n d" auto "br gas" auto / var(--sub) var(--act); gap: 8px 12px; }
+  body.touch #touch :is(.n, .br) { width: var(--sub); height: var(--sub); }
+  body.touch #touch :is(.d, .gas) { width: var(--act); height: 76px; }
+  body.touch.autogas #touch .tr { grid-template: ". n" auto "br d" auto / var(--sub) var(--act); gap: 8px 12px; }
+  body.touch.autogas #touch .d { width: var(--act); height: var(--act); }
+  body.touch.autogas.swapped #touch .tr { grid-template: "n ." auto "d br" auto / var(--act) var(--sub); }
+  body.touch #touch .rs { left: calc(var(--e) + var(--sl)); bottom: var(--up); width: var(--mini); height: var(--mini); }
+  body.touch #touch .rs svg { width: 22px; height: 22px; }
+  body.touch #touch .cm { left: calc(var(--e) + var(--mini) + 8px + var(--sl)); }
+  body.touch #touch .gbox { left: calc(var(--e) + 2 * var(--mini) + 14px + var(--sl)); bottom: var(--up); gap: 6px; }
+  body.touch #touch b.gb { width: var(--mini); height: var(--mini); }
+  body.touch #wheel { left: calc(var(--e) + var(--sl)); bottom: calc(var(--e) + var(--sb)); width: var(--whl); height: var(--whl); }
+  body.touch.wheelmode #touch .rs { left: calc(var(--e) + var(--whl) + 6px + var(--sl)); bottom: calc(var(--e) + var(--mini) + 8px + var(--sb)); }
+  body.touch.wheelmode #touch .cm { bottom: calc(var(--e) + var(--sb)); }
+  body.touch.wheelmode #touch .gbox { left: calc(var(--e) + var(--sl)); bottom: calc(var(--e) + var(--whl) + 4px + var(--sb)); }
+  /* руль и повороты справа */
+  body.touch.swapped :is(#touch .tl, #wheel) { left: auto; right: calc(var(--e) + var(--sr)); }
+  body.touch.swapped #touch .tr { right: auto; left: calc(var(--e) + var(--sl)); }
+  body.touch.swapped #touch .rs { left: auto; right: calc(var(--e) + var(--sr)); }
+  body.touch.swapped #touch .cm { right: calc(var(--e) + var(--mini) + 8px + var(--sr)); }
+  body.touch.swapped #touch .gbox { left: auto; right: calc(var(--e) + 2 * var(--mini) + 14px + var(--sr)); }
+  body.touch.swapped.wheelmode #touch .rs { right: calc(var(--e) + var(--whl) + 6px + var(--sr)); }
+  body.touch.swapped.wheelmode #touch .gbox { right: calc(var(--e) + var(--sr)); }
+  /* ожидание старта: список игроков над поворотами; то, что оказалось бы под ним, пока не нужно */
+  body.touch .panel:not(.room) { top: calc(8px + var(--st)); left: calc(8px + var(--sl)); max-height: calc(100% - 24px - var(--e) - var(--whl) - var(--sb) - var(--st)); }
+  body.touch.lobbyOpen #touch .gbox, body.touch.lobbyOpen.swapped #touch .n, body.touch.lobbyOpen.swapped:not(.autogas) #touch .d { display: none; }
+  /* пешком */
+  body.touch #stick { left: calc(20px + var(--sl)); bottom: calc(16px + var(--sb)); width: 128px; height: 128px; }
+  body.touch #jumpBtn { bottom: calc(24px + var(--sb)); }
+
+  /* меню: подсказка справа от кнопок, а не поверх них */
+  #menuErr { left: auto; right: calc(12px + var(--sr)); bottom: calc(12px + var(--sb)); transform: none; max-width: calc(100vw - 448px - var(--sl) - var(--sr)); padding: 10px 14px; font-size: 14px; }
+}
+@media (max-height: 520px) and (orientation: landscape) and (max-width: 600px) {
+  body.touch { --mini: 40px; }
+}
+@media (min-height: 375px) and (max-height: 520px) and (orientation: landscape) {
+  body.touch { --e: 16px; --turn: 88px; --act: 112px; --sub: 72px; --whl: 140px; --map: 128px; }
+  body.touch #posNum { font-size: 60px; }
+}
+@media (max-height: 430px) and (orientation: landscape) {
+  #menu { padding-top: calc(8px + var(--st)); padding-bottom: calc(8px + var(--sb)); }
+  [data-screen=home] { gap: 8px; }
+  #menu h1 { font-size: 28px; line-height: 1; padding-top: 12px; transform: rotate(-2deg); }
+  .nick input { height: 44px; }
+  [data-screen=home] > button { min-height: 60px; padding: 6px 10px; gap: 8px; }
+  [data-screen=home] > button svg { width: 24px; height: 24px; }
+  [data-screen=home] > button b, #playBtn b { font-size: 17px; }
+  [data-screen=home] > button small, #playBtn small { font-size: 11px; line-height: 1.15; }
+  [data-screen=home] .two button { min-height: 44px; padding: 4px 8px; font-size: 14px; }
+  [data-screen=home] .two .tile b { font-size: 14px; }
+  [data-screen=home] .two #updBtn { font-size: 12px; line-height: 1.1; }
+  [data-screen=home] .two svg { width: 20px; height: 20px; }
+}
+/* телефон вертикально: подсказка над меню, маленький экран вмещает всё */
+@media (orientation: portrait) {
+  #menu { flex-direction: column; align-items: center; justify-content: flex-end; gap: 12px; padding: calc(16px + var(--st)) 16px calc(16px + var(--sb)); }
+  #menuErr { position: static; order: -1; transform: none; max-width: 100%; margin-bottom: 8px; padding: 8px 14px; font-size: 14px; }
+  .maps button { padding-inline: 0; }
+  [data-screen=maps] .maps :is(b, small) { max-width: calc(100% - 20px); overflow-wrap: anywhere; }
+}
+@media (orientation: portrait) and (max-width: 350px) {
+  .card { padding: 16px; }
+  [data-screen=maps] .maps b { font-size: 14px; }
+  .seg button { font-size: 14px; }
+  .tile small { display: none; }
+}
+@media (orientation: portrait) and (max-height: 700px) {
+  .screen { gap: 12px; }
+  .screen.card { max-height: 100%; }
+  #menu h1 { font-size: 32px; letter-spacing: -1px; margin-bottom: 4px; transform: rotate(-2deg); }
+  .nick input { height: 44px; }
+  [data-screen=home] > button { min-height: 60px; padding: 6px 16px; }
+  #playBtn b { font-size: 24px; }
+  .two { gap: 10px; }
+  .two .tile { min-height: 56px; padding: 6px 10px; gap: 8px; }
+  .two button { min-height: 48px; }
+  .tile b { font-size: 16px; }
+  .tile small { font-size: 12px; }
+  [data-screen=friends] .body { min-height: 0; }
+}
+/* планшет: сообщение, событие и счёт дрифта друг под другом */
+@media (min-height: 521px) {
+  body.touch #drift { top: max(18%, 200px); }
+  body.touch.free #msg { top: calc(148px + var(--st)); }
+}
+/* совсем низкий экран: в карточках больше места списку */
+@media (max-height: 340px) and (orientation: landscape) {
+  .screen.card { padding: 10px 16px; gap: 8px; }
+  .screen.card header .icon, .screen.card footer button { min-height: 44px; }
+  .screen.card .seg button { min-height: 36px; }
+  .pick b { font-size: 18px; }
+}

@@ -159,6 +159,13 @@ export class Builder {
     this.f.push([n, [u0, v0, u1, v0, u1, v1, u0, v0, u1, v1, u0, v1]]);
     for (let i = n; i < n + 6; i++) this.k[i] = kind;
   }
+  // плоская грань с рисунком в метрах: a → b — нижний край, рисунок растёт от него вверх по скату. pts — 3 или 4 точки
+  sheet(pts, hex, kind, k = 1) {
+    const [a, b] = pts, u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], L = Math.hypot(...u) || 1, n = this.p.length / 3, uv = pts.map((p) => { const d = [p[0] - a[0], p[1] - a[1], p[2] - a[2]], x = (d[0] * u[0] + d[1] * u[1] + d[2] * u[2]) / L; return [x, Math.sqrt(Math.max(0, d[0] ** 2 + d[1] ** 2 + d[2] ** 2 - x * x))]; }), idx = pts.length > 3 ? [0, 1, 2, 0, 2, 3] : [0, 1, 2];
+    for (let i = 0; i < idx.length; i += 3) this.tri(pts[idx[i]], pts[idx[i + 1]], pts[idx[i + 2]], hex, k);
+    (this.f ??= []).push([n, idx.flatMap((i) => uv[i])]);
+    for (let i = n; i < n + idx.length; i++) this.k[i] = kind;
+  }
   tri(a, b, c, hex, k = 1) {
     const q = rgb(hex);
     this.p.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);

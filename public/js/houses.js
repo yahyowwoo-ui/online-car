@@ -220,12 +220,14 @@ function cornice(b, s, y, c, o) {
   bar(b, s, -o, s.L + o, y - 0.35, y + 0.1, 0, o, c, 1, false);
   bar(b, s, -0.05, s.L + 0.05, y + 0.1, y + 0.85, -0.25, 0.05, c, 0.97, false, false);
 }
+const TILES = 17, PLASTER = 18; // рисунки поверхностей (nature.js)
 function hip(b, f, X, Z, y, c, k) {
   const t = Math.min(X, Z) * k, long = X > Z, r = long ? X - Z * 0.92 : Z - X * 0.92;
-  const A = f(-X, y, Z), B = f(X, y, Z), C = f(X, y, -Z), E = f(-X, y, -Z), P = long ? f(-r, y + t, 0) : f(0, y + t, r), Q = long ? f(r, y + t, 0) : f(0, y + t, -r);
-  if (long) b.quad(A, B, Q, P, c), b.quad(C, E, P, Q, c, 0.92), b.tri(B, C, Q, c, 0.96), b.tri(E, A, P, c, 0.96);
-  else b.quad(B, C, Q, P, c), b.quad(E, A, P, Q, c, 0.92), b.tri(A, B, P, c, 0.96), b.tri(C, E, Q, c, 0.96);
+  const A = f(-X, y, Z), B = f(X, y, Z), C = f(X, y, -Z), E = f(-X, y, -Z), P = long ? f(-r, y + t, 0) : f(0, y + t, r), Q = long ? f(r, y + t, 0) : f(0, y + t, -r), S = (k, ...p) => b.sheet(p, c, TILES, k);
+  if (long) S(1, A, B, Q, P), S(0.94, C, E, P, Q), S(0.97, B, C, Q), S(0.97, E, A, P);
+  else S(1, B, C, Q, P), S(0.94, E, A, P, Q), S(0.97, A, B, P), S(0.97, C, E, Q);
   b.quad(E, C, B, A, 0x8d867a);
+  return { A, B, C, E, P, Q };
 }
 function entrance(b, h, s, u, door, w) {
   u = Math.max(w / 2 + 0.4, Math.min(s.L - w / 2 - 0.4, u));
@@ -285,33 +287,114 @@ function drawLite(b, h) {
   else roofFlat(b, h, top + 0.12, 0xa7a49c);
   if (f === STONE_ && h.H > 26 && h.rect) { const g = frameOf(h); b.box(g, -h.w * 0.36, h.w * 0.36, top, top + 3.8, -h.d * 0.35, h.d * 0.35, hex, 0xb4b1a8); }
 }
+// Частный дом: штукатурка, черепичная крыша, у парадной стены айвон с резными колоннами. Мелочи — в nearPrivate.
+const FRAMES = [0xf4f1ea, 0x6b4a32, 0x3f6f8a, 0xf4f1ea, 0x4f7358, 0x5a3b28];
+const pathOf = (h, S) => S.map((s, k) => { // окна и дверь стены: считаем одинаково для ближнего и дальнего вида
+  const n = Math.min(6, Math.floor(s.L / 3.2)), two = h.H > 6, out = [];
+  for (let c = 0; c < n; c++) {
+    const u = ((c + 0.5) / n) * s.L, door = k === S.main && c === n >> 1;
+    for (const y of two && !door ? [h.y + 1, h.y + 4.2] : [h.y + (door ? 0.17 : 1)]) out.push({ u, y, door, w: door ? 0.55 : 0.62, H: door ? 2.2 : 1.35, id: rnd(h.id * 5 + k, c * 7 + y) });
+    if (two && door) out.push({ u, y: h.y + 4.2, door: false, w: 0.62, H: 1.35, id: 0.5 });
+  }
+  return out;
+});
+// навес накрывает дверь и оба соседних окна целиком, а в узком доме — только дверь
+const porchOf = (h, s) => { const n = Math.min(6, Math.floor(s.L / 3.2)); if (!n) return null; const cw = s.L / n, d = n >> 1, wide = d > 0 && d < n - 1 && cw < 4.4; return { u: (d + 0.5) * cw, w: wide ? cw * 1.5 - 0.25 : Math.min(1.5, cw / 2 - 0.1), o: 1.6 }; };
 function drawPrivate(b, h, lite) {
-  const S = sides(h), hex = WALLS[h.id % 6], top = h.y + h.H, y0 = h.low - 1.5, roof = ROOFS[(h.id * 5) % 6], fr = 0xf6f3ec, two = h.H > 6;
+  const S = sides(h), hex = WALLS[h.id % 6], top = h.y + h.H, y0 = h.low - 1.5, roof = ROOFS[(h.id * 5) % 6], fr = FRAMES[(h.id * 7) % 6], holes = lite ? [] : pathOf(h, S);
   S.forEach((s, k) => {
     const { L } = s;
-    wall(b, s.a, s.q, y0, top, hex);
+    b.sheet([[s.a[0], h.y, s.a[1]], [s.q[0], h.y, s.q[1]], [s.q[0], top, s.q[1]], [s.a[0], top, s.a[1]]], hex, PLASTER);
+    wall(b, s.a, s.q, y0, h.y, 0x9b9285, 0.9);
     bar(b, s, -0.05, L + 0.05, y0, h.y + 0.45, 0, 0.1, 0x9b9285, 1, false, false);
-    const n = lite ? 0 : Math.min(6, Math.floor(L / 3.2));
-    for (let c = 0; c < n; c++) {
-      const u = ((c + 0.5) / n) * L, door = k === S.main && c === n >> 1;
-      for (const y of two && !door ? [h.y + 1, h.y + 4.2] : [h.y + (door ? 0.1 : 1)]) {
-        const H = door ? 2.25 : 1.35, w = door ? 0.55 : 0.62;
-        bar(b, s, u - w - 0.13, u + w + 0.13, y + H, y + H + 0.14, 0, 0.13, fr);
-        if (!door) bar(b, s, u - w - 0.16, u + w + 0.16, y - 0.1, y, 0, 0.2, fr);
-        for (const e of [-1, 1]) wall(b, s.at(u + e * (w + 0.065) - 0.065, 0.09), s.at(u + e * (w + 0.065) + 0.065, 0.09), y, y + H, fr);
-        wall(b, s.at(u - w, 0.04), s.at(u + w, 0.04), y, y + H, door ? 0x5a3d2a : PANE, 1.1);
-        if (!door) wall(b, s.at(u - 0.035, 0.07), s.at(u + 0.035, 0.07), y, y + H, fr);
-      }
-      if (door) { bar(b, s, u - 1.2, u + 1.2, h.y + 2.55, h.y + 2.68, 0, 1.6, roof); for (const e of [-1.05, 1.05]) bar(b, s, u + e - 0.06, u + e + 0.06, h.y - 0.5, h.y + 2.55, 1.4, 1.52, fr, 1, true, false); bar(b, s, u - 1.2, u + 1.2, y0, h.y + 0.12, 0, 1.6, CONC, 1, true, false); }
+    for (const { u, y, w, H, door } of holes[k] || []) {
+      // откос тёмный — окно кажется утопленным в стену
+      wall(b, s.at(u - w, 0.03), s.at(u + w, 0.03), y, y + H, door ? 0x5a3d2a : PANE, door ? 1.1 : 0.95);
+      bar(b, s, u - w - 0.13, u + w + 0.13, y + H, y + H + 0.14, 0, 0.13, fr);
+      if (!door) bar(b, s, u - w - 0.16, u + w + 0.16, y - 0.1, y, 0, 0.2, fr);
+      for (const e of [-1, 1]) bar(b, s, u + e * (w + 0.065) - 0.065, u + e * (w + 0.065) + 0.065, y, y + H, 0, 0.09, fr, 1, true, false);
+      if (!door) wall(b, s.at(u - 0.035, 0.07), s.at(u + 0.035, 0.07), y, y + H, fr);
+    }
+    const p = !lite && k === S.main && porchOf(h, s);
+    if (p) {
+      const { u, w, o } = p, A = s.at(u - w - 0.2, o + 0.25), B = s.at(u + w + 0.2, o + 0.25), C = s.at(u + w + 0.2, 0), D = s.at(u - w - 0.2, 0), y = h.y + 2.6, z = Math.min(top - 0.15, y + 0.62);
+      b.sheet([[A[0], y, A[1]], [B[0], y, B[1]], [C[0], z, C[1]], [D[0], z, D[1]]], roof, TILES);
+      b.quad([D[0], y - 0.02, D[1]], [C[0], y - 0.02, C[1]], [B[0], y - 0.02, B[1]], [A[0], y - 0.02, A[1]], 0x8a6a48, 0.8);
+      b.tri([D[0], y, D[1]], [A[0], y, A[1]], [D[0], z, D[1]], fr, 0.85), b.tri([B[0], y, B[1]], [C[0], y, C[1]], [C[0], z, C[1]], fr, 0.85);
+      bar(b, s, u - w - 0.1, u + w + 0.1, y - 0.24, y - 0.02, o - 0.06, o + 0.12, fr); // балка
+      bar(b, s, u - w - 0.1, u + w + 0.1, y0, h.y + 0.15, 0, o + 0.15, CONC, 1, true, false);
     }
   });
   const g = frameOf(h);
   if (h.rect) {
-    hip(b, g, h.w / 2 + 0.6, h.d / 2 + 0.6, top - 0.05, roof, h.id % 3 ? 0.5 : 0.36);
-    if (h.id % 2) b.box(g, h.w * 0.18, h.w * 0.18 + 0.6, top, top + Math.min(h.w, h.d) * 0.3 + 0.9, -h.d * 0.12, -h.d * 0.12 + 0.6, 0xa56a50, 0x4a4a4a);
+    const X = h.w / 2 + 0.6, Z = h.d / 2 + 0.6, k = h.id % 3 ? 0.5 : 0.36;
+    hip(b, g, X, Z, top - 0.05, roof, k);
+    if (h.id % 2) { const t = top + Math.min(h.w, h.d) * 0.3 + 0.9; b.box(g, h.w * 0.18, h.w * 0.18 + 0.6, top, t, -h.d * 0.12, -h.d * 0.12 + 0.6, 0xa56a50, 0x4a4a4a); if (!lite) b.box(g, h.w * 0.18 - 0.08, h.w * 0.18 + 0.68, t, t + 0.12, -h.d * 0.12 - 0.08, -h.d * 0.12 + 0.68, CONC); }
   } else {
     roofFlat(b, h, top + 0.05, roof);
     S.forEach((s) => bar(b, s, -0.4, s.L + 0.4, top - 0.2, top + 0.12, 0, 0.45, roof, 0.9, false));
+  }
+}
+// мелочи частного дома рядом с игроком: переплёты, ставни, колонны айвона, ступени, конёк, водостоки, фонарь
+function* nearPrivate(b, h) {
+  const S = sides(h), top = h.y + h.H, fr = FRAMES[(h.id * 7) % 6], roof = ROOFS[(h.id * 5) % 6], dark = fr === 0xf4f1ea ? [0x6b4a32, 0x3f6f8a, 0x4f7358][h.id % 3] : fr, holes = pathOf(h, S), shut = rnd(h.id, 71) < 0.55, g = frameOf(h);
+  const pole = (p, y, q, rad, n, c) => { // круглый брус между двумя точками
+    const d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]], L = Math.hypot(...d), a = d.map((v) => v / L), e = Math.abs(a[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0], u = [a[1] * e[2] - a[2] * e[1], a[2] * e[0] - a[0] * e[2], a[0] * e[1] - a[1] * e[0]], l = Math.hypot(...u), m = u.map((v) => v / l), w = [a[1] * m[2] - a[2] * m[1], a[2] * m[0] - a[0] * m[2], a[0] * m[1] - a[1] * m[0]];
+    b.lathe((X, Y, Z) => [0, 1, 2].map((i) => p[i] + a[i] * Y + m[i] * X * -1 + w[i] * Z), n, [[rad, y], [rad, L]], c);
+  };
+  for (let k = 0; k < S.length; k++) {
+    const s = S[k], { L } = s;
+    yield;
+    for (const { u, y, w, H, door, id } of holes[k]) {
+      if (door) {
+        // филёнки, стекло над дверью, ручка, коврик
+        for (const e of [-1, 1]) for (const [lo, hi] of [[0.12, 0.85], [0.98, 1.62]]) bar(b, s, u + e * 0.27 - 0.19, u + e * 0.27 + 0.19, y + lo, y + hi, 0.03, 0.055, 0x74503a, 1.05);
+        wall(b, s.at(u - w + 0.08, 0.045), s.at(u + w - 0.08, 0.045), y + 1.74, y + H - 0.08, PANE, 1.25);
+        bar(b, s, u + 0.02, u + 0.06, y + 0.92, y + 1.08, 0.05, 0.12, GOLD);
+        continue;
+      }
+      for (const [x0, x1] of [[-w, -0.035], [0.035, w]]) { // створки
+        for (const [lo, hi] of [[0, 0.06], [H * 0.68, H * 0.68 + 0.05], [H - 0.06, H]]) bar(b, s, u + x0, u + x1, y + lo, y + hi, 0.03, 0.08, fr, 1, false);
+        for (const x of [x0, x1 - 0.05]) bar(b, s, u + x, u + x + 0.05, y, y + H, 0.03, 0.08, fr, 1, true, false);
+      }
+      if (shut && L / holes[k].length > 2.6) for (const e of [-1, 1]) { // ставни с планками
+        const c = u + e * (w + 0.13 + 0.31);
+        bar(b, s, c - 0.29, c + 0.29, y - 0.03, y + H + 0.03, 0.02, 0.06, dark, 0.92);
+        for (let q = 0; q < 8; q++) bar(b, s, c - 0.22, c + 0.22, y + 0.08 + (q * (H - 0.16)) / 8, y + 0.08 + ((q + 0.55) * (H - 0.16)) / 8, 0.06, 0.085, dark, 1.12, false);
+      } else if (id < 0.16) { const x = u + w + 0.3; bar(b, s, x, x + 0.78, y + 0.2, y + 0.74, 0.08, 0.4, 0xe9ebea); wall(b, s.at(x + 0.12, 0.41), s.at(x + 0.6, 0.41), y + 0.25, y + 0.69, 0x8b9296); }
+    }
+    // пояс под карнизом и водосток
+    bar(b, s, -0.02, L + 0.02, top - 0.36, top - 0.22, 0, 0.07, fr, 0.98, false);
+    if (h.rect) {
+      const a = s.at(-0.62, 0.64), z = s.at(L + 0.62, 0.64), y = top - 0.09;
+      pole([a[0], y, a[1]], 0, [z[0], y, z[1]], 0.075, 6, 0x8f979b);
+      const c = s.at(0.08, 0.12), e = s.at(0.08, 0.62);
+      pole([e[0], y, e[1]], 0, [c[0], y - 0.55, c[1]], 0.05, 6, 0x8f979b), pole([c[0], y - 0.55, c[1]], 0, [c[0], h.y + 0.2, c[1]], 0.05, 6, 0x8f979b);
+    }
+    const p = k === S.main && porchOf(h, s);
+    if (p) {
+      yield;
+      const { u, w, o } = p, n = w > 2 ? 6 : 2, base = h.y + 0.15, y = h.y + 2.36;
+      for (let q = 0; q < n; q++) { // резные колонны: груша внизу, тонкий ствол, капитель
+        const c = s.at(u - w + (q / (n - 1)) * 2 * w, o + 0.02), f = (X, Y, Z) => [c[0] + X, base + Y, c[1] + Z], H = y - base;
+        b.lathe(f, 8, [[0.13, 0], [0.13, 0.1], [0.08, 0.16], [0.125, 0.34], [0.115, 0.48], [0.065, 0.62], [0.075, 0.7], [0.055, H - 0.42], [0.07, H - 0.36], [0.06, H - 0.3], [0.13, H - 0.08], [0.13, H]], dark);
+      }
+      if (w > 2) for (const e of [-1, 1]) { // перила по бокам от прохода
+        const x0 = e < 0 ? u - w : u + w / 5, x1 = e < 0 ? u - w / 5 : u + w;
+        for (const q of [0.12, 0.86]) bar(b, s, x0, x1, base + q, base + q + 0.06, o - 0.01, o + 0.05, dark);
+        for (let x = x0 + 0.12; x < x1; x += 0.17) bar(b, s, x, x + 0.045, base + 0.18, base + 0.86, o, o + 0.04, dark, 1.05, true, false);
+      }
+      for (let q = 0; q < 2; q++) bar(b, s, u - 0.85, u + 0.85, h.low - 0.6, h.y + 0.15 - 0.15 * (q + 1) + 0.02, o + 0.15 + q * 0.3, o + 0.45 + q * 0.3, CONC, 1.04, true, false);
+      bar(b, s, u + 0.72, u + 0.86, base + 1.85, base + 2.1, 0.02, 0.16, 0xffe9b8, 1.1); // фонарь у двери
+    }
+  }
+  if (h.rect) {
+    // конёк и рёбра крыши накрыты полукруглой черепицей
+    const X = h.w / 2 + 0.6, Z = h.d / 2 + 0.6, k = h.id % 3 ? 0.5 : 0.36, y = top - 0.05, t = Math.min(X, Z) * k, long = X > Z, r = long ? X - Z * 0.92 : Z - X * 0.92, P = long ? g(-r, y + t, 0) : g(0, y + t, r), Q = long ? g(r, y + t, 0) : g(0, y + t, -r);
+    yield;
+    pole(P, 0, Q, 0.1, 6, roof);
+    for (const [c, e] of long ? [[P, g(-X, y, Z)], [P, g(-X, y, -Z)], [Q, g(X, y, Z)], [Q, g(X, y, -Z)]] : [[P, g(-X, y, Z)], [P, g(X, y, Z)], [Q, g(X, y, -Z)], [Q, g(-X, y, -Z)]]) pole(c, 0, e, 0.085, 6, roof);
+    if (rnd(h.id, 73) < 0.4) { const c = g(-h.w * 0.2, top + t * 0.45, h.d * 0.2); b.lathe((x, q, z) => [c[0] + x, c[1] + 0.55 + q * 0.9 + z * 0.35, c[2] + z], 10, [[0.42, 0.12], [0.28, 0.02], [0, 0]], 0xdfe2e3); }
   }
 }
 
@@ -321,7 +404,7 @@ export const SIGNS = ['ДОРУХОНА', 'МАҒОЗА', 'НОНВОЙХОНА'
 export const WIN = [[0.2, 0.3, 0.8, 0.82], [0.24, 0.14, 0.76, 0.86], [0.04, 0.06, 0.96, 0.94], [0.3, 0.2, 0.7, 0.86], [0.03, 0.34, 0.97, 0.88], [0.24, 0.3, 0.76, 0.82]];
 // генератор: отдаёт управление после каждого ряда окон, чтобы большой дом не строился целиком в одном кадре
 export function* drawNear(b, h, signs) {
-  if (isLow(h)) return;
+  if (isLow(h)) return yield* nearPrivate(b, h);
   const f = family(h), F = FAM[f], S = sides(h), [x0, v0, x1, v1] = WIN[f], c = F.trim, max = Math.min(S.floors, 9);
   for (let k = 0; k < S.length; k++) {
     const s = S[k], { n, L } = s;

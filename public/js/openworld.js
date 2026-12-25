@@ -36,7 +36,7 @@ export class OpenWorld {
     this.t = 0;
     this.mat = groundMaterial(sunDir);
     this.leaf = leafMaterial(PAL, 'bay', this.time, track.def.city && groveAt);
-    if (track.def.city && typeof document !== 'undefined') this.grove = new Grove(track.trees, this.time), this.group.add(this.grove.group), (this.props = new Props(track)), this.group.add(this.props.group), many && this.group.add((this.batch = farBatch(this.mat))); // общая сетка — ещё один шейдер; где он собирается не параллельно, вход дороже выигрыша
+    if (track.def.city && typeof document !== 'undefined') this.grove = new Grove(track.trees, this.time, this.leaf.map), this.group.add(this.grove.group), (this.props = new Props(track)), this.group.add(this.props.group), many && this.group.add((this.batch = farBatch(this.mat))); // общая сетка — ещё один шейдер; где он собирается не параллельно, вход дороже выигрыша
     this.high = true;
     this.reach = 1; // дальность: на слабых устройствах меньше
     this.chunks = new Map(); // ближние участки
@@ -201,8 +201,9 @@ export class OpenWorld {
     if (!far) return;
     let best = null, bd = far;
     for (const h of this.track.buildings) {
-      if (isLow(h) || this.close.has(h)) continue;
+      if (this.close.has(h)) continue;
       const d = Math.hypot(h.x - x, h.z - z) - Math.max(h.w, h.d) / 2;
+      if (d > 75 && isLow(h)) continue; // у частного дома мелочи видны только вблизи
       if (d < bd) (bd = d), (best = h);
     }
     if (!best || this.close.size > 46) return;

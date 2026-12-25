@@ -205,6 +205,23 @@ float relief(vec2 uv, float e, vec4 ch) { return dot(texture2D(uN, uv) - texture
     float rip = texture2D(uN, vec2(g.x * 0.05 + g.y * 0.02, g.y * 0.16)).b, grain = texture2D(uN, g * 0.5).r, big = texture2D(uN, g * 0.012).a;
     c *= (0.84 + 0.22 * rip) * mix(0.84 + 0.3 * grain, 1.0, far) * (0.84 + 0.32 * big);
     c *= 1.0 + relief(vec2(g.x * 0.05 + g.y * 0.02, g.y * 0.16), 0.02, vec4(0.0, 0.0, 1.0, 0.0)) * 0.45 * (1.0 - far);
+  } else if (k > 17.5) {
+    // штукатурка: зерно, потёки под крышей, пыль и сырость у земли. vF — метры по стене
+    float near = 1.0 - smoothstep(12.0, 60.0, length(vViewPosition)), st = texture2D(uN, vF * vec2(0.09, 0.035) + vP.xz * 0.013).a, gr = texture2D(uN, vF * 0.55).r;
+    c *= (0.87 + 0.24 * st) * mix(1.0, 0.88 + 0.24 * gr, near);
+    c *= 1.0 + relief(vF * 0.55, 0.006, vec4(1.0, 0.0, 0.0, 0.0)) * 0.35 * near;
+    c = mix(c, c * vec3(0.70, 0.64, 0.56), 0.55 * smoothstep(1.5, 0.35, vF.y + (st - 0.5) * 1.3));
+  } else if (k > 16.5) {
+    // черепица: ряды внахлёст, у каждой свой оттенок. vF — метры: вдоль карниза и вверх по скату
+    vec2 t = vF / vec2(0.3, 0.36); t.x += 0.5 * mod(floor(t.y), 2.0);
+    float fine = max(fwidth(t.x), fwidth(t.y)), near = 1.0 - smoothstep(0.25, 0.75, fine);
+    vec2 q = fract(t), id = floor(t);
+    float h1 = fract(sin(dot(id, vec2(41.3, 17.7))) * 2437.1), wave = sin(q.x * 3.14159), st = texture2D(uN, vF * 0.05 + 0.2).a;
+    c *= 0.84 + 0.3 * st;
+    c *= 1.0 + near * (0.3 * (h1 - 0.5) + 0.34 * (wave - 0.62));
+    c *= 1.0 - near * 0.5 * smoothstep(0.2, 0.0, q.y) ;
+    c *= 1.0 + near * 0.16 * smoothstep(0.75, 1.0, q.y);
+    c = mix(c, vec3(0.20, 0.21, 0.12), 0.3 * smoothstep(0.62, 0.8, texture2D(uN, vF * 0.13 + 0.7).a)); // мох
   } else if (k > 15.5) {
     // панҷара: восьмиконечные звёзды и кресты между ними, белый шов; вдали — ровный цвет плитки
     vec2 q = abs(fract(vF) - 0.5), id = floor(vF);

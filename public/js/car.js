@@ -65,7 +65,17 @@ const phone = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)'
 export const loadLog = []; // что пошло не так при загрузке — для подсказки игроку
 // Файл с настоящим ходом загрузки. Сеть «замерла» на STALL мс — обрываем и пробуем снова, вечного ожидания нет.
 const STALL = 25000, TRIES = 3; // на слабой сети ответ идёт до 10 секунд — раньше времени не обрываем
+// сколько файлов качается сейчас: пока качаем, слабая сеть может молчать дольше обычного
+export const loading = { n: 0, busy: () => false };
 export async function download(url, onPart) {
+  loading.n++;
+  try {
+    return await fetchFile(url, onPart);
+  } finally {
+    loading.n--;
+  }
+}
+async function fetchFile(url, onPart) {
   let last;
   for (let k = 0; k < TRIES; k++) {
     const stop = new AbortController();
@@ -145,7 +155,11 @@ export function loadModel(id, onPart) {
 export async function loadRest(first) {
   const queue = Object.keys(CAR_MODELS).filter((n) => n !== first);
   const worker = async () => {
-    while (queue.length) await loadModel(queue.shift()).catch(() => {});
+    while (queue.length) {
+      // связь еле дышит — сначала игра, потом остальные машины (но не дольше 20 с на каждую)
+      for (let k = 0; k < 20 && loading.busy(); k++) await new Promise((r) => setTimeout(r, 1000));
+      await loadModel(queue.shift()).catch(() => {});
+    }
   };
   await Promise.all(Array.from({ length: phone ? 1 : 3 }, worker));
   allLoaded = true;

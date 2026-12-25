@@ -17,7 +17,7 @@ import { Traffic } from './traffic.js';
 import { frameTick, diagFrame, initDiag, toggleDiag, spend, gpuBegin, gpuEnd } from './diag.js';
 import { carContact, CAR_STATS, PLAIN, figures, chassisOf, modeOf, MODES } from './drive.js';
 import { download, plantWheels,
-  createCar, modelsLoaded, animateCar, setTurn, beamLight, setCarDetail, makeLabel, disposeCar, CarPhysics, rideHeight, seat, flightPitch, pieceOf, PARTS, WHEEL_BIT, BOOM, MAX_SPEED, CAR_MODELS, loadModel, loadRest, onModel, hasModel,
+  createCar, modelsLoaded, animateCar, loading, setTurn, beamLight, setCarDetail, makeLabel, disposeCar, CarPhysics, rideHeight, seat, flightPitch, pieceOf, PARTS, WHEEL_BIT, BOOM, MAX_SPEED, CAR_MODELS, loadModel, loadRest, onModel, hasModel,
   PAINTS, POLICE_MODELS, CAR_SPECS, DEFAULT_MODEL, DEFAULT_PAINT, paintHex,
 } from './car.js';
 import { gfx, setEnv, mapEnv, studioEnv, resetBake, Studio } from './paint.js';
@@ -1939,7 +1939,8 @@ net.on('welcome', (m) => {
 let bestRtt = Infinity;
 setInterval(() => joined && net.send({ type: 'ping', c: Date.now() }), 2000);
 // сервер молчит дольше 6 секунд — соединение зависло, переподключаемся
-setInterval(() => joined && !net.offline && net.open && Date.now() - net.heard > 6000 && net.drop(), 1000);
+setInterval(() => joined && !net.offline && net.open && Date.now() - net.heard > (loading.n ? 16000 : 6000) && net.drop(), 1000);
+loading.busy = () => joined && !net.offline && pingMs > 600;
 net.on('pong', (m) => {
   const now = Date.now();
   const rtt = now - m.c;

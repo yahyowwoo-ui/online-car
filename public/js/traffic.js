@@ -1,6 +1,6 @@
 // Рисует городской поток (flow.js) и делит его с друзьями: рядом едущие видят одни и те же машины.
 import * as THREE from 'three';
-import { createCar, disposeCar, animateCar, setTurn, setCarDetail, loadModel, PAINTS } from './car.js';
+import { createCar, disposeCar, animateCar, setTurn, setCarDetail, hasModel, PAINTS } from './car.js';
 import { hitDents } from './damage.js';
 import { randomPlate } from './plates.js';
 import { Flow } from './flow.js';
@@ -31,13 +31,12 @@ export class Traffic {
     this.pool = []; // машины, которые сейчас не едут, — чтобы не собирать заново
     this.guest = null; // чужой поток: { id, at, cars }
     this.sendAt = 0;
-    this.ready = new Set();
   }
   start(track) {
     this.stop();
     if (!track?.def?.city) return;
     this.flow = new Flow(track);
-    for (const m of MODELS) loadModel(m).then(() => this.ready.add(m), () => {});
+    // сами ничего не качаем: остальные машины и так догружаются в фоне, а на слабой сети лишняя загрузка рвёт связь
   }
   stop() {
     for (const c of this.list) this.hide(c);
@@ -50,7 +49,12 @@ export class Traffic {
   // ---------- машины на экране ----------
   paintOf(c) { return c.taxi ? TAXI : COLORS[Math.floor(c.tint * COLORS.length) % COLORS.length]; }
   show(c) {
-    if (c.car || !this.ready.has(c.model) || this.made) return !!c.car;
+    if (c.car || this.made) return !!c.car;
+    if (!hasModel(c.model)) {
+      const has = MODELS.filter(hasModel);
+      if (!has.length) return false;
+      c.model = has[c.id % has.length]; // нужная ещё едет по сети — берём готовую
+    }
     const paint = this.paintOf(c), key = c.model + paint, k = this.pool.findIndex((v) => v.key === key);
     if (k >= 0) c.car = this.pool.splice(k, 1)[0];
     else {

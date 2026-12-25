@@ -566,6 +566,9 @@ void main() {
   vec3 col = mix(mix(uLow, uMid, smoothstep(0.0, 0.2, h)), uTop, smoothstep(0.14, 0.72, h));
   if (uAtmK > 0.001) {
     vec3 at = atmoAt(uAtm, d, uSunT);
+    // закат и рассвет: пыль над долиной окрашивает нижнюю часть неба, к солнцу оранжевым, в стороне розовым
+    float gold = smoothstep(0.34, 0.03, uSunT.y) * smoothstep(-0.16, -0.01, uSunT.y), near = 0.5 + 0.5 * dot(normalize(d.xz + 1e-5), normalize(uSunT.xz + 1e-5));
+    at = mix(at, at * mix(vec3(1.22, 0.80, 0.98), vec3(1.55, 0.80, 0.42), near * near) + vec3(0.30, 0.085, 0.03) * near * near * near, gold * exp(-h * 2.6) * 0.85);
     // городское зарево у горизонта ночью
     at += vec3(1.0, 0.62, 0.32) * uCity * exp(-h * 9.0) * 0.055;
     col = mix(col, at, uAtmK);

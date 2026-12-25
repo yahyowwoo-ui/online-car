@@ -25,6 +25,7 @@ function farBatch(mat) {
   b.matrixAutoUpdate = false;
   return b;
 }
+const lerp = (a, b, t) => a + (b - a) * t;
 export class OpenWorld {
   constructor(track, scene, sunDir, many) {
     this.track = track;
@@ -357,6 +358,10 @@ export class OpenWorld {
     const T = this.track, R = T.roads[T.road[i]], j = T.step(i, 1), h = R.half, cr = Math.max(T.crossR[i], T.crossR[j]), rel = i - R.from;
     const at = (q, o, y = 0) => { const p = T.pts[q], s = T.side[q]; return [p.x + s.x * o, p.y + y, p.z + s.z * o]; };
     const strip = (o0, o1, hex, y0 = 0, y1 = y0, k = 1) => b.quad(at(i, o0, y0), at(j, o0, y0), at(j, o1, y1), at(i, o1, y1), hex, k);
+    // Поворот на подъёме: широкий кусок — два треугольника с изломом до 7 см, а машина едет по ровному скручиванию.
+    // Режем поперёк на узкие полосы, пока излом не станет меньше сантиметра.
+    const bend = Math.abs(T.pts[j].y - T.pts[i].y) * Math.hypot(T.side[j].x - T.side[i].x, T.side[j].z - T.side[i].z) / 4 / Math.max(1, Math.hypot(T.pts[j].x - T.pts[i].x, T.pts[j].z - T.pts[i].z));
+    const wide = (o0, o1, hex, y = 0) => { const n = Math.min(10, Math.max(1, Math.ceil(((o1 - o0) * (o1 - o0) * bend) / 0.006))); for (let q = 0; q < n; q++) strip(lerp(o0, o1, q / n), lerp(o0, o1, (q + 1) / n), hex, y); };
     if (T.nodeAt[i] && T.nodes[T.nodeAt[i]].length > 1 && T.nodes[T.nodeAt[i]][0] === i) {
       // перекрёсток: круглая заплатка закрывает углы между улицами
       const o = T.disc(T.nodes[T.nodeAt[i]]), hex = R.dirt ? PAL.sand : PAL.road, at = (q, k) => { const a = (k / o.K) * 6.2832; return [o.x + Math.sin(a) * o.w * o.F[q], o.Y[q][k % o.K], o.z + Math.cos(a) * o.w * o.F[q]]; };
@@ -366,7 +371,7 @@ export class OpenWorld {
       }
     }
     if (i === j) return;
-    if (cr >= 1) return strip(-h, h, R.dirt ? PAL.sand : PAL.road);
+    if (cr >= 1) return wide(-h, h, R.dirt ? PAL.sand : PAL.road);
     const bridge = T.bridge[i] || T.bridge[j];
     if (R.dirt) {
       const c = (q) => (noise(T.pts[i].x * 0.05 + q, T.pts[i].z * 0.05) > 0.5 ? 0xb08a5c : 0xa07c50);
@@ -390,8 +395,8 @@ export class OpenWorld {
       mark.sort((p, q) => p[0] - q[0]);
     }
     let o = -h;
-    for (const [a, c, hex] of mark) (strip(o, a, PAL.road), strip(a, c, hex, 0, 0, 0.92), (o = c));
-    strip(o, h, PAL.road);
+    for (const [a, c, hex] of mark) (wide(o, a, PAL.road), strip(a, c, hex, 0, 0, 0.92), (o = c));
+    wide(o, h, PAL.road);
     if (R.walk && !bridge) {
       for (const s of [-1, 1]) {
         // рядом другая проезжая часть — вместо тротуара газон или ничего (те же полосы считает физика: open.js → strips)

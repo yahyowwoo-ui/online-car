@@ -250,6 +250,8 @@ export class Free {
     u.uSunT.value.copy(this.sunT);
     u.uCity.value = night * (this.track?.def?.city ? 1 : 0.4) * (1 - fog);
     if (K > 0) u.uTop.value.lerp(A.at(cA, 0.5, 0.9), K), u.uMid.value.lerp(A.at(cA, 0.5, 0.3), K), u.uLow.value.lerp(A.at(cA, 0.55, 0.012), K);
+    const gold = step(0.34, 0.03, this.sunT.y) * step(-0.16, -0.01, this.sunT.y) * K;
+    if (gold > 0) u.uLow.value.lerp(cA.copy(u.uLow.value).multiply(cB.setRGB(1.38, 0.8, 0.68)), gold * 0.8); // тот же оттенок у дымки и отражений
     if (fog > 0.01) u.uTop.value.lerp(cA.setHex(0xaab8c4).multiplyScalar(mixN(1, 0.05, night)), fog * 0.6);
     L.fogSun.copy(u.uLow.value).lerp(A.at(cA, 0.04, 0.012), K * 0.85);
     MOOD.hour.value = h;

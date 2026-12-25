@@ -94,6 +94,7 @@ renderer.setSize(innerWidth, innerHeight);
 renderer.debug.checkShaderErrors = false; // проверка шейдеров нужна только при разработке и тормозит старт
 setupTone(renderer); // ACES Filmic (tone.js)
 const eye = new Eye();
+eye.out = MOOD.fogSun.value; // дымка в сторону солнца: без этого она оставалась белой
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 
@@ -855,6 +856,17 @@ applyControls();
 // Сильные удары ломают машину: отлетают бамперы, зеркала, спойлер. Прочность кончилась — отлетает колесо, и машина взрывается.
 // Через две секунды игрок снова на трассе в целой машине.
 const HP = { from: 9, perHit: 1.35, heal: 3, healAfter: 4, wheelToBoom: 1.1, boomTime: 1.9 };
+// вмятины у каждой машины свои: nr_dents_<машина>. Старая общая запись достаётся той машине, что выбрана сейчас
+const dentCarId = () => (chaseMode === 'cop' ? 'police' : myModel);
+function savedDents(id = dentCarId()) {
+  const old = localStorage.getItem('nr_dents');
+  if (old !== null) {
+    localStorage.setItem('nr_dents_' + myModel, old);
+    localStorage.removeItem('nr_dents');
+  }
+  return (Number(localStorage.getItem('nr_dents_' + id)) || 0) & MAX_DENTS;
+}
+const saveDents = (k, id = dentCarId()) => (k ? localStorage.setItem('nr_dents_' + id, String(k)) : localStorage.removeItem('nr_dents_' + id));
 const dmg = { dents: 0, hp: 100, mask: 0, cd: 0, calm: 99, wheelT: 0, boomT: 0 };
 const roadY = (x, z) => {
   const pr = track.project(x, z);
@@ -905,7 +917,7 @@ function dentCar(force, dx, dz) {
 function setDents(k) {
   dmg.dents = k & MAX_DENTS;
   myCar?.setDents(dmg.dents);
-  if (track.free) k ? localStorage.setItem('nr_dents', String(dmg.dents)) : localStorage.removeItem('nr_dents');
+  if (track.free) saveDents(dmg.dents);
 }
 const paintC = new THREE.Color();
 function splinters(car, was, k, p, vx, vz) {
@@ -1504,7 +1516,7 @@ const UPS = [['v', tr('Скорость'), tr('км/ч')], ['a', tr('До 200'),
 const ru = (x) => String(x).replace('.', ',');
 // раздел «Таъмири мошин»: по зонам или всё сразу. Не хватает монет — чиним бесплатно, играть можно всегда
 function renderFix() {
-  const box = $('fixBox'), k = dmg.dents || Number(localStorage.getItem('nr_dents')) || 0, all = repairCost(k);
+  const box = $('fixBox'), k = savedDents(), all = repairCost(k);
   box.hidden = !k;
   if (!k) return;
   const row = (name, part, note) => {
@@ -1522,9 +1534,9 @@ function renderFix() {
           if (r.result !== 'ok') return hud.message(r.result === 'poor' ? tr('Не хватает монет') : tr('Нет связи с сервером, покупка не прошла'), 3000), renderStats();
         } else addCoins(-cost);
       }
-      const now = (dmg.dents || Number(localStorage.getItem('nr_dents')) || 0) & ~part;
+      const now = savedDents() & ~part;
       dmg.dents = now;
-      now ? localStorage.setItem('nr_dents', String(now)) : localStorage.removeItem('nr_dents');
+      saveDents(now);
       myCar?.setDents(now);
       previewCar?.setDents(now);
       renderStats();
@@ -1842,7 +1854,12 @@ net.on('welcome', (m) => {
     const go = () => { if (go.done) return; go.done = true; const later = net.hold(true); net.emit('welcome', m); net.release(later); };
     net.hold();
     setTimeout(go, 9000);
-    return void renderer.compileAsync(scene, camera).then(go, go);
+    // ждём сами: compileAsync из three.js спотыкается, если за это время сменилось качество и материал заменили
+    const wait = renderer.compile(scene, camera), poll = () => {
+      for (const x of wait) { const q = renderer.properties.get(x).currentProgram; if (!q || q.isReady()) wait.delete(x); }
+      wait.size ? setTimeout(poll, 25) : go();
+    };
+    return void poll();
   }
   setMap(m.map);
   myId = m.id;
@@ -2145,8 +2162,8 @@ function buildMyCar() {
   const model = chaseMode === 'cop' ? 'police' : myModel;
   setSpec(model);
   myCar = createCar(myColor, model, lookOf(model));
-  // машину сменили или перекрасили — повреждения остаются до гаража; вход в город помнит прошлые
-  setDents(track.free ? dmg.dents || Number(localStorage.getItem('nr_dents')) || 0 : 0);
+  // перекрасили — повреждения остаются до гаража; у другой машины свои
+  setDents(track.free ? savedDents(model) : 0);
   myCar.own = true;
   scene.add(myCar.group);
 }

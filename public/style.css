@@ -538,3 +538,11 @@ body.manualbox #touch .gbox { display: flex; }
 #touch b.gb { display: none; width: 52px; height: 52px; font-size: 30px; font-weight: 800; }
 body.manualbox #touch b.gb { display: flex; }
 #tach.shift i.on { background: #ff3b30; }
+
+/* ремонт кузова в гараже */
+#fixBox { display: grid; gap: 6px; padding: 10px 12px; margin-bottom: 10px; background: var(--navy2); border-radius: 10px; font-size: 14px; }
+#fixBox[hidden] { display: none; }
+#fixBox div { display: grid; grid-template-columns: 1fr 64px auto; align-items: center; gap: 10px; }
+#fixBox div span { min-width: 0; }
+#fixBox i { justify-self: start; height: 5px; background: #e74848; border-radius: 3px; }
+#fixBox button { min-width: 76px; min-height: 32px; padding: 0 10px; font-size: 14px; border-radius: 8px; }

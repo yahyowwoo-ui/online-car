@@ -320,6 +320,13 @@ module.exports = function account({ push, cleanName, cleanLook, cleanTune, versi
         return end(200, { ok: true });
       }
       let r = null;
+      // ремонт: браузер присылает только что чинить, цену считаем здесь — 15 монет за ступень каждой зоны (damage.js → PRICE)
+      if (path === '/api/repair') {
+        if (!isOp(m.op) || !Number.isInteger(m.k) || m.k < 1 || m.k > 0xffffff) return end(400, { error: 'bad' });
+        let cost = 0;
+        for (let z = 0; z < 8; z++) cost += ((m.k >> (z * 3)) & 7) * 15;
+        r = await rpc('game_repair', { p_user: user, p_op: 'f:' + m.op, p_cost: cost });
+      }
       if (path === '/api/earn') r = await earn(user, m);
       else if (path === '/api/buy' && isOp(m.op) && typeof m.car === 'string') {
         if (m.stat === undefined) r = await rpc('game_buy_car', { p_user: user, p_op: 'b:' + m.op, p_car: m.car.slice(0, 24) });

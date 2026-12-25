@@ -4,6 +4,7 @@ import { tr } from './lang.js';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ROAD_HALF, CURB_W } from './track.js';
+import { applyDents } from './damage.js';
 import { ENGINE, GEARS, cornerSpeed, engineAccel, airDrag, nitroAccel, sideGrip, brakeOf, turboOf, PLAIN, pullAt, chassisOf, MODES, simStep } from './drive.js';
 import { gfx, carMaterial, carUniforms, rimUniforms, wingGeo, neonGeo, neonBar, neonMaterial, CLS } from './paint.js';
 import { COLORS, cleanTune } from './tune.js';
@@ -405,6 +406,13 @@ export function createCar(color, model, look = {}) {
     shape();
     rims();
     placeWheels(car);
+  };
+  // вмятины: одно число на машину (damage.js)
+  car.dents = 0;
+  car.setDents = (k) => {
+    if (k === car.dents) return;
+    car.dents = k;
+    applyDents(U, M.wheels, k);
   };
   car.setLost = (mask) => {
     if (mask === car.lost) return;

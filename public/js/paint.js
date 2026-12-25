@@ -2,6 +2,7 @@
 // Вид поверхности записан в модели: альфа цвета вершины = номер класса × 28 (см. scripts/make-cars.py).
 import * as THREE from 'three';
 import { MOOD } from './nature.js';
+import { dentUniforms, DENT_VERT_HEAD, DENT_VERT, DENT_FRAG_HEAD, DENT_COLOR } from './damage.js';
 
 export const CLS = { paint: 0, coat: 1, metal: 2, matte: 3, glass: 4, lens: 5, lamp: 6, tail: 7, reverse: 8 };
 
@@ -65,24 +66,34 @@ const CLASS = `
   // диски и суппорты своего цвета; тормозной диск (серый) остаётся стальным
   if (uRim.a > 2.5) diffuseColor.rgb = uRim.rgb;
   else if (uRim.a > 0.5 && ((cls == 2 && abs(vColor.r - 0.216) > 0.03) || (cls == 1 && vColor.g > 0.5))) diffuseColor.rgb = uRim.rgb * (vColor.r > 0.3 || uRim.a > 1.5 ? 1.0 : 0.35);
+` + DENT_COLOR + `
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.018, 0.016, 0.015), uChar);`;
 const GLOW = `
   if (cls == 0 && uPearl > 0.5) diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.gbr * 0.75 + diffuseColor.brg * 0.35 + 0.05, pow(1.0 - max(dot(normal, normalize(vViewPosition)), 0.0), 1.4) * 0.85);
-  if (cls == 6) totalEmissiveRadiance += vColor.rgb * (0.22 + 1.5 * uLight.x) * (1.0 - uChar);
-  if (cls == 7) totalEmissiveRadiance += (vec3(0.22, 0.004, 0.006) + vec3(1.0, 0.07, 0.03) * uLight.y) * (1.0 - uChar);
-  if (cls == 8) totalEmissiveRadiance += vec3(1.0, 0.98, 0.94) * uLight.z * (1.0 - uChar);`;
+  // помятый металл: грани видны, блик ломается
+  if (vDent > 0.03 && cls <= 3) normal = normalize(mix(normal, normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))), clamp(vDent * 0.8, 0.0, 0.75)));
+  if (cls == 6) totalEmissiveRadiance += vColor.rgb * (0.22 + 1.5 * uLight.x) * (1.0 - uChar) * (1.0 - dead);
+  if (cls == 7) totalEmissiveRadiance += (vec3(0.22, 0.004, 0.006) + vec3(1.0, 0.07, 0.03) * uLight.y) * (1.0 - uChar) * (1.0 - dead);
+  if (cls == 8) totalEmissiveRadiance += vec3(1.0, 0.98, 0.94) * uLight.z * (1.0 - uChar) * (1.0 - dead);`;
 // шероховатость, металл и лак для каждого класса
 const ROUGH = `float roughnessFactor = cls == 0 ? mix(mix(mix(0.34, 0.62, uMatte), 0.3, uMetal), 0.05, uChrome) : cls == 1 ? 0.3 : cls == 2 ? 0.24 : cls == 3 ? 0.78 : cls == 4 ? 0.04 : 0.18;
-  roughnessFactor = mix(roughnessFactor, 0.95, uChar);`;
+  roughnessFactor = mix(roughnessFactor, 0.95, uChar);
+  roughnessFactor = mix(roughnessFactor, 0.72, scr);`;
 const METAL = `float metalnessFactor = cls == 0 ? mix(mix(0.28 * (1.0 - uMatte) * (1.0 - uCarbon), 0.72, uMetal), 0.97, uChrome) : cls == 2 ? 0.92 : 0.0;
   metalnessFactor *= 1.0 - uChar;`;
 const COAT = `#include <lights_physical_fragment>
   #ifdef USE_CLEARCOAT
-    material.clearcoat = (cls == 0 ? 1.0 - uMatte : cls == 1 || cls == 4 || cls >= 6 ? 1.0 : 0.0) * (1.0 - uChar);
+    material.clearcoat = (1.0 - scr) * (cls == 0 ? 1.0 - uMatte : cls == 1 || cls == 4 || cls >= 6 ? 1.0 : 0.0) * (1.0 - uChar);
   #endif`;
 const GLASS = `
   {
     vec3 sp = reflectedLight.directSpecular + reflectedLight.indirectSpecular;
+    // боковые и заднее стекло высыпались, лобовое — в трещинах, но держится
+    bool sideG = abs(vObj.x) > 0.56 && abs(vObj.z) < 1.15;
+    if (cls == 4 && (sideG ? (vObj.x > 0.0 ? uGlassB.z : uGlassB.w) : vObj.z < 0.0 ? uGlassB.y : 0.0) > 0.5) discard;
+    if (cls == 5 && (vObj.z > 0.0 ? (vObj.x > 0.0 ? uLampB.x : uLampB.y) : (vObj.x > 0.0 ? uLampB.z : uLampB.w)) > 0.5) discard;
+    float cr = cls == 4 && !sideG && vObj.z > 0.0 && uGlassB.x > 0.0 ? clamp(crack((vObj.xy - vec2(0.24, 1.0)) * vec2(1.0, 1.35), uGlassB.x), 0.0, 1.0) : 0.0;
+    sp += cr * vec3(0.5, 0.55, 0.56) * (0.25 + dot(uLowC, vec3(0.33)));
     float a = cls == 5 ? 0.07 : uTint, l = max(sp.r, max(sp.g, sp.b)), a2 = clamp(a + l * 1.1, 0.02, 1.0);
     outgoingLight = (max(outgoingLight - sp, 0.0) * a + sp) / a2;
     diffuseColor.a = a2;
@@ -112,8 +123,8 @@ export function carMaterial(U, glass = false, simple = gfx.low) {
   m.customProgramCacheKey = () => (low ? 'car-low' : glass ? 'car-glass' : 'car');
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, U, { uTopC: MOOD.top, uLowC: MOOD.low, uGndC: MOOD.gnd });
-    s.vertexShader = 'varying vec3 vObj;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvObj = position;');
-    let f = HEAD + s.fragmentShader;
+    s.vertexShader = 'varying vec3 vObj;\n' + DENT_VERT_HEAD + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvObj = position;' + DENT_VERT);
+    let f = HEAD + DENT_FRAG_HEAD + s.fragmentShader;
     const put = (a, b) => (f = f.replace(`#include <${a}>`, b));
     put('color_fragment', '#include <color_fragment>' + CLASS);
     put('emissivemap_fragment', '#include <emissivemap_fragment>' + GLOW);
@@ -133,10 +144,10 @@ export function carMaterial(U, glass = false, simple = gfx.low) {
   return m;
 }
 export const carUniforms = (hex) => ({ uPaint: { value: new THREE.Color(hex) }, uLight: { value: new THREE.Vector3() }, uChar: { value: 0 }, uTint: { value: 0.62 }, uMatte: { value: 0 }, uMetal: { value: 0 }, uPearl: { value: 0 }, uChrome: { value: 0 }, uCarbon: { value: 0 },
-  uStick: { value: 0 }, uStickC: { value: new THREE.Color(0xffffff) }, uRim: { value: new THREE.Vector4(0, 0, 0, 0) },
+  uStick: { value: 0 }, uStickC: { value: new THREE.Color(0xffffff) }, uRim: { value: new THREE.Vector4(0, 0, 0, 0) }, ...dentUniforms(),
 });
 // колёса и суппорты: свет и копоть общие с кузовом, а цвет свой и без наклеек
-export const rimUniforms = (U) => ({ ...U, uStick: { value: 0 }, uRim: { value: new THREE.Vector4(0, 0, 0, 0) } });
+export const rimUniforms = (U) => ({ ...U, ...dentUniforms(), uStick: { value: 0 }, uRim: { value: new THREE.Vector4(0, 0, 0, 0) } });
 
 // ---------- спойлеры: крыло с настоящим профилем, стойки и шайбы по краям ----------
 const wings = new Map();

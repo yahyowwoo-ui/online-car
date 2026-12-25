@@ -45,7 +45,19 @@ export class Net {
   on(type, fn) {
     (this.handlers[type] ??= []).push(fn);
   }
+  // мир ещё готовится: сообщения ждут, порядок не меняется (то же самое в public/js/net.js)
+  // hold() — копить; hold(true) — забрать накопленное и больше не копить; release(список) — раздать по порядку
+  hold(take) {
+    if (!take) return void (this.held ??= []);
+    const list = this.held || [];
+    this.held = null;
+    return list;
+  }
+  release(list = []) {
+    for (const [t, m] of list) this.emit(t, m);
+  }
   emit(type, m) {
+    if (this.held && type !== 'pong') return void this.held.push([type, m]);
     for (const fn of this.handlers[type] || []) fn(m);
   }
   out(m) {

@@ -9,6 +9,9 @@ import { loadDushanbe, dushanbe, cityPart } from './dushanbe.js';
 import { Free } from './free.js';
 import { setupTone, Eye, GAIN, GOAL } from './tone.js';
 import { MOOD, setCarSky, leafCut } from './nature.js';
+import { Quality } from './quality.js';
+import { clouds } from './clouds.js';
+import { Shards, hitDents, levelOf as dentAt, withLevel, repairCost, ZONES, MAX_DENTS } from './damage.js';
 import { frameTick, diagFrame, initDiag, toggleDiag, spend } from './diag.js';
 import { carContact, CAR_STATS, PLAIN, figures, chassisOf, modeOf, MODES } from './drive.js';
 import { download, plantWheels,
@@ -75,9 +78,10 @@ canvas.addEventListener('webglcontextrestored', () => {
   glLost = false;
   envs.clear(); // отражения рисовались на видеокарте — строим заново
   resetBake();
+  clouds.reset();
   sun.shadow.map?.dispose();
   sun.shadow.map = null;
-  if (glLosses.length > 1 && !autoLow) (autoLow = true), applyQuality(); // второй сбой — сразу легче
+  if (glLosses.length > 1 && qual.cut < 8) (qual.base = 'mid'), (qual.cut = Math.max(qual.cut, 8)), applyQuality(); // второй сбой — сразу легче
   updateEnv();
   glNote(glLosses.length > 1, tr('Графика баргашт. Агар такрор шавад, режими сабукро интихоб кун.'));
 });
@@ -122,48 +126,39 @@ sun.shadow.normalBias = 0.04;
 sun.shadow.radius = 2.2; // мягкий край тени
 scene.add(sun, sun.target);
 
-// Графика одинаковая на ПК, Android и iPhone: те же эффекты, тени, свечение и дождь.
-// Если устройство не тянет, снижается только чёткость (разрешение), а не эффекты — картинка та же.
-// pr — чёткость, near — до скольких метров соперники подробные, px — тени, cheap — простые материалы без теней, far — дальность открытого мира
-const LEVELS = {
-  min: { pr: 0.7, near: 0, px: 1024, cheap: true, far: 0.6 },
-  low: { pr: 1, near: 0, px: 1024, cheap: true, far: 0.8 },
-  perf: { pr: 0.85, near: 1, px: 1024, noShadow: true, far: 0.8 },
-  mid: { pr: 1.25, near: 1, px: 1024, far: 0.9 },
-  high: { pr: 1.5, near: 13, px: 1024, far: 1 },
-  ultra: { pr: 2, near: 26, px: 2048, far: 1.15 },
-  extreme: { pr: 3, near: 45, px: 4096, far: 1.4 },
-};
-let quality = LEVELS[localStorage.getItem('nr_gfx')] ? localStorage.getItem('nr_gfx') : 'auto';
-let carQ = ['low', 'medium', 'high', 'ultra'].includes(localStorage.getItem('nr_carq')) ? localStorage.getItem('nr_carq') : 'auto'; // качество своей машины
-let autoLow = false; // «Авто» само выключило тени и часть дыма: устройство не тянет
-let highQuality = quality !== 'low';
-let dynScale = 1;
-const levelNow = () => (safeGfx ? LEVELS.min : quality !== 'auto' ? LEVELS[quality] : autoLow ? { ...LEVELS.low, far: autoMin ? 0.6 : 0.8 } : isCoarse ? { ...LEVELS.mid, pr: 1.5 } : LEVELS.high);
+// Качество: профили, «Авто» и порядок упрощений — в quality.js. Здесь только применяем готовые числа.
 const isCoarse = matchMedia('(pointer: coarse)').matches;
-let autoMin = false; // и простая графика не спасла: видим ближе
+let Q = null; // текущие числа профиля
+let highQuality = true, ready3d = false; // ready3d — эффекты уже созданы
+let carQ = ['low', 'medium', 'high', 'ultra'].includes(localStorage.getItem('nr_carq')) ? localStorage.getItem('nr_carq') : 'auto'; // качество своей машины
+const qual = new Quality({ store: localStorage, coarse: isCoarse, safe: safeGfx, onChange: () => applyQuality() });
 function applyQuality() {
-  const L = levelNow();
-  highQuality = !L.cheap;
-  if (smoke) smoke.every = highQuality && !L.noShadow ? 2 : 5;
-  sun.castShadow = highQuality && !L.noShadow;
+  Q = qual.now();
+  highQuality = !Q.cheap;
+  if (smoke) smoke.every = Math.round(2 / Math.max(0.35, Q.fx));
+  sun.castShadow = highQuality && Q.sh > 0;
+  if (blobs) blobs.detail = Q.ao;
+  if (ready3d) shards.limit(Q.bits);
+  clouds.set(Q.cl);
+  MOOD.rich.value = Q.room;
   if (world) {
-    world.setDetail(highQuality && !L.noShadow);
-    if (world.reach) world.reach = L.far;
+    world.setDetail(highQuality && Q.sh > 0);
+    world.veg = Q.veg;
+    if (world.reach) world.reach = Q.far;
   }
   gfx.low = !highQuality;
   // своя машина: при слабой графике города остаётся подробной, пока хватает кадров
-  const cq = carQ !== 'auto' ? carQ : quality === 'min' || autoMin ? 'low' : !highQuality ? (isCoarse ? 'medium' : 'high') : 'high';
+  const cq = carQ !== 'auto' ? carQ : qual.name === 'min' || qual.cut >= 10 ? 'low' : !highQuality ? (isCoarse ? 'medium' : 'high') : 'high';
   gfx.ownLow = cq === 'low';
   gfx.ownHi = cq === 'high' || cq === 'ultra';
-  gfx.near = cq === 'ultra' ? Math.max(L.near, 30) : L.near;
-  if (SHADOW_PX !== L.px) {
-    SHADOW_PX = Math.min(L.px, renderer.capabilities.maxTextureSize);
+  gfx.near = cq === 'ultra' ? Math.max(Q.near, 30) : Q.near;
+  if (SHADOW_PX !== Q.px) {
+    SHADOW_PX = Math.min(Q.px, renderer.capabilities.maxTextureSize);
     sun.shadow.mapSize.set(SHADOW_PX, SHADOW_PX);
     sun.shadow.map?.dispose();
     sun.shadow.map = null;
   }
-  renderer.setPixelRatio(Math.min(devicePixelRatio * (L.pr < 1 ? L.pr : 1), Math.max(1, L.pr) * (L.pr < 1 ? L.pr : 1)) * dynScale);
+  renderer.setPixelRatio((Q.pr < 1 ? devicePixelRatio * Q.pr : Math.min(devicePixelRatio, Q.pr)) * Q.scale);
   onResize();
 }
 
@@ -179,13 +174,14 @@ addEventListener('resize', onResize);
 let mapPick = MAPS[localStorage.getItem('nr_map')] ? localStorage.getItem('nr_map') : 'day'; // карта для офлайна и своей комнаты
 const isMap = (id) => id === 'bay' || (id === 'dushanbe' && !!dushanbe()) || !!MAPS[id];
 const makeTrack = (id) => (id === 'bay' ? new OpenTrack() : id === 'dushanbe' ? new OpenTrack(dushanbe()) : new Track(id));
-const makeWorld = (t) => (t.free ? new OpenWorld(t, scene, sunDir) : new World(t, scene, sunDir));
+const makeWorld = (t) => (t.free ? new OpenWorld(t, scene, sunDir, !!renderer.extensions.has('KHR_parallel_shader_compile')) : new World(t, scene, sunDir));
 let track = new Track(mapPick);
 useRoad(track);
 let world = makeWorld(track);
 function applyTheme() {
   const t = THEMES[track.id];
   eye.fog.set(t.fog);
+  eye.fogSun = null;
   scene.fog.near = t.fogNear;
   scene.fog.far = t.fogFar;
   hemi.color.set(t.sky);
@@ -287,7 +283,8 @@ hud.initMap(track);
 const smoke = new Smoke(scene);
 const skids = new SkidMarks(scene);
 const sparks = new Sparks(scene);
-const debris = new Debris(scene), fire = new Fire(scene);
+const debris = new Debris(scene), shards = new Shards(scene), fire = new Fire(scene);
+ready3d = true;
 scene.add(camera); // полоски скорости привязаны к камере
 const speedLines = new SpeedLines(camera);
 const speedBlur = new SpeedBlur();
@@ -408,7 +405,7 @@ if (location.search) history.replaceState(null, '', location.pathname);
 // игра оборвалась посреди заезда (телефону не хватило памяти) — следующий запуск на простой графике
 try {
   const t = Number(localStorage.getItem('nr_live')) || 0;
-  if (isCoarse && t && Date.now() - t < 20000 && quality === 'auto') (autoLow = autoMin = true), (window.__nrSafe = true);
+  if (isCoarse && t && Date.now() - t < 20000 && qual.pick === 'auto') (qual.cut = 10), (window.__nrSafe = true);
   localStorage.removeItem('nr_live');
 } catch {}
 setInterval(() => { try { if (joined && !document.hidden) localStorage.setItem('nr_live', Date.now()); } catch {} }, 5000);
@@ -543,8 +540,8 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyM' && free.on) free.showMap($('worldMap').classList.contains('hidden'));
   else if (e.code === 'KeyM') hud.message(engine.toggleMute() ? tr('Звук выключен') : tr('Звук включён'), 1500);
   if (e.code === 'KeyQ') {
-    setQuality(quality === 'low' ? 'high' : 'low');
-    hud.message(quality !== 'low' ? tr('Графика: высокая') : tr('Графика: низкая (быстрее)'), 1500);
+    setQuality(qual.pick === 'low' ? 'high' : 'low');
+    hud.message(qual.pick !== 'low' ? tr('Графика: высокая') : tr('Графика: низкая (быстрее)'), 1500);
   }
 });
 addEventListener('keyup', (e) => (keys[e.code] = false));
@@ -733,7 +730,8 @@ function applyControls() {
   $('sens').value = settings.sens;
   $('sensVal').textContent = '×' + settings.sens.toFixed(1);
   for (const b of $('blurSeg').children) b.classList.toggle('on', (b.dataset.v === 'on') === blurOn);
-  for (const b of $('gfxSeg').children) b.classList.toggle('on', b.dataset.v === quality);
+  for (const b of $('gfxSeg').children) b.classList.toggle('on', b.dataset.v === qual.pick);
+  for (const b of $('cloudSeg').children) b.classList.toggle('on', b.dataset.v === qual.cloudPick);
   for (const b of $('fpsSeg').children) b.classList.toggle('on', Number(b.dataset.v) === Number(localStorage.getItem('nr_fps') || 0));
   for (const b of $('sndSeg').children) b.classList.toggle('on', (b.dataset.v === 'off') === !!engine.muted);
 }
@@ -806,12 +804,16 @@ $('sens').oninput = (e) => {
   applyControls();
 };
 function setQuality(v) {
-  quality = v;
-  autoLow = autoMin = false;
-  localStorage.setItem('nr_gfx', v);
-  applyQuality();
+  qual.set(v);
   applyControls();
 }
+$('cloudSeg').onclick = (e) => {
+  const v = e.target.dataset && e.target.dataset.v;
+  if (!v) return;
+  e.target.blur();
+  qual.setClouds(v);
+  applyControls();
+};
 $('blurSeg').onclick = (e) => {
   const v = e.target.dataset && e.target.dataset.v;
   if (!v) return;
@@ -853,7 +855,7 @@ applyControls();
 // Сильные удары ломают машину: отлетают бамперы, зеркала, спойлер. Прочность кончилась — отлетает колесо, и машина взрывается.
 // Через две секунды игрок снова на трассе в целой машине.
 const HP = { from: 9, perHit: 1.35, heal: 3, healAfter: 4, wheelToBoom: 1.1, boomTime: 1.9 };
-const dmg = { hp: 100, mask: 0, cd: 0, calm: 99, wheelT: 0, boomT: 0 };
+const dmg = { dents: 0, hp: 100, mask: 0, cd: 0, calm: 99, wheelT: 0, boomT: 0 };
 const roadY = (x, z) => {
   const pr = track.project(x, z);
   return pr.y;
@@ -886,15 +888,41 @@ const ALL_PARTS = BOOM - 1;
 function repair() {
   Object.assign(dmg, { hp: 100, mask: 0, cd: 0, calm: 99, wheelT: 0, boomT: 0 });
   phys.pull = 0;
-  if (myCar) myCar.setLost(0);
+  if (myCar) myCar.setLost(0), setDents(0);
 }
 // какая деталь ближе к удару: (dx, dz) — направление от машины к месту удара
 function partAt(yaw, dx, dz, force) {
   const f = Math.sin(yaw) * dx + Math.cos(yaw) * dz, s = Math.cos(yaw) * dx - Math.sin(yaw) * dz;
   return (f > 0.55 ? 1 : f < -0.55 ? 2 : s > 0 ? 4 : 8) | (force > 20 ? 16 : 0);
 }
+// вмятина там, куда ударили; высыпались стёкла или фара — летят осколки
+function dentCar(force, dx, dz) {
+  if (!myCar) return;
+  const f = Math.sin(phys.yaw) * dx + Math.cos(phys.yaw) * dz, s = Math.cos(phys.yaw) * dx - Math.sin(phys.yaw) * dz, was = myCar.dents;
+  setDents(hitDents(was, f, s, force));
+  splinters(myCar, was, myCar.dents, phys.pos, phys.vx, phys.vz);
+}
+function setDents(k) {
+  dmg.dents = k & MAX_DENTS;
+  myCar?.setDents(dmg.dents);
+  if (track.free) k ? localStorage.setItem('nr_dents', String(dmg.dents)) : localStorage.removeItem('nr_dents');
+}
+const paintC = new THREE.Color();
+function splinters(car, was, k, p, vx, vz) {
+  const sn = Math.sin(car.group.rotation.y), cs = Math.cos(car.group.rotation.y), g = p.y, at = (x, z) => [p.x + sn * z + cs * x, p.z + cs * z - sn * x];
+  for (let z = 0; z < 8; z++) {
+    const a = dentAt(was, z), b = dentAt(k, z);
+    if (b <= a) continue;
+    const [x, q] = at([0, 0.75, -0.75, 0, 0.75, -0.75, 0.9, -0.9][z], z < 3 ? 2 : z < 6 ? -2 : 0);
+    if (b > 1) shards.burst(x, g + 0.6, q, vx, vz, 1 + (b - a), z % 3 === 0 && z < 6 ? 1 : 2, paintC.copy(car.U.uPaint.value), g);
+    if (z % 3 && z < 6 && a < 3 && b >= 3) shards.burst(x, g + 0.65, q, vx, vz, 7, 0, null, g); // фара
+    if (z > 5 && a < 4 && b >= 4) shards.burst(x, g + 1.1, q, vx, vz, 12, 0, null, g); // боковое стекло
+    if (z === 3 && a < 5 && b >= 5) shards.burst(x, g + 1.1, q, vx, vz, 12, 0, null, g); // заднее стекло
+  }
+}
 function hurt(force, dx, dz) {
-  if (dmg.boomT > 0 || dmg.cd > 0 || force < HP.from || finished || chase.cine) return;
+  if (dmg.boomT > 0 || dmg.cd > 0 || finished || chase.cine) return;
+  if (force < HP.from) return void ((dmg.cd = 0.4), dentCar(force, dx, dz)); // слабое касание — только царапины
   dmg.cd = 0.3;
   dmg.calm = 0;
   dmg.hp = Math.max(0, dmg.hp - (force - HP.from + 3) * HP.perHit);
@@ -909,6 +937,7 @@ function hurt(force, dx, dz) {
     phys.pull = (s < 0 ? -1 : 1) * 0.5;
     hud.message(tr('Колесо отлетело!'), 1200);
   }
+  dentCar(force, dx, dz);
   setMask(mask, dx, dz);
 }
 function setMask(mask, dx = 0, dz = 0) {
@@ -938,7 +967,8 @@ function updateDamage(dt) {
     }
   } else if (dmg.calm > HP.healAfter && dmg.hp < 100) {
     dmg.hp = Math.min(100, dmg.hp + HP.heal * dt);
-    if (dmg.hp >= 100) repair();
+    // прочность восстановилась. В гонке машина снова целая, в городе вмятины остаются до гаража
+    if (dmg.hp >= 100) track.free ? setMask(0) : repair();
   }
   const bar = $('hpBar'), w = Math.round(dmg.hp);
   if (bar.dataset.w !== String(w)) {
@@ -1045,10 +1075,11 @@ function freeMood(live) {
   hemi.groundColor.copy(L.ground);
   hemi.intensity = L.hemi * GAIN.hemi;
   eye.fog.copy(L.fog);
+  eye.fogSun = L.fogSun;
   scene.fog.near = L.near;
   scene.fog.far = L.far;
   track.grip = 1 - 0.14 * free.wet; // мокрый асфальт скользит и после дождя, пока не высохнет
-  if (++moodT % 30 === 0 || moodT === 1) {
+  if (++moodT % Q.env === 0 || moodT === 1) {
     // тени и отражения не дёргаем каждый кадр
     sunDir.copy(free.sun);
     setSunAxes();
@@ -1058,14 +1089,16 @@ function freeMood(live) {
 // тюнинг прямо в гараже на карте
 function openShop() {
   shopOpen = true;
-  repair();
+  const dents = dmg.dents;
+  repair(); // ход, колёса и бамперы — всегда бесплатно; вмятины остаются, их чинят за монеты
+  setDents(dents);
   phys.vx = phys.vz = 0;
   Object.assign(garageView, { yaw: 0.75, pitch: 0.2, dist: 6.4, idle: 0, want: null });
   $('menu').classList.remove('hidden');
   document.body.classList.add('shop');
   showScreen('garage');
   $('garTab').querySelector('[data-v=tune]').click();
-  hud.message(tr('Машина отремонтирована'), 1800);
+  if (!dents) hud.message(tr('Машина отремонтирована'), 1800);
 }
 function closeShop(quiet) {
   shopOpen = false;
@@ -1469,7 +1502,43 @@ const specOf = (id) => Object.fromEntries(Object.entries({ ...PLAIN, ...CAR_STAT
 // что прокачиваем: ключ, название, единица, меньше — лучше
 const UPS = [['v', tr('Скорость'), tr('км/ч')], ['a', tr('До 200'), tr('с')], ['t', tr('Турбо'), tr('% тяги')], ['b', tr('Тормоза'), tr('м со 100')], ['g', tr('Руль'), '%'], ['d', tr('Дрифт'), tr('% угла')], ['n', tr('Нитро'), '%']];
 const ru = (x) => String(x).replace('.', ',');
+// раздел «Таъмири мошин»: по зонам или всё сразу. Не хватает монет — чиним бесплатно, играть можно всегда
+function renderFix() {
+  const box = $('fixBox'), k = dmg.dents || Number(localStorage.getItem('nr_dents')) || 0, all = repairCost(k);
+  box.hidden = !k;
+  if (!k) return;
+  const row = (name, part, note) => {
+    const li = document.createElement('div'), a = document.createElement('span'), bar = document.createElement('i'), b = document.createElement('button'), cost = repairCost(part), free = coins < cost;
+    a.textContent = name;
+    bar.style.width = note + '%';
+    b.type = 'button';
+    b.textContent = free ? tr('Бесплатно') : `${cost}`;
+    b.setAttribute('aria-label', tr`Починить: ${name}, ${free ? 0 : cost} монет`);
+    b.onclick = async () => {
+      for (const x of box.querySelectorAll('button')) x.disabled = true;
+      if (!free) {
+        if (acct.user) {
+          const r = await acct.repair(part);
+          if (r.result !== 'ok') return hud.message(r.result === 'poor' ? tr('Не хватает монет') : tr('Нет связи с сервером, покупка не прошла'), 3000), renderStats();
+        } else addCoins(-cost);
+      }
+      const now = (dmg.dents || Number(localStorage.getItem('nr_dents')) || 0) & ~part;
+      dmg.dents = now;
+      now ? localStorage.setItem('nr_dents', String(now)) : localStorage.removeItem('nr_dents');
+      myCar?.setDents(now);
+      previewCar?.setDents(now);
+      renderStats();
+    };
+    li.append(a, bar, b);
+    return li;
+  };
+  const zones = ZONES.map((n, z) => [n, k & (7 << (z * 3)), dentAt(k, z)]).filter((q) => q[2]);
+  const head = document.createElement('b');
+  head.textContent = tr('Ремонт машины');
+  box.replaceChildren(head, row(tr('Починить всё'), k, Math.round((all / (8 * 7 * 15)) * 100)), ...(zones.length > 1 ? zones.map(([n, part, l]) => row(n, part, Math.round((l / 7) * 100))) : []));
+}
 function renderStats() {
+  renderFix();
   $('coins').textContent = tr`${coins} монет`;
   $('stats').replaceChildren(
     ...UPS.flatMap(([k, name, unit]) => {
@@ -1767,6 +1836,14 @@ let keepSolo = false;
 const soloChase = () => chase.active && !chase.online;
 net.on('welcome', (m) => {
   if (m.map === 'dushanbe' && !dushanbe()) return loadDushanbe(null, download).then(() => net.emit('welcome', m), () => (net.quiet(), menuBusy(false), ($('menuErr').textContent = tr('Нет связи с сервером. Проверь интернет и нажми ещё раз.'))));
+  // открытый мир: шейдеры собираем все сразу, параллельно, пока ещё видно меню — вход без зависания
+  if (track.id !== m.map && (m.map === 'dushanbe' || m.map === 'bay') && !glLost) {
+    setMap(m.map);
+    const go = () => { if (go.done) return; go.done = true; const later = net.hold(true); net.emit('welcome', m); net.release(later); };
+    net.hold();
+    setTimeout(go, 9000);
+    return void renderer.compileAsync(scene, camera).then(go, go);
+  }
   setMap(m.map);
   myId = m.id;
   token = m.token || '';
@@ -2068,6 +2145,8 @@ function buildMyCar() {
   const model = chaseMode === 'cop' ? 'police' : myModel;
   setSpec(model);
   myCar = createCar(myColor, model, lookOf(model));
+  // машину сменили или перекрасили — повреждения остаются до гаража; вход в город помнит прошлые
+  setDents(track.free ? dmg.dents || Number(localStorage.getItem('nr_dents')) || 0 : 0);
   myCar.own = true;
   scene.add(myCar.group);
 }
@@ -2382,7 +2461,7 @@ function updateLocal(dt, now) {
   phys.scrape = scrape;
   if (!phys.proj) phys.proj = track.project(phys.pos.x, phys.pos.z);
   if (dmg.boomT <= 0) collideRemotes(dt, now, !!inp.up);
-  if (phys.wallHit > HP.from && phys.scrape) {
+  if (phys.wallHit > 5 && phys.scrape) {
     const dx = phys.scrape.x - phys.pos.x, dz = phys.scrape.z - phys.pos.z, d = Math.hypot(dx, dz) || 1;
     hurt(phys.wallHit, dx / d, dz / d);
   }
@@ -2653,6 +2732,7 @@ function updateLocal(dt, now) {
       n: phys.boosting ? 1 : 0,
       b: phys.braking ? 1 : 0,
       d: dmg.mask || undefined,
+      k: dmg.dents || undefined,
       m: chase.online && chase.role === 'runner' && chase.meter > 0 ? Math.round(chase.meter * 100) / 100 : undefined,
     });
   }
@@ -2736,6 +2816,7 @@ function collideRemotes(dt, now, gas) {
       if (r.bot && -vn > 10 && now > (r.hurtAt || 0)) {
         r.hurtAt = now + 400;
         r.botLost = (r.botLost || 0) | partAt(r.yaw, nx, nz, -vn);
+        r.botDents = hitDents(r.botDents || 0, Math.sin(r.yaw) * nx + Math.cos(r.yaw) * nz, Math.cos(r.yaw) * nx - Math.sin(r.yaw) * nz, -vn);
         r.fixAt = now + 12000;
       }
     }
@@ -2836,8 +2917,13 @@ function updateRemotes(dt, now) {
     r.car.beams.visible = camD < 120 && (track.free ? free.night > 0.35 || free.rain > 0.5 || free.fog > 0.35 : !!track.under(pr.i)?.dark);
     if (fly && !r.wasFly && r.ride.vy > 2 && camD < 90) rampFire(s.x, s.y, s.z, s.r);
     r.wasFly = fly;
-    if (r.botLost && now > r.fixAt) r.botLost = 0;
+    if (r.botLost && now > r.fixAt) r.botLost = r.botDents = 0;
     const lost = last.d || r.botLost || 0;
+    const dk = last.k || (r.bot ? r.botDents || 0 : 0);
+    if (dk !== r.car.dents) {
+      if (dk && camD < 60) splinters(r.car, r.car.dents, dk, s, r.vx || 0, r.vz || 0);
+      r.car.setDents(dk);
+    }
     if (lost !== r.car.lost) applyLost(r.car, lost, s.x, s.y, s.z, r.vx, r.vz);
     if (r.prevYaw !== undefined && dt > 0) {
       let dr = s.r - r.prevYaw;
@@ -3041,48 +3127,8 @@ function updateMenuCamera(dt) {
 }
 
 // средний кадр дольше ~24 мс (меньше ~40 FPS) — чуть снижаем разрешение; запас есть — возвращаем
-let lowTry = 0, perfT = 0, perfN = 0, perfMs0 = 0, perfStuck = 0;
 function adaptResolution(dt) {
-  if (!joined || document.hidden || fpsCap === 30) return;
-  perfT += dt;
-  perfN++;
-  if (perfT < 2) return;
-  const ms = (perfT / perfN) * 1000;
-  perfT = 0;
-  perfN = 0;
-  // проверяем, помогло ли выключение теней; нет (например, экономия заряда держит 30 кадров) — возвращаем
-  if (lowTry) {
-    if (ms > lowTry * 0.9) {
-      autoLow = false;
-      perfStuck = ms;
-      applyQuality();
-    }
-    lowTry = 0;
-    return;
-  }
-  let next = dynScale;
-  // Экономия заряда держит 30 кадров, а слабый процессор не разгрузить чёткостью: если два шага вниз
-  // не ускорили игру, возвращаем чёткую картинку и больше её не мылим (пока не станет заметно хуже).
-  if (dynScale === 1) perfMs0 = ms;
-  if (perfStuck && ms < perfStuck * 1.4) return;
-  perfStuck = 0;
-  if (dynScale < 0.85 && ms > 24 && ms > perfMs0 * 0.92) {
-    if (quality === 'auto' && !autoLow) {
-      autoLow = true;
-      lowTry = ms;
-      dynScale = 1;
-      applyQuality();
-      return;
-    }
-    perfStuck = ms;
-    if (quality === 'auto' && autoLow && !autoMin) autoMin = true;
-    next = 1;
-  } else if (ms > 24 && dynScale > 0.55) next = Math.max(0.55, dynScale - 0.1);
-  else if (ms < 18 && dynScale < 1) next = Math.min(1, dynScale + 0.05);
-  if (next !== dynScale) {
-    dynScale = next;
-    applyQuality();
-  }
+  if (joined && !document.hidden) qual.tick(dt, fpsCap);
 }
 
 // ================= Окна: фокус =================
@@ -3142,7 +3188,7 @@ initDiag(() => {
     [tr('Вызовов отрисовки'), drawn.calls], [tr('Треугольников'), Math.round(drawn.tris / 1000) + 'k'], [tr('Текстур'), `${R.memory.textures} · geo ${R.memory.geometries}`],
     [tr('Участков'), world.chunks ? `${world.chunks.size} · ${tr('в очереди')} ${world.pending || 0}` : '—'], [tr('Машин рядом'), [...remotes.values()].filter((r) => r.shown).length],
     ...(mem ? [[tr('Память'), Math.round(mem.usedJSHeapSize / 1048576) + ' MB']] : []), [tr('Пинг'), pingMs ? Math.round(pingMs) + ' ms' : '—'],
-    [tr('Качество'), `${quality}${quality === 'auto' ? (autoMin ? ' → min' : autoLow ? ' → low' : '') : ''} · ×${dynScale.toFixed(2)}`], [tr('Экран'), `${s.x}×${s.y}`],
+    [tr('Качество'), `${qual.label} · ×${Q.scale.toFixed(2)}`], [tr('Облака'), clouds.failed ? '✕' : clouds.level], [tr('Экран'), `${s.x}×${s.y}`],
   ];
 });
 $('diagBtn').onclick = () => (openSettings(false), toggleDiag(true));
@@ -3176,6 +3222,7 @@ function frame(at = 0) {
   smoke.update(dt * ts);
   sparks.update(dt * ts);
   debris.update(dt * ts);
+  shards.update(dt * ts, track.free ? 1 - 0.75 * (free.night || 0) : 1);
   if (track.free) {
     const spot = joined && myCar ? here() : previewCar ? previewCar.group.position : world.startPos;
     freeMood(joined);
@@ -3191,12 +3238,12 @@ function frame(at = 0) {
   confetti.update(dt);
   if (joined) {
     blobList.length = 0;
-    if (myCar) blobList.push({ x: phys.pos.x, y: phys.ground ?? phys.pos.y, z: phys.pos.z, yaw: phys.yaw });
-    for (const r of remotes.values()) if (r.shown) blobList.push({ x: r.x, y: r.ground ?? r.car.group.position.y, z: r.z, yaw: r.yaw });
+    if (myCar) blobList.push({ x: seen.pos.x, y: phys.ride.air > 0 ? phys.ground ?? seen.pos.y : seen.pos.y, z: seen.pos.z, yaw: seen.yaw, pitch: seen.pitch, roll: seen.roll, lift: phys.ride.air > 0 ? seen.pos.y - (phys.ground ?? seen.pos.y) : 0, hubs: myCar.hubs });
+    for (const r of remotes.values()) if (r.shown) { const g = r.car.group; blobList.push({ x: r.x, y: r.ground ?? g.position.y, z: r.z, yaw: r.yaw, pitch: g.rotation.x, roll: g.rotation.z, lift: Math.max(0, g.position.y - (r.ground ?? g.position.y)), hubs: r.car.hubs }); }
     const bot = chase.car && chase.car.group.visible ? chase.car.group.position : null;
     if (bot) blobList.push({ x: bot.x, y: bot.y, z: bot.z, yaw: chase.car.group.rotation.y });
   } else if (previewCar) blobList.length = 0, blobList.push({ x: previewCar.group.position.x, y: previewCar.group.position.y, z: previewCar.group.position.z, yaw: previewCar.group.rotation.y });
-  blobs.update(blobList);
+  blobs.update(blobList, track.free ? free.night || 0 : 0);
   speedLines.update(dt, joined ? Math.abs(phys.fwd) : 0, phys.boosting);
   if (joined) {
     const cars = [];
@@ -3211,6 +3258,11 @@ function frame(at = 0) {
     if (free.view) free.drawMap();
   }
   eye.update(renderer, scene, dt, lightGoal());
+  if (track.free && !studioOn) {
+    const u = world.skyMesh.material.uniforms;
+    clouds.render(renderer, camera, free.dark || 0, free.near?.type !== 'garage' && free.fog < 0.7);
+    (u.uCl.value = clouds.out.value), (u.uClK.value = clouds.flag.value), u.uRes.value.copy(clouds.res.value);
+  }
   const t1 = performance.now();
   renderer.render(scene, camera);
   spend('draw', performance.now() - t1);

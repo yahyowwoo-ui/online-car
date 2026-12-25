@@ -54,7 +54,10 @@ class OnlineNet {
         } catch {
           return;
         }
-        if (m && typeof m.type === 'string') this.emit(m.type, m);
+        if (!m || typeof m.type !== 'string') return;
+        // мир ещё готовится — сообщения ждут своей очереди, порядок не меняется
+        if (this.held && m.type !== 'pong') this.held.push(m);
+        else this.emit(m.type, m);
       };
     });
   }
@@ -83,6 +86,16 @@ class OnlineNet {
     (this.handlers[type] ??= []).push(fn);
   }
 
+  // hold() — копить; hold(true) — забрать накопленное и больше не копить; release(список) — раздать по порядку
+  hold(take) {
+    if (!take) return void (this.held ??= []);
+    const list = this.held || [];
+    this.held = null;
+    return list;
+  }
+  release(list = []) {
+    for (const m of list) this.emit(m.type, m);
+  }
   emit(type, m) {
     for (const fn of this.handlers[type] || []) fn(m);
   }
@@ -115,6 +128,12 @@ export class Net {
   on(type, fn) {
     this.online.on(type, fn);
     this.local.on(type, fn);
+  }
+  hold(take) {
+    return this.cur.hold(take);
+  }
+  release(list) {
+    this.cur.release(list);
   }
   emit(type, m) {
     this.cur.emit(type, m);

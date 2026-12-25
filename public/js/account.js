@@ -141,11 +141,17 @@ export class Account {
     if (!this.ops.some((x) => x.u === this.user.id)) this.api.coins(m.coins);
     this.api.changed();
   }
-  async buy(car, stat, from) {
+  buy(car, stat, from) {
+    return this.spend('/api/buy', { op: opId(), car, stat, from });
+  }
+  // ремонт зон k (damage.js); цену назначает сервер
+  repair(k) {
+    return this.spend('/api/repair', { op: opId(), k });
+  }
+  async spend(path, body) {
     if (this.user?.stale) return { result: 'net' };
-    const body = { op: opId(), car, stat, from };
     for (let i = 0; i < 3; i++) {
-      const r = await call('/api/buy', body);
+      const r = await call(path, body);
       if (r.code === 200) return this.wallet(r.data), r.data;
       if (r.code && r.code < 500) break;
       await new Promise((f) => setTimeout(f, 600));

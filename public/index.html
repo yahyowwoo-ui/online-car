@@ -157,6 +157,7 @@
           <div><b id="carName"></b><span id="carSpec"></span></div>
           <button id="carNext" type="button" class="icon" aria-label="Мошини баъдӣ"><svg><use href="#i-right"/></svg></button></div>
         <div id="cars" class="cars"></div>
+        <div id="fixBox" hidden></div>
         <dl id="stats"></dl>
         <div class="field">Ранг <span id="paintName" class="val"></span><div id="paints" class="swatches"></div></div>
         <div class="field">Рақам
@@ -234,7 +235,8 @@
           <div class="seg" id="sideSeg"><button type="button" data-v="left">Чап</button><button type="button" data-v="right">Рост</button></div></div>
         <div class="field" id="sensRow">Ҳассосияти руль <b id="sensVal" class="val"></b><input id="sens" type="range" min="0.5" max="2" step="0.1"></div>
         <div class="field">Забон / Язык<div class="seg" id="langSeg"><button type="button" data-v="tg">Тоҷикӣ</button><button type="button" data-v="ru">Русский</button></div></div>
-        <div class="field">Графика<div class="seg" id="gfxSeg"><button type="button" data-v="auto">Худкор</button><button type="button" data-v="min">Камтарин</button><button type="button" data-v="low">Паст</button><button type="button" data-v="perf">Суръат</button><button type="button" data-v="mid">Миёна</button><button type="button" data-v="high">Баланд</button><button type="button" data-v="ultra">Ултра</button><button type="button" data-v="extreme">Экстрим</button></div></div>
+        <div class="field">Графика<div class="seg" id="gfxSeg"><button type="button" data-v="auto">Худкор</button><button type="button" data-v="min">Камтарин</button><button type="button" data-v="low">Паст</button><button type="button" data-v="mid">Миёна</button><button type="button" data-v="high">Баланд</button><button type="button" data-v="ultra">Ултра</button></div></div>
+        <div class="field">Абрҳои ҳаҷмдор<div class="seg" id="cloudSeg"><button type="button" data-v="auto">Худкор</button><button type="button" data-v="off">Хомӯш</button><button type="button" data-v="low">Паст</button><button type="button" data-v="medium">Миёна</button><button type="button" data-v="high">Баланд</button><button type="button" data-v="ultra">Хеле баланд</button></div></div>
         <div class="field">Сифати мошини ман<div class="seg" id="carqSeg"><button type="button" data-v="auto">Худкор</button><button type="button" data-v="low">Паст</button><button type="button" data-v="medium">Миёна</button><button type="button" data-v="high">Баланд</button><button type="button" data-v="ultra">Ултра</button></div></div>
         <div class="field">Кадр дар сония<div class="seg" id="fpsSeg"><button type="button" data-v="0">Ҳадди аксар</button><button type="button" data-v="60">60</button><button type="button" data-v="30">30</button></div></div>
         <div class="field">Хирагӣ<div class="seg" id="blurSeg"><button type="button" data-v="on">Фаъол</button><button type="button" data-v="off">Хомӯш</button></div></div>

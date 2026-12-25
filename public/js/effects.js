@@ -251,42 +251,65 @@ export class SpeedBlur {
 }
 
 // Мягкая тень под каждой машиной: машина «стоит» на дороге даже вдали, где живой тени нет. Один вызов отрисовки
+// Тень-подложка под машиной по форме кузова: мягкая по краю, плотная под серединой и под каждым колесом.
+// Лежит в плоскости дороги (с её уклоном); в прыжке расплывается и бледнеет. Всё считает шейдер, одна отрисовка на все машины.
 export class ContactShadows {
-  constructor(scene, max = 16) {
-    const c = document.createElement('canvas');
-    c.width = 64;
-    c.height = 128;
-    const g = c.getContext('2d'), l = g.createRadialGradient(32, 32, 2, 32, 32, 31);
-    l.addColorStop(0, 'rgba(0,0,0,.7)');
-    l.addColorStop(0.55, 'rgba(0,0,0,.35)');
-    l.addColorStop(1, 'rgba(0,0,0,0)');
-    g.setTransform(1, 0, 0, 2, 0, 0); // овал: длиннее вдоль машины
-    g.fillStyle = l;
-    g.fillRect(0, 0, 64, 64);
-    const geo = new THREE.PlaneGeometry(2.9, 5.6).rotateX(-Math.PI / 2);
-    this.mesh = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, color: 0x1a2140 }), max);
+  constructor(scene, max = 24) {
+    const geo = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
+    this.car = new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4).setUsage(THREE.DynamicDrawUsage); // полуширина колеи, база, высота над дорогой, подробность
+    geo.setAttribute('aCar', this.car);
+    const mat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, toneMapped: false,
+      uniforms: { uNight: { value: 0 } },
+      vertexShader: `attribute vec4 aCar; varying vec4 vC; varying vec2 vP; varying float vD;
+void main() { vC = aCar; float g = 1.0 + aCar.z * 0.45; vP = position.xz * vec2(1.75, 3.25) * g; vec4 p = modelViewMatrix * instanceMatrix * vec4(vP.x, 0.0, vP.y, 1.0); vD = -p.z; gl_Position = projectionMatrix * p; }`,
+      fragmentShader: `varying vec4 vC; varying vec2 vP; varying float vD; uniform float uNight;
+float body(vec2 p, vec2 h, float r) { vec2 q = abs(p) - h + r; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }
+void main() {
+  float lift = clamp(vC.z, 0.0, 3.0), soft = 0.34 + lift * 0.75;
+  // кузов чуть уже тени: свет заходит сбоку
+  float a = 1.0 - smoothstep(-soft, soft * 0.72, body(vP, vec2(vC.x + 0.08, vC.y * 0.5 + 0.72), 0.42));
+  a *= 0.62;
+  if (vC.w > 1.5) {
+    float core = 1.0 - smoothstep(0.0, 1.0, length(vP / vec2(vC.x * 0.95, vC.y * 0.5 + 0.5)));
+    a = max(a, 0.0) + 0.2 * core;
+    vec2 w = vec2(abs(vP.x) - vC.x, abs(vP.y) - vC.y * 0.5);
+    float tyre = 1.0 - smoothstep(0.55, 1.35, length(w / vec2(0.15, 0.30)));
+    a = max(a, 0.93 * tyre * (1.0 - smoothstep(0.0, 0.22, lift)));
+  }
+  a *= 1.0 / (1.0 + lift * 1.9);
+  gl_FragColor = vec4(vec3(0.012, 0.014, 0.022), clamp(a, 0.0, 0.94) * (1.0 - 0.25 * uNight) * (1.0 - smoothstep(130.0, 190.0, vD)));
+}`,
+    });
+    this.mesh = new THREE.InstancedMesh(geo, mat, max);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 1;
     this.mesh.count = 0;
     this.m = new THREE.Matrix4();
     this.q = new THREE.Quaternion();
-    this.up = new THREE.Vector3(0, 1, 0);
+    this.e = new THREE.Euler(0, 0, 0, 'YXZ');
     this.p = new THREE.Vector3();
     this.s = new THREE.Vector3(1, 1, 1);
+    this.detail = 2;
     scene.add(this.mesh);
   }
-  // list: [{ x, y, z, yaw }]
-  update(list) {
+  // list: [{ x, y — дорога под машиной, z, yaw, pitch, roll, lift — высота над дорогой, hubs — ступицы }]
+  update(list, night = 0) {
     let i = 0;
     for (const c of list) {
-      if (i >= this.mesh.instanceMatrix.count) break;
-      this.mesh.setMatrixAt(i++, this.m.compose(this.p.set(c.x, c.y + 0.04, c.z), this.q.setFromAxisAngle(this.up, c.yaw), this.s));
+      if (i >= this.car.count) break;
+      const h = c.hubs, w = h ? Math.abs(h[0][0]) : 0.78, L = h ? h[0][2] - h[2][2] : 2.7, mid = h ? (h[0][2] + h[2][2]) / 2 : 0, flat = (c.lift || 0) < 0.4 ? 1 : 0;
+      this.q.setFromEuler(this.e.set((c.pitch || 0) * flat, c.yaw, (c.roll || 0) * flat));
+      this.p.set(c.x + Math.sin(c.yaw) * mid, c.y + 0.035, c.z + Math.cos(c.yaw) * mid);
+      this.car.setXYZW(i, w, L, Math.max(0, c.lift || 0), this.detail);
+      this.mesh.setMatrixAt(i++, this.m.compose(this.p, this.q, this.s));
     }
     this.mesh.count = i;
+    this.mesh.material.uniforms.uNight.value = night;
     this.mesh.instanceMatrix.needsUpdate = true;
+    this.car.needsUpdate = true;
   }
 }
-
 // Конфетти на финише: падают перед камерой
 export class Confetti {
   constructor(camera, n = 70) {

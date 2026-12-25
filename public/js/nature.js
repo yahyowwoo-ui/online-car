@@ -2,6 +2,7 @@
 // Всё рисуется кодом при загрузке карты — чужих картинок и лишних скачиваний нет.
 import * as THREE from 'three';
 import { GAIN } from './tone.js';
+import { ATMO_GLSL } from './atmo.js';
 
 const web = typeof document !== 'undefined'; // на сервере и в проверках картинок нет
 
@@ -61,9 +62,35 @@ export function noiseTexture() {
 
 // ---------- время суток и погода: общие для всех материалов ----------
 // night 0…1 — светятся окна и витрины; wet 0…1 — мокрый асфальт отражает небо
-export const MOOD = { night: { value: 0 }, wet: { value: 0 }, sky: { value: new THREE.Color(0xa9dcf8) }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunCol: { value: new THREE.Color(1, 1, 1) },
+export const MOOD = { hour: { value: 12 }, rich: { value: 1 }, wind: { value: new THREE.Vector2() }, cover: { value: 0.4 }, shade: { value: 0 }, fogSun: { value: new THREE.Color() }, night: { value: 0 }, wet: { value: 0 }, sky: { value: new THREE.Color(0xa9dcf8) }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunCol: { value: new THREE.Color(1, 1, 1) },
   // что отражают машины на простой графике: верх неба, горизонт и земля — те же, что сейчас вокруг
   top: { value: new THREE.Color(0.25, 0.52, 0.9) }, low: { value: new THREE.Color(0.72, 0.84, 0.95) }, gnd: { value: new THREE.Color(0.13, 0.14, 0.15) } };
+// Где на небе облака: одна карта для самих облаков (clouds.js) и для их теней на земле.
+// Слои повёрнуты и искривлены друг другом, поэтому сетка шума не проступает.
+export const COVER_GLSL = `
+float coverAt(sampler2D n, vec2 p, float k) {
+  vec2 b = vec2(p.x * 0.8 - p.y * 0.6, p.x * 0.6 + p.y * 0.8), w = texture2D(n, b * 0.000094).ra - 0.5;
+  p += vec2(texture2D(n, b * 0.00013 + 0.21).a - 0.5, w.y) * 2600.0;
+  float v = texture2D(n, p * 0.0000615).a * 0.5 + texture2D(n, b * 0.00021 + 0.37).a * 0.32 + texture2D(n, p.yx * 0.00057 + 0.11).a * 0.18;
+  float e = mix(0.62, 0.32, k);
+  return smoothstep(e, e + 0.26, v);
+}`;
+// Дымка: к солнцу она тёплая и светлая, в стороне — цвета неба. Общая для земли, домов и деревьев
+const FOG_HEAD = 'uniform vec3 uFogSun, uFogDir;\n';
+const FOG = `#ifdef USE_FOG
+  {
+    vec3 fv = normalize((vec4(-vViewPosition, 0.0) * viewMatrix).xyz);
+    float fs = pow(max(dot(fv, uFogDir), 0.0), 5.0), fk = smoothstep(fogNear, fogFar, vFogDepth);
+    // сначала вдали теряется насыщенность, потом сам предмет
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(dot(gl_FragColor.rgb, vec3(0.3, 0.59, 0.11))), fk * 0.35);
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(fogColor, uFogSun, fs), fk);
+  }
+#endif`;
+export function airFog(s) {
+  s.uniforms.uFogSun = MOOD.fogSun;
+  s.uniforms.uFogDir = MOOD.sunDir;
+  s.fragmentShader = FOG_HEAD + s.fragmentShader.replace('#include <fog_fragment>', FOG);
+}
 const tmpC = new THREE.Color();
 export function setCarSky(u, ground) {
   if (!u) return MOOD.top.value.setRGB(0.5, 0.52, 0.55), MOOD.low.value.setRGB(0.16, 0.17, 0.19), MOOD.gnd.value.setRGB(0.05, 0.05, 0.055);
@@ -85,20 +112,23 @@ export function groundMaterial(sun) {
     s.uniforms.uSkyC = MOOD.sky;
     s.uniforms.uSunD = MOOD.sunDir;
     s.uniforms.uSunC = MOOD.sunCol;
+    for (const k of ['uHour', 'uRich', 'uWind', 'uCover', 'uShade']) s.uniforms[k] = MOOD[k[1].toLowerCase() + k.slice(2)];
+    airFog(s);
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float aKind;\nattribute vec2 aF;\nvarying vec2 vF;\nvarying float vKind;\nvarying vec3 vP;\nvarying vec3 vN;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvKind = aKind;\nvF = aF;\nvP = position;\nvN = normal;');
+      .replace('#include <common>', '#include <common>\nuniform sampler2D uN;\nuniform float uShade, uCover;\nuniform vec2 uWind;\nuniform vec3 uSunD;\nvarying float vShade;' + COVER_GLSL + '\nattribute float aKind;\nattribute vec2 aF;\nvarying vec2 vF;\nvarying float vKind;\nvarying vec3 vP;\nvarying vec3 vN;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvKind = aKind;\nvF = aF;\nvP = position;\nvN = normal;\nvShade = uShade > 0.01 ? uShade * coverAt(uN, position.xz + uSunD.xz / max(uSunD.y, 0.25) * 1900.0 + uWind, uCover) : 0.0;');
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>
 uniform sampler2D uN;
 uniform vec2 uSun;
-uniform float uNight, uWet;
+uniform float uNight, uWet, uHour, uRich;
 uniform vec3 uSkyC, uSunD, uSunC;
 vec3 glow = vec3(0.0);
 varying vec2 vF;
 varying float vKind;
 varying vec3 vP;
 varying vec3 vN;
+varying float vShade;
 // рельеф: сравниваем рисунок с соседней точкой в сторону солнца — выступы светлее, ямки темнее
 float relief(vec2 uv, float e, vec4 ch) { return dot(texture2D(uN, uv) - texture2D(uN, uv + uSun * e), ch); }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
@@ -110,11 +140,23 @@ float relief(vec2 uv, float e, vec4 ch) { return dot(texture2D(uN, uv) - texture
   if (k < 0.5) glow = c * smoothstep(1.02, 1.3, max(c.r, max(c.g, c.b))) * uNight * 0.8;
   if (k < 0.5) c *= 0.93 + 0.14 * texture2D(uN, vec2(g.x + g.y, vP.y) * 0.11).a;
   else if (k < 1.5) {
-    // асфальт: зерно, заплаты, трещины
+    // асфальт: зерно, камешки, заплаты, трещины, люки
     float grain = texture2D(uN, g * 0.42).r, patchy = texture2D(uN, g * 0.021).a, crack = texture2D(uN, g * 0.055 + 0.3).b;
     c *= mix(0.8 + 0.48 * grain, 1.06, far) * (0.9 + 0.34 * patchy);
     c *= 1.0 - 0.34 * smoothstep(0.8, 0.9, crack) * (1.0 - far);
     c += relief(g * 0.42, 0.004, vec4(1.0, 0.0, 0.0, 0.0)) * 0.10 * (1.0 - far);
+    if (far < 0.98 && c.r < 0.35) { // разметку не трогаем
+      float fd = 1.0 - far, stone = texture2D(uN, g * 1.9 + 0.17).r, h1, h2;
+      c *= 1.0 + (step(0.74, stone) * 0.32 - step(stone, 0.2) * 0.22) * (1.0 - smoothstep(6.0, 22.0, length(vViewPosition)));
+      // следы ремонта: прямоугольники свежего асфальта со швом по краю
+      vec2 pc = floor(g / 11.0); h1 = fract(sin(dot(pc, vec2(12.9898, 78.233))) * 43758.5453); h2 = fract(h1 * 57.31);
+      if (h1 > 0.74) { vec2 r = vec2(0.8 + 2.4 * h2, 0.6 + 1.5 * fract(h1 * 91.7)), e = abs(g - (pc + 0.5) * 11.0 + (vec2(h2, fract(h2 * 13.0)) - 0.5) * 5.0) - r; float m = max(e.x, e.y); c *= 1.0 - 0.24 * (1.0 - smoothstep(-0.02, 0.02, m)) * fd; c *= 1.0 - 0.4 * (1.0 - smoothstep(0.02, 0.06, abs(m))) * fd; }
+      // люк
+      pc = floor(g / 29.0); h1 = fract(sin(dot(pc, vec2(41.3, 17.7))) * 24371.7); h2 = fract(h1 * 73.1);
+      if (h1 > 0.45) { vec2 e = g - (pc + 0.5) * 29.0 + (vec2(h2, fract(h2 * 19.0)) - 0.5) * 20.0; float l = length(e); if (l < 0.5) { float rim = 1.0 - smoothstep(0.02, 0.035, abs(l - 0.36)), lid = 1.0 - smoothstep(0.33, 0.35, l), tr = step(0.5, fract(e.x * 9.0)) * 0.5 + step(0.5, fract(e.y * 9.0)) * 0.5; c = mix(c, vec3(0.055, 0.05, 0.047) * (0.8 + 0.6 * tr), lid * fd); c = mix(c, vec3(0.12), rim * fd); } }
+      // масляные пятна
+      c *= 1.0 - 0.3 * smoothstep(0.72, 0.84, texture2D(uN, g * 0.083 + 0.61).a) * fd;
+    }
     {
       // мягкий блик солнца на асфальте: ярче на гладких местах, на мокром — острый и сильный
       vec3 Vg = normalize(cameraPosition - vP), Hg = normalize(Vg + uSunD);
@@ -195,19 +237,56 @@ float relief(vec2 uv, float e, vec4 ch) { return dot(texture2D(uN, uv) - texture
     if (st < 2.5 || st > 4.5) fr = max(fr, (1.0 - smoothstep(0.02, 0.04 + fw.y, abs(w.y - 0.72) * sz.y)) * step(st, 5.5));
     vec3 T = vec3(-vN.z, 0.0, vN.x), V = normalize(vP - cameraPosition);
     if (dot(T.xz, vec2(dFdx(vP.x), dFdx(vP.z))) * dFdx(vF.x) < 0.0) T = -T;
-    // комната за стеклом: луч взгляда внутри коробки «окно × этаж × 4 м»
+    // комната за стеклом: луч взгляда внутри коробки «окно × этаж × 4 м». Вид комнаты постоянный для дома, этажа и окна
     vec3 rd = vec3(dot(V, T) / cell.x, V.y / cell.y, max(-dot(V, vN), 0.02) / 4.0);
     vec3 tt = vec3(((rd.x > 0.0 ? 1.0 : 0.0) - q.x) / (abs(rd.x) < 1e-4 ? 1e-4 : rd.x), ((rd.y > 0.0 ? 1.0 : 0.0) - q.y) / (abs(rd.y) < 1e-4 ? 1e-4 : rd.y), 1.0 / rd.z);
-    float th = min(tt.x, min(tt.y, tt.z));
-    vec3 hp = vec3(q, 0.0) + rd * th, room = mix(vec3(0.55, 0.48, 0.38), vec3(0.42, 0.5, 0.54), rn2);
-    if (th == tt.y) room = rd.y > 0.0 ? vec3(0.62) : vec3(0.3, 0.2, 0.13);
-    else if (th == tt.z) room *= 0.85 + 0.35 * step(0.55, fract(hp.x * 2.0 + rnd)) * step(hp.y, 0.42); // мебель у дальней стены
+    float th = min(tt.x, min(tt.y, tt.z)), rn3 = fract(rnd * 91.7), office = step(1.5, st) * step(st, 2.5) + step(3.5, st) * step(st, 4.5);
+    // обои и краска: жилые комнаты тёплые и разные, офисы светлые
+    vec3 paint = rn2 < 0.2 ? vec3(0.60, 0.50, 0.38) : rn2 < 0.4 ? vec3(0.44, 0.52, 0.55) : rn2 < 0.6 ? vec3(0.62, 0.56, 0.48) : rn2 < 0.8 ? vec3(0.50, 0.42, 0.40) : vec3(0.47, 0.54, 0.43);
+    vec3 hp = vec3(q, 0.0) + rd * th, room = mix(paint, vec3(0.62, 0.64, 0.64), office);
+    float bulb = 0.0, rich = near * (1.0 - soft) * uRich;
+    if (th == tt.y) {
+      if (rd.y > 0.0) {
+        // потолок: люстра дома, светящиеся панели в офисе
+        room = vec3(0.66);
+        vec2 l = office > 0.5 ? abs(fract(hp.xz * vec2(2.0, 2.0)) - 0.5) - vec2(0.32, 0.2) : vec2(length((hp.xz - vec2(0.5, 0.5)) * vec2(cell.x, 4.0)) - 0.24);
+        bulb = 1.0 - smoothstep(0.0, 0.05, max(l.x, l.y));
+      } else room = mix(mix(vec3(0.34, 0.22, 0.14), vec3(0.42, 0.12, 0.10), step(0.55, rn3) * step(abs(hp.x - 0.5), 0.32) * step(abs(hp.z - 0.5), 0.3)), vec3(0.3, 0.32, 0.34), office); // паркет и ковёр
+    } else if (rich > 0.01) {
+      if (th == tt.z) {
+        // задняя стена: картина, дверь или шкаф
+        vec2 p = (hp.xy - vec2(0.3 + 0.4 * rn3, 0.6)) * cell;
+        float pic = step(max(abs(p.x) - 0.42, abs(p.y) - 0.28), 0.0), door = step(abs((hp.x - 0.2) * cell.x), 0.42) * step(hp.y * cell.y, 2.05), shelf = step(0.62, hp.x) * step(hp.y * cell.y, 2.0);
+        room = mix(room, 0.35 + 0.4 * vec3(rn3, fract(rnd * 17.0), fract(rnd * 29.0)), pic * step(rn2, 0.6) * (1.0 - office));
+        room = mix(room, vec3(0.42, 0.30, 0.20), door * step(0.5, rn3));
+        room = mix(room, vec3(0.36, 0.25, 0.17) * (0.7 + 0.5 * step(0.12, fract(hp.y * 6.0))), shelf * step(rn3, 0.5));
+      } else room *= 0.9 + 0.1 * step(0.5, fract(hp.z * 3.0)); // боковая стена
+      // мебель посреди комнаты: отдельная плоскость ближе задней стены, поэтому она сдвигается иначе — видна глубина
+      float tm = (0.42 + 0.2 * rn3) / rd.z;
+      if (tm < th) {
+        vec2 m2 = (q + rd.xy * tm - vec2(0.5 + 0.25 * (rn2 - 0.5), 0.0)) * cell;
+        float sofa = step(abs(m2.x), 0.95) * step(m2.y, 0.45) + step(abs(m2.x), 0.95) * step(abs(m2.y - 0.6), 0.22) * step(0.12, fract(m2.x * 1.05 + 0.5)), table = step(abs(m2.x), 0.75) * step(abs(m2.y - 0.72), 0.035) + step(abs(abs(m2.x) - 0.68), 0.03) * step(m2.y, 0.72);
+        float leafy = step(length((m2 - vec2(0.9, 1.05)) * vec2(1.0, 0.7)), 0.34 + 0.06 * sin(atan(m2.y - 1.05, m2.x - 0.9) * 9.0)) + step(abs(m2.x - 0.9), 0.13) * step(m2.y, 0.55), screen = step(abs(abs(m2.x) - 0.38), 0.27) * step(abs(m2.y - 1.05), 0.17), stand = step(abs(m2.x + 1.05), 0.02) * step(m2.y, 1.5) + step(abs(m2.x + 1.05) - 0.05, 0.16 - (m2.y - 1.45) * 0.3) * step(abs(m2.y - 1.62), 0.15);
+        if (st < 5.5) {
+          float kind = office > 0.5 ? 1.0 : rn3 < 0.45 ? 0.0 : 2.0;
+          if (kind < 0.5 && sofa > 0.5) (room = mix(vec3(0.35, 0.2, 0.16), vec3(0.25, 0.32, 0.38), step(0.5, fract(rnd * 5.0))), hp.z = 0.5);
+          if (kind > 0.5 && table > 0.5) (room = office > 0.5 ? vec3(0.5, 0.48, 0.44) : vec3(0.4, 0.27, 0.17), hp.z = 0.5);
+          if (office > 0.5 && screen > 0.5) (room = vec3(0.16, 0.24, 0.34), bulb = 0.22 * uNight, hp.z = 0.45);
+          if (office < 0.5 && rn2 > 0.45 && leafy > 0.5) (room = m2.y < 0.55 ? vec3(0.45, 0.27, 0.18) : vec3(0.12, 0.24, 0.08), hp.z = 0.45);
+          if (office < 0.5 && rn2 < 0.45 && stand > 0.5) (room = m2.y > 1.45 ? vec3(0.8, 0.68, 0.45) : vec3(0.1), bulb = m2.y > 1.45 ? 0.6 * uNight : 0.0, hp.z = 0.45);
+        }
+      }
+    }
     room *= 1.0 - 0.62 * hp.z;
+    room += bulb * vec3(1.0, 0.93, 0.8) * (0.25 + 0.75 * uNight);
     if (st > 5.5) room = mix(room, vec3(0.9, 0.55, 0.25) * (0.4 + fract(rnd * 9.0)), step(0.35, fract(hp.y * 3.0)) * step(0.45, hp.z) * 0.6); // полки в магазине
     // шторы и жалюзи
     float cur = st > 5.5 || (st > 1.5 && st < 2.5) ? 0.0 : step(rn2, 0.62) * (1.0 - smoothstep(0.0, 0.05, min(w.x, 1.0 - w.x) - 0.12 - 0.22 * fract(rnd * 13.7)));
     vec3 cloth = mix(vec3(0.75, 0.7, 0.6), vec3(0.62, 0.36, 0.28), step(0.7, fract(rnd * 3.3))) * (0.75 + 0.25 * sin(w.x * 60.0));
-    float lit = st > 5.5 ? 0.85 : step(0.52, fract(rnd * 7.31)) * (0.5 + 0.5 * rnd);
+    if (office > 0.5 && rn3 > 0.72) cur = max(cur, step(1.0 - 0.7 * rn2, w.y) * step(0.3, fract(w.y * sz.y * 9.0))), cloth = vec3(0.72, 0.73, 0.72); // опущенные жалюзи
+    // кто дома: квартиры зажигаются вечером по одной и гаснут к ночи; в офисе свет целыми этажами; витрины горят до полуночи и чуть-чуть потом
+    float hh = uHour < 12.0 ? uHour + 24.0 : uHour, home = smoothstep(17.5, 20.5, hh) * (1.0 - 0.82 * smoothstep(22.3, 25.5, hh)) + 0.5 * smoothstep(29.0, 30.2, hh), work = 0.75 * (1.0 - 0.85 * smoothstep(19.0, 23.0, hh)), flr = fract(sin(id.y * 47.3 + floor(vF.x * 0.02) * 3.1) * 3571.7);
+    float lit = st > 5.5 ? 0.85 * (1.0 - 0.7 * smoothstep(24.0, 25.5, hh)) : office > 0.5 ? smoothstep(flr - 0.04, flr + 0.04, work) * (0.6 + 0.3 * rnd) : smoothstep(rn3 - 0.03, rn3 + 0.03, home * 0.72) * (0.45 + 0.55 * rnd);
     vec3 inside = mix(room, cloth, cur);
     float fres = 0.12 + 0.88 * pow(1.0 - max(-dot(V, vN), 0.0), 4.0), up = clamp(reflect(V, vN).y * 1.5 + 0.35, 0.0, 1.0);
     vec3 refl = mix(vec3(0.50, 0.56, 0.58), mix(uSkyC, vec3(0.22, 0.45, 0.75), 0.5), up) * (0.9 + 0.25 * texture2D(uN, vP.xz * 0.01 + vP.y * 0.013).a);
@@ -246,6 +325,8 @@ float relief(vec2 uv, float e, vec4 ch) { return dot(texture2D(uN, uv) - texture
     c *= 1.0 + relief(g * vec2(0.035, 0.06), 0.02, vec4(0.0, 0.0, 0.0, 1.0)) * (1.0 - far);
     c += smoothstep(0.93, 1.0, grain) * 0.22 * (1.0 - far);
   }
+  // тень облаков: та же карта, что у объёмных облаков (clouds.js → cover), сдвинутая по лучу солнца
+  c *= 1.0 - vShade;
   diffuseColor.rgb = c;
 }`).replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += glow;');
   };
@@ -455,7 +536,7 @@ export function leafMaterial(PAL, id, time, grove) {
   mat.onBeforeCompile = (s) => {
     s.uniforms.uT = time;
     s.uniforms.uCut = leafCut;
-    if (grove) s.uniforms.uGrove = grove;
+    if (grove) s.uniforms.uGrove = grove, airFog(s);
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nuniform float uT;\nattribute float aSway;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nfloat ph = position.x * 0.13 + position.z * 0.17;\ntransformed.x += sin(uT * 1.5 + ph) * aSway * 0.13;\ntransformed.z += cos(uT * 1.2 + ph * 1.3) * aSway * 0.09;' + (grove ? '\nif (distance(aRoot, uGrove.xy) < uGrove.z) transformed = vec3(aRoot.x, -900.0, aRoot.y);' : ''));
@@ -475,23 +556,34 @@ export function skyMaterial(PAL, sun, time, look = {}) {
     side: THREE.BackSide, depthWrite: false, fog: false,
     uniforms: {
       uN: { value: noiseTexture() }, uT: time, uTop: { value: c(PAL.skyTop) }, uMid: { value: c(PAL.skyMid) }, uLow: { value: c(PAL.skyLow) }, uCloud: { value: c(PAL.cloud) },
-      uSun: { value: sun.clone().normalize() }, uCover: { value: look.cover ?? 0.5 }, uWarm: { value: look.warm ?? 0 }, uStars: { value: 0 }, uGain: { value: GAIN.sky },
+      uSun: { value: sun.clone().normalize() }, uCover: { value: look.cover ?? 0.5 }, uWarm: { value: look.warm ?? 0 }, uStars: { value: 0 }, uAtm: { value: null }, uAtmK: { value: 0 }, uSunT: { value: sun.clone().normalize() }, uCl: { value: null }, uClK: { value: 0 }, uRes: { value: new THREE.Vector2(1, 1) }, uCity: { value: 0 }, uGain: { value: GAIN.sky },
     },
     vertexShader: 'varying vec3 vD;\nvoid main() { vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: `uniform sampler2D uN; uniform float uT, uCover, uWarm, uStars, uGain; uniform vec3 uTop, uMid, uLow, uCloud, uSun; varying vec3 vD;
+    fragmentShader: `uniform sampler2D uN; uniform float uT, uCover, uWarm, uStars, uGain; uniform vec3 uTop, uMid, uLow, uCloud, uSun, uSunT; uniform sampler2D uAtm, uCl; uniform float uAtmK, uClK, uCity; uniform vec2 uRes; varying vec3 vD;${ATMO_GLSL}
 void main() {
   vec3 d = normalize(vD);
   float h = max(d.y, 0.0), s = max(dot(d, uSun), 0.0);
   vec3 col = mix(mix(uLow, uMid, smoothstep(0.0, 0.2, h)), uTop, smoothstep(0.14, 0.72, h));
+  if (uAtmK > 0.001) {
+    vec3 at = atmoAt(uAtm, d, uSunT);
+    // городское зарево у горизонта ночью
+    at += vec3(1.0, 0.62, 0.32) * uCity * exp(-h * 9.0) * 0.055;
+    col = mix(col, at, uAtmK);
+    // диск солнца 0,5° (в игре чуть крупнее), у края темнее; сквозь толщу воздуха у горизонта он краснеет
+    float sd = dot(d, uSunT), low = smoothstep(-0.02, 0.35, uSunT.y);
+    vec3 tint = mix(vec3(1.0, 0.36, 0.10), vec3(1.0, 0.95, 0.86), low);
+    col += tint * (smoothstep(0.99990, 0.99996, sd) * 9.0 + pow(max(sd, 0.0), 900.0) * 0.9 + pow(max(sd, 0.0), 60.0) * 0.12) * smoothstep(-0.015, 0.01, uSunT.y);
+  } else
   col += (vec3(1.0, 0.86, 0.62) * pow(s, 9.0) * 0.22 + vec3(1.0, 0.94, 0.82) * pow(s, 90.0) * 0.6 + vec3(1.0) * smoothstep(0.9993, 0.9997, s));
   if (uStars > 0.01) {
     // звёзды и луна
     col = mix(col, col * 0.9, uStars);
     vec2 q = d.xz / (h + 0.35) * 34.0, id = floor(q);
     float r = fract(sin(dot(id, vec2(127.1, 311.7))) * 43758.5);
-    col += uStars * smoothstep(0.09, 0.0, length(fract(q) - 0.5 - (vec2(fract(r * 57.0), fract(r * 91.0)) - 0.5) * 0.7)) * step(0.86, r) * (0.35 + 0.65 * fract(r * 13.0)) * smoothstep(0.02, 0.2, h);
+    col += uStars * (1.0 - 0.6 * uCity) * smoothstep(0.09, 0.0, length(fract(q) - 0.5 - (vec2(fract(r * 57.0), fract(r * 91.0)) - 0.5) * 0.7)) * step(0.86, r) * (0.35 + 0.65 * fract(r * 13.0)) * smoothstep(0.02, 0.2, h);
     col += uStars * vec3(0.9, 0.94, 1.0) * smoothstep(0.99925, 0.99945, s);
   }
+  if (uClK > 0.5) { vec2 q = gl_FragCoord.xy / uRes, e = 0.75 / vec2(textureSize(uCl, 0)); vec4 v = (texture2D(uCl, q + e) + texture2D(uCl, q - e) + texture2D(uCl, q + vec2(e.x, -e.y)) + texture2D(uCl, q + vec2(-e.x, e.y))) * 0.25; col = col * (1.0 - v.a) + v.rgb; } else {
   // два слоя облаков плывут с разной скоростью; снизу и к солнцу они светлее
   vec2 p = d.xz / (h + 0.16);
   float a = texture2D(uN, p * 0.055 + uT * 0.0007).a * 0.62 + texture2D(uN, p * 0.15 - uT * 0.0011).a * 0.27 + texture2D(uN, p * 0.42 + 0.2).a * 0.11;
@@ -500,6 +592,7 @@ void main() {
   float lit = clamp(0.62 + (a - b) * 3.2, 0.0, 1.0);
   vec3 cl = mix(uCloud * vec3(0.6, 0.66, 0.76), uCloud * vec3(1.04, 1.02, 0.99), lit) + vec3(1.0, 0.8, 0.5) * pow(s, 6.0) * (0.12 + uWarm * 0.3);
   col = mix(col, cl, m * 0.93);
+  }
   // ACES приглушает и сдвигает синий к бирюзе — заранее возвращаем небу глубину
   float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
   col = max(mix(vec3(lum), col, 1.3) * vec3(1.0, 0.93, 1.0), 0.0);

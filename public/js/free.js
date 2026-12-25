@@ -2,6 +2,7 @@
 import { tr } from './lang.js';
 import * as THREE from 'three';
 import { MOOD } from './nature.js';
+import { Atmosphere, sunAt } from './atmo.js';
 import { SIZE } from './open.js';
 import { fmtTime } from './hud.js';
 
@@ -97,7 +98,7 @@ export class Free {
     this.api = api;
     this.on = false;
     this.sun = new THREE.Vector3(0, 1, 0);
-    this.light = { sun: new THREE.Color(), sky: new THREE.Color(), ground: new THREE.Color(), fog: new THREE.Color(), power: 1, hemi: 1 };
+    this.light = { sun: new THREE.Color(), sky: new THREE.Color(), ground: new THREE.Color(), fog: new THREE.Color(), fogSun: new THREE.Color(), power: 1, hemi: 1 };
     try {
       this.save = JSON.parse(localStorage.getItem('nr_free')) || {};
     } catch {
@@ -225,16 +226,37 @@ export class Free {
     const night = (this.night = mixN(a[10], b[10], t));
     MOOD.night.value = Math.max(night, grey * 0.35);
     MOOD.wet.value = this.wet;
-    // солнце идёт по небу, ночью светит луна; у самого горизонта свет слабый — смены не видно
-    const day = h > 5.6 && h < 20, f = day ? (h - 5.6) / 14.4 : (((h - 20 + 24) % 24) / 9.6), el = Math.sin(f * Math.PI) * (day ? 0.98 : 0.85) + 0.07, az = 2.4 + f * 2.6;
-    L.power *= step(0, 0.12, Math.min(f, 1 - f));
-    this.sun.set(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az)).normalize();
+    // настоящий путь солнца над Душанбе; после заката его сменяет луна с другой стороны неба
+    this.air ??= new Atmosphere();
+    this.sunT ??= new THREE.Vector3();
+    sunAt(this.sunT, h);
+    const up = this.sunT.y > -0.035;
+    if (up) this.sun.copy(this.sunT);
+    else sunAt(this.sun, h, 11.4), (this.sun.y = Math.max(0.28, this.sun.y));
+    this.sun.y = Math.max(0.07, this.sun.y);
+    this.sun.normalize();
+    L.power = mixN(a[6], b[6], t) * (1 - grey * 0.75) * (up ? step(-0.03, 0.1, this.sunT.y) : step(0.035, 0.16, -this.sunT.y));
+    this.air.update(this.sunT.y, 1.1 + cloud * 0.8 + rain * 1.4 + fog * 2);
     const u = this.world.skyMesh.material.uniforms, dull = night > 0.6 ? 0x141a28 : 0x9aa6b2;
     for (const [n, i] of [['uTop', 1], ['uMid', 2], ['uLow', 3], ['uCloud', 4]]) blend(u[n].value, a[i], b[i], t).lerp(cA.setHex(dull), grey * 0.8);
     u.uSun.value.copy(this.sun);
     u.uCover.value = mixN(mixN(0.36, 0.86, cloud), 1, Math.max(rain, fog * 0.7));
     u.uStars.value = night * (1 - grey) * (1 - Math.min(1, fog * 1.5));
     u.uWarm.value = h > 17 && h < 20 ? 1 : 0;
+    // пока солнце над горизонтом, цвет неба даёт расчёт рассеяния; ночью — палитра с луной и звёздами
+    const day2 = this.air.ready ? step(-0.2, -0.02, this.sunT.y) : 0, K = day2 * (1 - grey * 0.75) * (1 - fog * 0.8), A = this.air;
+    u.uAtm.value = A.tex;
+    u.uAtmK.value = K;
+    u.uSunT.value.copy(this.sunT);
+    u.uCity.value = night * (this.track?.def?.city ? 1 : 0.4) * (1 - fog);
+    if (K > 0) u.uTop.value.lerp(A.at(cA, 0.5, 0.9), K), u.uMid.value.lerp(A.at(cA, 0.5, 0.3), K), u.uLow.value.lerp(A.at(cA, 0.55, 0.012), K);
+    if (fog > 0.01) u.uTop.value.lerp(cA.setHex(0xaab8c4).multiplyScalar(mixN(1, 0.05, night)), fog * 0.6);
+    L.fogSun.copy(u.uLow.value).lerp(A.at(cA, 0.04, 0.012), K * 0.85);
+    MOOD.hour.value = h;
+    MOOD.cover.value = mixN(mixN(0.3, 0.68, cloud), 1, Math.min(1, rain * 1.5));
+    MOOD.wind.value.set(((now % 86400000) / 1000) * 7, ((now % 86400000) / 1000) * 3.2);
+    MOOD.shade.value = this.shadeOn === false ? 0 : 0.42 * step(0.05, 0.3, this.sunT.y) * (1 - rain * 0.8) * (1 - fog);
+    this.dark = grey;
     L.fog.copy(u.uLow.value).lerp(u.uMid.value, 0.35);
     MOOD.sky.value.copy(u.uLow.value).lerp(u.uMid.value, 0.5);
     const w = this.world.water.material.uniforms;
@@ -248,7 +270,7 @@ export class Free {
     // дальность: в дождь видно хуже
     L.near = mixN(mixN(330, 140, rain), 6, fog);
     L.far = mixN(mixN(1900, 1100, rain), mixN(520, 240, fog), Math.min(1, fog * 1.4));
-    if (fog > 0.01) L.fog.lerp(cA.setHex(0xc9d0d4).multiplyScalar(mixN(1, 0.09, night)), fog * 0.8), u.uLow.value.lerp(cA, fog * 0.9), u.uMid.value.lerp(cA, fog * 0.7);
+    if (fog > 0.01) L.fogSun.lerp(cB.setHex(0xd6d2c8).multiplyScalar(mixN(1, 0.09, night)), fog * 0.8), L.fog.lerp(cA.setHex(0xc9d0d4).multiplyScalar(mixN(1, 0.09, night)), fog * 0.8), u.uLow.value.lerp(cA, fog * 0.9), u.uMid.value.lerp(cA, fog * 0.7);
     return L;
   }
 

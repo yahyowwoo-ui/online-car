@@ -94,7 +94,7 @@ function getStatic(file, done) {
 const server = http.createServer((req, res) => {
   // аккаунты: чтение и запись прогресса (account.js)
   const apiPath = String(req.url).split('?')[0];
-  if (/^\/api\/(account|guest|google|logout|import|save|earn|buy)$/.test(apiPath)) return account.api(req, res, apiPath);
+  if (/^\/api\/(account|guest|google|logout|import|save|earn|buy|repair)$/.test(apiPath)) return account.api(req, res, apiPath);
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.writeHead(405);
     return res.end();
@@ -707,6 +707,7 @@ function handle(p, m) {
       if (room.phase === 'free' && Array.isArray(m.w) && m.w.length === 4 && m.w.every((v) => isNum(v, 1e4))) p.state.w = m.w; // вышел из машины: где она стоит
       if (room.phase === 'free' && p.user) account.moved(p.user, m.p);
       if (Number.isInteger(m.d) && m.d > 0 && m.d < 1024) p.state.d = m.d; // какие детали отлетели
+      if (Number.isInteger(m.k) && m.k > 0 && m.k <= 0xffffff) p.state.k = m.k; // вмятины: 8 зон по 3 бита
       if (isNum(m.m, 1.01) && m.m > 0) p.state.m = Math.round(m.m * 100) / 100;
       if (counted && p.run >= lapsOf(room) * trackOf(room).N) finish(p);
       break;

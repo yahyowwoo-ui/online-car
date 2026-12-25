@@ -1,7 +1,7 @@
 // Деревья рядом с игроком: настоящий ствол с ветвями и крона из веточек. Дальше их сменяют картинки (nature.js → Leaves).
 // Каждая порода — одна сетка на все деревья (InstancedMesh), поэтому роща стоит нескольких вызовов отрисовки.
 import * as THREE from 'three';
-import { leafCut, MOOD } from './nature.js';
+import { leafCut, MOOD, airFog } from './nature.js';
 
 const rng = (s) => () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 // где кончаются объёмные и начинаются картинки: центр (x, z) и радиус — общее число для обоих шейдеров
@@ -137,6 +137,7 @@ export class Grove {
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * uSunC * 0.075;')
         .replace('uniform float uCut;', 'uniform float uCut;\nuniform vec3 uSunC;'); // свет сквозь листья: тень кроны не чёрная
       s.uniforms.uSunC = MOOD.sunCol;
+      airFog(s);
     };
     this.depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: this.map, alphaTest: 0.36, side: THREE.DoubleSide });
     for (const k in KINDS) {

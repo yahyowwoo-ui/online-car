@@ -7,6 +7,7 @@ import { drawTower, PLAZA } from './city.js';
 import { parkedCar } from './car.js';
 import { SIZE, SEA, CHUNK, CELL, GRID, noise, seeded } from './open.js';
 import { Grove, groveAt } from './grove.js';
+import { Props } from './props.js';
 import { drawSights, peaksGeometry, PEAK_K, COVER, SIGHTS } from './dushanbe.js';
 
 const NEAR = 430, SECTOR = 500, SECTOR_R = 1500;
@@ -16,8 +17,16 @@ const BOX = [0xc23b2e, 0x2a6cb0, 0x2f8f5b, 0xe39a1f, 0x7d8790, 0xe6e2d8];
 const HOUSE = ['wallA', 'wallB', 'wallC', 'wallD'];
 const mix = (a, b, k) => a + (b - a) * k;
 
+const ONE = new THREE.Matrix4();
+function farBatch(mat) {
+  const b = new THREE.BatchedMesh(1200, 620000, 0, mat);
+  b.frustumCulled = false; // отсекает каждый квартал сама
+  b.sortObjects = false;
+  b.matrixAutoUpdate = false;
+  return b;
+}
 export class OpenWorld {
-  constructor(track, scene, sunDir) {
+  constructor(track, scene, sunDir, many) {
     this.track = track;
     this.sunDir = sunDir;
     this.group = new THREE.Group();
@@ -26,7 +35,7 @@ export class OpenWorld {
     this.t = 0;
     this.mat = groundMaterial(sunDir);
     this.leaf = leafMaterial(PAL, 'bay', this.time, track.def.city && groveAt);
-    if (track.def.city && typeof document !== 'undefined') this.grove = new Grove(track.trees, this.time), this.group.add(this.grove.group);
+    if (track.def.city && typeof document !== 'undefined') this.grove = new Grove(track.trees, this.time), this.group.add(this.grove.group), (this.props = new Props(track)), this.group.add(this.props.group), many && this.group.add((this.batch = farBatch(this.mat))); // общая сетка — ещё один шейдер; где он собирается не параллельно, вход дороже выигрыша
     this.high = true;
     this.reach = 1; // дальность: на слабых устройствах меньше
     this.chunks = new Map(); // ближние участки
@@ -144,7 +153,7 @@ export class OpenWorld {
   clean(x, z) {
     const near = NEAR * this.reach;
     for (const [k, c] of this.chunks) if (Math.hypot(c.x - x, c.z - z) > near + 170) this.drop(c.g), this.chunks.delete(k), (this.dirty = true);
-    for (const [k, c] of this.sectors) if (Math.hypot(c.x - x, c.z - z) > SECTOR_R * this.reach + 500) this.drop(c.g), this.sectors.delete(k);
+    for (const [k, c] of this.sectors) if (Math.hypot(c.x - x, c.z - z) > SECTOR_R * this.reach + 500) this.drop(c.g), c.lite?.free?.(), this.sectors.delete(k);
   }
   // вход в мир: ближнее строим сразу
   load(x, z, vx, vz, n) {
@@ -750,7 +759,8 @@ void main(){
   *addSector(id, s) {
     const b = new Builder(), L = new Leaves(), grp = new THREE.Group();
     const city = this.track.def.city, lite = city && s.b.length ? yield* this.houses(s.b, true) : null;
-    if (lite) grp.add(lite);
+    let shown = lite;
+    if (lite) (shown = this.batch && this.intoBatch(lite)) || (grp.add((shown = lite)));
     else for (const h of s.b) { this.building(b, h); yield; }
     for (const t of s.t) {
       if (t.kind === 'bush') { const q = 1.4 + (t.h % 1.7); L.add('bush', t.x, t.y - 0.2, t.z, q * 1.7, q * 1.15, 2, t.q, t.sh); continue; }
@@ -769,7 +779,24 @@ void main(){
       grp.add(m);
     }
     this.group.add(grp);
-    this.sectors.set(id, { g: grp, x: s.x, z: s.z, lite, full: null });
+    this.sectors.set(id, { g: grp, x: s.x, z: s.z, lite: shown, full: null });
+  }
+  // Дальние дома лежат в одной общей сетке: вместо сотен вызовов отрисовки — один, невидимые кварталы отсекаются внутри неё
+  intoBatch(lite) {
+    const B = this.batch, ids = [];
+    for (let round = 0; round < 2; round++) {
+      try {
+        for (const m of lite.children.slice(ids.length)) { const g = B.addGeometry(m.geometry), i = B.addInstance(g); B.setMatrixAt(i, ONE); ids.push([g, i]); }
+        break;
+      } catch {
+        // место кончилось: сдвигаем живые кварталы к началу; не помогло — остаётся обычная сетка
+        if (round || !B.optimize) { for (const [g] of ids) B.deleteGeometry(g); return null; }
+        B.optimize();
+      }
+    }
+    for (const m of lite.children) m.geometry.dispose();
+    let on = true;
+    return { get visible() { return on; }, set visible(v) { if (v !== on) { on = v; for (const [, i] of ids) B.setVisibleAt(i, v); } }, free() { for (const [g] of ids) B.deleteGeometry(g); } };
   }
   *houses(list, lite) {
     const g = new THREE.Group();
@@ -873,7 +900,8 @@ void main(){
     if (x === undefined) return;
     this.tick = (this.tick || 0) + 1;
     this.stream(x, z, vx, vz);
-    this.grove?.update(x, z, (this.high ? 72 : 45) * Math.min(1, this.reach));
+    this.grove?.update(x, z, this.veg || 60);
+    this.props?.update(x, z, (this.veg || 60) * 1.1);
     this.skyMesh.position.set(x, 0, z);
     if (this.peakMesh && this.eye) this.peakMesh.position.set(this.eye.x * (1 - 1 / PEAK_K), this.eye.y * (1 - 1 / PEAK_K), this.eye.z * (1 - 1 / PEAK_K));
     this.lampMat.opacity = MOOD.night.value;
@@ -909,13 +937,16 @@ void main(){
     for (const m of mats) m.dispose();
     this.leafShadow?.dispose();
     this.grove?.dispose();
+    this.props?.dispose();
+    this.batch?.dispose();
     MOOD.night.value = MOOD.wet.value = 0;
   }
   sky() {
     const m = new THREE.Mesh(new THREE.SphereGeometry(2700, 32, 18), skyMaterial(PAL, this.sunDir, this.time, { cover: 0.42 }));
     m.renderOrder = -10;
     m.frustumCulled = false;
-    if (this.skyMesh) for (const k in m.material.uniforms) if (k !== 'uN') { const v = this.skyMesh.material.uniforms[k].value; m.material.uniforms[k].value = v?.clone ? v.clone() : v; } // для отражений — небо такое же, как сейчас
+    if (this.skyMesh) for (const k in m.material.uniforms) if (!['uN', 'uAtm', 'uCl'].includes(k)) { const v = this.skyMesh.material.uniforms[k].value; m.material.uniforms[k].value = v?.clone ? v.clone() : v; } // для отражений — небо такое же, как сейчас
+    if (this.skyMesh) (m.material.uniforms.uAtm.value = this.skyMesh.material.uniforms.uAtm.value), (m.material.uniforms.uClK.value = 0); // объёмные облака привязаны к экрану — в отражениях обычные
     return m;
   }
 }

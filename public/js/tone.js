@@ -25,6 +25,7 @@ export class Eye {
   constructor() {
     this.v = GOAL.day;
     this.fog = new THREE.Color();
+    this.fogSun = null; // цвет дымки в сторону солнца
     this.c = new THREE.Color();
   }
   update(renderer, scene, dt, goal) {
@@ -32,6 +33,7 @@ export class Eye {
     if (Math.abs(goal - this.v) < 0.002) this.v = goal;
     renderer.toneMappingExposure = this.v;
     aces(scene.fog.color, this.c.copy(this.fog).multiplyScalar(GAIN.sky), this.v);
+    if (this.out) aces(this.out, this.c.copy(this.fogSun || this.fog).multiplyScalar(GAIN.sky), this.v);
   }
   snap(goal) {
     this.v = goal;

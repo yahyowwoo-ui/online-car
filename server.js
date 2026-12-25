@@ -114,7 +114,7 @@ const server = http.createServer((req, res) => {
       uptimeMin: Math.round(process.uptime() / 60),
       players: [...players.values()].filter((p) => p.joined).length,
       rooms: rooms.size,
-      accounts: { database: account.on, google: account.google, waiting: account.waiting() },
+      accounts: { database: account.on, google: account.google, keys: account.keys, waiting: account.waiting() },
       selfPing: SELF_URL ? { lastOkMinAgo: lastSelfPing ? Math.round((Date.now() - lastSelfPing) / 60000) : null } : 'off',
     }));
   }

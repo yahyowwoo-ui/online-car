@@ -4,10 +4,20 @@
 // Без ключей игра работает как раньше: прогресс в браузере.
 const crypto = require('crypto');
 
-const URL_ = (process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
-const KEY = (process.env.SUPABASE_SECRET_KEY || '').trim();
-const GOOGLE = (process.env.GOOGLE_CLIENT_ID || '').trim();
-const on = /^https?:\/\/[^\s/]+$/.test(URL_) && KEY.length > 20;
+// значение часто копируют с кавычками, пробелами или хвостом /rest/v1/ — это не ошибка
+const env = (k) => (process.env[k] || '').trim().replace(/^(["'])(.*)\1$/, '$2').trim();
+const URL_ = (/^https?:\/\/[^\s/?#]+/.exec(env('SUPABASE_URL')) || [''])[0];
+const KEY = env('SUPABASE_SECRET_KEY');
+const GOOGLE = env('GOOGLE_CLIENT_ID');
+// у ключа старого образца роль записана внутри: публичный (anon) не подойдёт
+const roleOf = (k) => { try { return JSON.parse(Buffer.from(k.split('.')[1], 'base64url')).role; } catch { return null; } };
+// что именно не так с ключами: в /api/status видно только это слово, само значение — никогда
+const keys = {
+  url: !env('SUPABASE_URL') ? 'missing' : URL_ ? 'ok' : 'bad',
+  secret: !KEY ? 'missing' : KEY.startsWith('sb_publishable_') || roleOf(KEY) === 'anon' ? 'public' : KEY.length > 20 && !/\s/.test(KEY) ? 'ok' : 'bad',
+  google: !GOOGLE ? 'missing' : /\.apps\.googleusercontent\.com$/.test(GOOGLE) ? 'ok' : 'bad',
+};
+const on = keys.url === 'ok' && keys.secret === 'ok';
 
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const rnd = () => crypto.randomBytes(32).toString('base64url');
@@ -312,5 +322,5 @@ module.exports = function account({ push, cleanName, cleanLook, cleanTune, versi
     }
   }
 
-  return { on, google: !!GOOGLE, api, userOf, raceReward, savePlace, moved, waiting: () => queue.length };
+  return { on, google: !!GOOGLE, keys, api, userOf, raceReward, savePlace, moved, waiting: () => queue.length };
 };

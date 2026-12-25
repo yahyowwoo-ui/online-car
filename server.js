@@ -92,6 +92,9 @@ function getStatic(file, done) {
 }
 
 const server = http.createServer((req, res) => {
+  // аккаунты: чтение и запись прогресса (account.js)
+  const apiPath = String(req.url).split('?')[0];
+  if (/^\/api\/(account|guest|google|logout|import|save|earn|buy)$/.test(apiPath)) return account.api(req, res, apiPath);
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.writeHead(405);
     return res.end();
@@ -111,6 +114,7 @@ const server = http.createServer((req, res) => {
       uptimeMin: Math.round(process.uptime() / 60),
       players: [...players.values()].filter((p) => p.joined).length,
       rooms: rooms.size,
+      accounts: { database: account.on, google: account.google, waiting: account.waiting() },
       selfPing: SELF_URL ? { lastOkMinAgo: lastSelfPing ? Math.round((Date.now() - lastSelfPing) / 60000) : null } : 'off',
     }));
   }
@@ -127,6 +131,13 @@ const server = http.createServer((req, res) => {
     const list = ips.map((x) => x.ip);
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     return res.end(JSON.stringify({ ips: list, port: PORT, public: PUBLIC_URL }));
+  }
+  if (urlPath === '/sw.js') {
+    // версия кэша — отпечаток самих файлов: поменялся любой из главных — кэш новый
+    return buildTag().then((tag) => {
+      res.writeHead(200, { 'Content-Type': MIME['.js'], 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
+      res.end(fs.readFileSync(path.join(PUBLIC_DIR, 'sw.js'), 'utf8').replace('__VERSION__', tag));
+    });
   }
   const file = resolveFile(urlPath);
   if (!file) {
@@ -146,7 +157,7 @@ const server = http.createServer((req, res) => {
     }
     const gz = f.gz && /\bgzip\b/.test(req.headers['accept-encoding'] || '');
     if (gz) head['Content-Encoding'] = 'gzip';
-    if (f.type === MIME['.glb']) head['X-Raw-Length'] = f.raw.length; // браузеру — честный процент загрузки
+    if (f.type === MIME['.glb'] || urlPath === '/dist/game.js' || urlPath === '/maps/dushanbe.json') head['X-Raw-Length'] = f.raw.length; // браузеру — честный процент загрузки
     head['Content-Length'] = (gz ? f.gz : f.raw).length;
     res.writeHead(200, head);
     res.end(req.method === 'HEAD' ? undefined : gz ? f.gz : f.raw);
@@ -167,6 +178,17 @@ Promise.all([import('./public/js/bots.js'), import('./public/js/track.js'), impo
     Bots = b;
   })
   .catch((e) => console.error('Боты отключены:', e.message));
+
+let tagWait = null;
+function buildTag() {
+  return (tagWait ??= Promise.all(['index.html', 'style.css', 'dist/game.js', 'maps/dushanbe.json', 'models/coupe.glb', 'sw.js'].map((f) => fs.promises.readFile(path.join(PUBLIC_DIR, f)))).then((b) => { const h = crypto.createHash('sha1'); for (const x of b) h.update(x); return VERSION + '-' + h.digest('hex').slice(0, 10); }));
+}
+
+// сообщить всем устройствам игрока (например, новый баланс)
+const pushUser = (user, msg) => {
+  for (const p of players.values()) if (p.user === user) send(p, msg);
+};
+const account = require('./account.js')({ push: pushUser, cleanName: (v) => cleanName(v), cleanLook: (v) => cleanLook(v), cleanTune: (v) => cleanTune(v), version: VERSION });
 
 const wss = new WebSocketServer({ server, maxPayload: 4096 });
 const players = new Map();
@@ -313,6 +335,7 @@ function drop(p) {
   const room = p.room;
   if (!p.joined || !room) return;
   p.joined = false;
+  if (p.user && room.phase === 'free') account.savePlace(p.user, room.map, p.state);
   room.players.delete(p);
   if (room.field) room.field.remove(p.id);
   if (room.players.size === 0) {
@@ -545,6 +568,7 @@ function endRace(room) {
     .filter((p) => p.racing)
     .sort((a, b) => (a.place || 99) - (b.place || 99))
     .map((p) => ({ id: p.id, name: p.name, color: p.color, place: p.place || null, time: p.time }));
+  for (const p of racers(room)) if (p.user && p.racing) account.raceReward(p.user, room.code, room.raceSeq, room.map, p.place, p.time); // приз начисляет сервер
   broadcast(room, (room.lastEnd = { type: 'results', list }));
   broadcast(room, lobbyInfo(room));
   scheduleReset(room);
@@ -618,11 +642,13 @@ function handle(p, m) {
       p.model = typeof m.model === 'string' && /^[a-z0-9-]{1,24}$/.test(m.model) ? m.model : 'sport';
       p.look = cleanLook(m.look);
       p.role = ROLES.includes(m.role) ? m.role : 'race';
+      p.user = account.userOf(m.acc);
       p.joined = true;
       p.token = crypto.randomBytes(16).toString('hex'); // по нему игрок вернётся после обрыва связи
       p.room = r;
       r.players.add(p);
       send(p, { type: 'welcome', id: p.id, serverTime: Date.now(), laps: lapsOf(r), room: r.code, map: r.map, pass: r.pass, token: p.token });
+      if (account.on && m.acc && !p.user) send(p, { type: 'acc' }); // пропуск устарел (сервер перезапускался) — попросим новый
       broadcast(r, lobbyInfo(r));
       break;
     }
@@ -677,6 +703,7 @@ function handle(p, m) {
       if (p.state && p.state.t && ts <= p.state.t) ts = p.state.t + 1;
       p.state = { t: ts, p: m.p, r: m.r, s: m.s, prog: counted ? progOf(p) : m.prog, n: m.n ? 1 : 0, b: m.b ? 1 : 0 };
       if (room.phase === 'free' && Array.isArray(m.w) && m.w.length === 4 && m.w.every((v) => isNum(v, 1e4))) p.state.w = m.w; // вышел из машины: где она стоит
+      if (room.phase === 'free' && p.user) account.moved(p.user, m.p);
       if (Number.isInteger(m.d) && m.d > 0 && m.d < 1024) p.state.d = m.d; // какие детали отлетели
       if (isNum(m.m, 1.01) && m.m > 0) p.state.m = Math.round(m.m * 100) / 100;
       if (counted && p.run >= lapsOf(room) * trackOf(room).N) finish(p);
@@ -690,6 +717,9 @@ function handle(p, m) {
     }
     case 'start': // хозяин начинает заезд, не дожидаясь остальных
       if (p.joined && room.phase === 'lobby' && hostOf(room) === p) begin(room);
+      break;
+    case 'acc':
+      if (p.joined && !p.user) p.user = account.userOf(m.ticket);
       break;
     case 'vote':
       if (!p.joined || room.phase !== 'vote' || room.picked || !MAPS.includes(m.value) || p.vote === m.value) return;
@@ -880,6 +910,11 @@ setInterval(() => {
     p.ws.ping();
   }
 }, 10000);
+
+// последнее место в открытом мире — раз в минуту, чтобы не пропало при перезапуске
+setInterval(() => {
+  for (const p of players.values()) if (p.joined && p.user && !p.away && p.room.phase === 'free') account.savePlace(p.user, p.room.map, p.state);
+}, 60000);
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`\n  TOJIKISTON RP запущен!\n`);

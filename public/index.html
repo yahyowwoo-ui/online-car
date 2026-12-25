@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <link rel="apple-touch-icon" href="/icons/192.png">
   <meta name="theme-color" content="#101b34">
   <!-- iPhone/Android: с экрана «Домой» игра открывается во весь экран, как приложение -->
   <link rel="manifest" href="/manifest.json">
@@ -11,7 +12,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="TOJIKISTON RP">
   <title>TOJIKISTON RP</title>
-  <link rel="icon" href="data:,">
+  <link rel="icon" type="image/png" href="/icons/192.png">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -107,6 +108,8 @@
       <div class="two">
         <button id="friendsBtn" type="button" class="tile"><svg><use href="#i-users"/></svg><span><b>Бозӣ бо дӯстон</b><small>Утоқ бо ID ва рамз</small></span></button>
         <button id="garageBtn" type="button" class="tile"><svg><use href="#i-car"/></svg><span><b>Гараж</b><small id="garageCar"></small></span></button>
+        <button id="profileBtn" type="button" class="tile wide" hidden><svg><use href="#i-users"/></svg><span><b>Профил</b><small id="profileSub"></small></span></button>
+        <button id="updBtn" type="button" class="main" hidden>Навсозӣ тайёр: нав кардан</button>
         <button id="offlineBtn" type="button"><svg><use href="#i-bolt"/></svg>Бе интернет</button>
         <button id="homeSet" type="button"><svg><use href="#i-gear"/></svg>Танзимот</button>
       </div>
@@ -171,6 +174,17 @@
       </div>
       <footer><button type="button" class="main back">Тайёр</button></footer>
     </section>
+    <section class="screen card" data-screen="profile" hidden>
+      <header><button type="button" class="icon back" aria-label="Ба қафо"><svg><use href="#i-left"/></svg></button><h2>Профил</h2><span id="pfCoins" class="val"></span></header>
+      <div class="body">
+        <p id="pfWho"></p>
+        <div id="pfStats" hidden><b id="pfLevel"></b><i class="bar"><u id="pfBar"></u></i><span id="pfStars"></span></div>
+        <p id="pfHint" class="hint"></p>
+        <div id="pfGoogleBox" class="field" hidden><span id="pfGoogleText"></span><div id="pfGoogle"></div></div>
+        <p id="pfErr" class="err" role="status"></p>
+      </div>
+      <footer><button id="pfGuest" type="button" class="main">Чун меҳмон бозӣ кардан</button><button id="pfGo" type="button" class="main" hidden>Давом додани бозӣ</button><button id="pfOut" type="button" hidden>Аз аккаунт баромадан</button></footer>
+    </section>
     <p id="menuErr" role="alert">Боркунӣ…</p>
   </div>
 
@@ -231,38 +245,166 @@
   <div id="lost" class="overlay dim hidden"><div class="card"><h2>Алоқа гум шуд</h2>
     <p>Интернет канда шуд ё сервер аз нав оғоз шуд.</p><button id="lostBtn" type="button" class="main"><svg><use href="#i-reset"/></svg>Аз нав пайваст шудан</button></div></div>
 
+  <div id="glNote" class="hidden" role="status"><span></span><button id="glSafe" type="button" class="main" hidden>Режими сабук</button></div>
   <div id="rotate"><svg viewBox="0 0 64 64"><rect x="20" y="6" width="24" height="42" rx="5" fill="none" stroke="currentColor" stroke-width="5"/><path d="M8 40c2 10 10 17 21 18l-4-6m4 6-7 3" fill="none" stroke="#ffc61a" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>Телефонро гардон</div>
 
-  <div id="bootErr" class="overlay dim hidden"><div class="card"><h2>Бозӣ оғоз нашуд</h2><p id="bootMsg"></p>
-    <p class="hint">Агар дар WhatsApp, Telegram ё Instagram кушода бошӣ: менюро кушо ва «Открыть в браузере»-ро интихоб кун, Safari ё Chrome.</p>
-    <div class="row"><button id="bootReload" type="button" class="main">Нав кардан</button><button id="bootCopy" type="button">Нусхаи пайванд</button></div></div></div>
-  <!-- если игра не стартовала — показываем понятную причину, а не чёрный экран -->
+  <!-- загрузка: виден настоящий процент и этап, меню при этом уже работает -->
+  <div id="bootBar" role="status" aria-live="polite"><span id="bootStage">Боркунии бозӣ</span><b id="bootPct">0%</b><i><u id="bootFill"></u></i></div>
+  <div id="bootErr" class="hidden" role="alert"><div class="card"><h2 id="bootTitle">Бозӣ оғоз нашуд</h2><p id="bootMsg"></p><p class="hint" id="bootHint"></p>
+    <dl id="bootDiag"></dl>
+    <div class="row"><button id="bootReload" type="button" class="main">Боз як бор</button><button id="bootSafe" type="button">Режими сабук</button><button id="bootCopy" type="button">Нусхаи пайванд</button><button id="bootHide" type="button">Пӯшидан</button></div></div></div>
+  <!-- Загрузчик не зависит от игры и написан так, чтобы работать и в старых браузерах -->
   <script>
     (function () {
-      var shown = false;
-      function show(msg) {
-        if (shown || window.__nrReady) return;
-        shown = true;
-        document.getElementById('bootMsg').textContent = msg;
-        document.getElementById('bootErr').classList.remove('hidden');
+      var $ = function (id) { return document.getElementById(id); }, RU = false, S = {}, busy = false, done = false, info = {};
+      try { RU = localStorage.getItem('nr_lang') === 'ru'; } catch (e) {}
+      var T = function (tg, ru) { return RU ? ru : tg; };
+      function sess(k, v) { try { if (v === undefined) return sessionStorage.getItem(k); if (v === null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, v); } catch (e) {} return null; }
+      // ---------- этапы ----------
+      function stage(name, pct) {
+        if (name === null) { $('bootBar').className = 'gone'; return; }
+        $('bootBar').className = '';
+        $('bootStage').textContent = name;
+        $('bootPct').textContent = pct === undefined || pct === null ? '' : Math.round(pct) + '%';
+        $('bootFill').style.width = (pct || 0) + '%';
       }
-      window.__nrBootFail = show;
-      try {
-        var c = document.createElement('canvas');
-        if (!(c.getContext('webgl2') || c.getContext('webgl'))) show('Ин браузер графикаи 3D (WebGL) надорад. Бозиро дар Safari ё Chrome кушо.');
-      } catch (e) { show('Ин браузер графикаи 3D (WebGL) надорад.'); }
-      window.addEventListener('error', function (e) {
-        show('Хатои оғоз: ' + (e.message || 'скрипт бор нашуд') + '. Саҳифаро нав кун ё онро дар Safari ё Chrome кушо.');
-      }, true);
-      setTimeout(function () { show('Бозӣ дер бор мешавад. Интернетро санҷ ва саҳифаро нав кун.'); }, 60000);
-      document.getElementById('bootReload').onclick = function () { location.reload(); };
-      document.getElementById('bootCopy').onclick = function () {
-        var u = location.href;
-        if (navigator.clipboard) navigator.clipboard.writeText(u).then(function () { document.getElementById('bootCopy').textContent = 'Нусха шуд'; }, function () { prompt('Пайвандро нусха гир:', u); });
-        else prompt('Пайвандро нусха гир:', u);
+      // ---------- ошибка: меню остаётся рабочим, окно можно закрыть ----------
+      function row(k, v) { var a = document.createElement('dt'), b = document.createElement('dd'); a.textContent = k; b.textContent = v; $('bootDiag').appendChild(a); $('bootDiag').appendChild(b); }
+      var ua = navigator.userAgent, inApp = /FBAN|FBAV|Instagram|Telegram|WhatsApp|Line\/|; wv\)/i.test(ua);
+      function fail(kind, detail) {
+        if (window.__nrReady) return;
+        busy = false;
+        S.fail = kind;
+        stage(null);
+        var G = kind === 'graphics';
+        $('bootTitle').textContent = G ? T('Графикаи 3D оғоз нашуд', '3D-графика не запустилась') : kind === 'network' ? T('Бозӣ бор нашуд', 'Игра не загрузилась') : T('Хатои барнома', 'Ошибка программы');
+        $('bootMsg').textContent = G ? T('Ин браузер ё корти видео WebGL 2 надод. Меню кор мекунад, вале барои рондан графика лозим аст.', 'Браузер или видеокарта не дали WebGL 2. Меню работает, но для езды нужна графика.')
+          : kind === 'network' ? T('Файли бозӣ бор нашуд. Интернетро санҷ ва боз кӯшиш кун.', 'Файл игры не скачался. Проверь интернет и попробуй ещё раз.')
+          : T('Браузер кӯҳна аст ё бозӣ хато дод. Боз кӯшиш кун ё браузерро нав кун.', 'Браузер устарел или в игре случилась ошибка. Попробуй ещё раз или обнови браузер.');
+        $('bootHint').textContent = inApp ? T('Ту дар дохили барномаи дигар ҳастӣ. Менюро кушо ва «Дар браузер кушодан»-ро интихоб кун: Chrome ё Safari.', 'Ссылка открыта внутри другого приложения. Открой меню и выбери «Открыть в браузере»: Chrome или Safari.')
+          : G ? T('Маслиҳат: дар танзимоти браузер «шитоби дастгоҳӣ»-ро фаъол кун, дигар варақаҳоро пӯш ва браузерро аз нав кушо.', 'Совет: включи в настройках браузера «аппаратное ускорение», закрой лишние вкладки и открой браузер заново.') : '';
+        var d = $('bootDiag');
+        d.textContent = '';
+        row('WebGL 2', info.gl2 ? T('ҳаст', 'есть') : window.WebGL2RenderingContext ? T('рад шуд', 'отказано') : T('нест', 'нет'));
+        if (info.why) row(T('Сабаб', 'Причина'), info.why);
+        if (info.gpu) row(T('Корти видео', 'Видеокарта'), info.gpu);
+        row(T('Кӯшишҳо', 'Попыток'), String(info.tries || 0));
+        row(T('Экран', 'Экран'), innerWidth + ' × ' + innerHeight + ' × ' + (window.devicePixelRatio || 1));
+        row(T('Интернет', 'Интернет'), navigator.onLine === false ? T('нест', 'нет') : T('ҳаст', 'есть'));
+        row(T('Браузер', 'Браузер'), (ua.match(/(Firefox|SamsungBrowser|OPR|YaBrowser|Edg|Chrome|CriOS|FxiOS|Version)\/[\d.]+/g) || [ua.slice(0, 60)]).join(' '));
+        if (detail) row(T('Тафсил', 'Подробно'), String(detail).slice(0, 160));
+        $('bootErr').className = '';
+        $('playBtn').disabled = false;
+      }
+      function hide() { $('bootErr').className = 'hidden'; }
+      // ---------- графика: настоящий холст игры ----------
+      function fresh() { var o = $('game'), n = o.cloneNode(false); o.parentNode.replaceChild(n, o); return n; }
+      function attempt(cv, safe) {
+        info.tries = (info.tries || 0) + 1;
+        var gl = null, note = function (e) { info.why = e.statusMessage || info.why; };
+        cv.addEventListener('webglcontextcreationerror', note);
+        try { gl = cv.getContext('webgl2', safe ? { alpha: false, antialias: false, stencil: true, depth: true, powerPreference: 'default' } : { alpha: false, antialias: true, stencil: true, depth: true, powerPreference: 'high-performance' }); } catch (e) { info.why = e.message; }
+        cv.removeEventListener('webglcontextcreationerror', note);
+        if (!gl || gl.isContextLost()) return null;
+        // контекст есть, но умеет ли он рисовать: шейдер и текстура-экран
+        try {
+          var p = gl.createProgram(), src = [[gl.VERTEX_SHADER, '#version 300 es\nvoid main(){gl_Position=vec4(0.0);}'], [gl.FRAGMENT_SHADER, '#version 300 es\nprecision highp float;out vec4 c;void main(){c=vec4(1.0);}']];
+          for (var i = 0; i < 2; i++) { var s = gl.createShader(src[i][0]); gl.shaderSource(s, src[i][1]); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error('shader: ' + gl.getShaderInfoLog(s)); gl.attachShader(p, s); }
+          gl.linkProgram(p);
+          if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('link');
+          gl.deleteProgram(p);
+          var t = gl.createTexture(), f = gl.createFramebuffer();
+          gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 4, 4, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+          var ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.bindTexture(gl.TEXTURE_2D, null); gl.deleteFramebuffer(f); gl.deleteTexture(t);
+          if (!ok) throw new Error('framebuffer');
+          info.maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+          var x = gl.getExtension('WEBGL_debug_renderer_info');
+          info.gpu = String(gl.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : gl.RENDERER)).slice(0, 90);
+          info.soft = /swiftshader|llvmpipe|software|basic render/i.test(info.gpu);
+        } catch (e) { info.why = e.message; return null; }
+        info.gl2 = true;
+        return gl;
+      }
+      // первая попытка полная, вторая — без сглаживания и тяжёлых эффектов; больше не мучаем видеокарту
+      function graphics(cb) {
+        var want = sess('nr_safe') === '1', cv = info.tries ? fresh() : $('game'), gl = attempt(cv, want);
+        if (gl) return cb({ gl: gl, canvas: cv, safe: want || info.soft });
+        if (want) return cb(null);
+        setTimeout(function () { var c2 = fresh(), g2 = attempt(c2, true); cb(g2 ? { gl: g2, canvas: c2, safe: true } : null); }, 250);
+      }
+      // ---------- код игры: с процентом, проверкой размера и повторами ----------
+      var code = null, URL_ = '/dist/game.js';
+      function get(n, ok, no) {
+        var x = new XMLHttpRequest(), last = Date.now(), timer = setInterval(function () { if (Date.now() - last > 25000) x.abort(); }, 1000), end = function (why) { clearInterval(timer); if (n < 3) setTimeout(function () { get(n + 1, ok, no); }, 600 * n); else no(why); };
+        x.open('GET', URL_ + (n > 1 ? '?r=' + n : '')); // повтор идёт мимо кэша
+        x.onprogress = function (e) { last = Date.now(); var t = Number(x.getResponseHeader('X-Raw-Length')) || (e.lengthComputable ? e.total : 0); if (t) stage(T('Боркунии бозӣ', 'Загрузка игры'), Math.min(99, (e.loaded / t) * 100)); };
+        x.onload = function () {
+          var t = Number(x.getResponseHeader('X-Raw-Length')) || 0, s = x.responseText || '';
+          if (x.status !== 200 && x.status !== 304) return end('HTTP ' + x.status);
+          if (s.length < 100000 || !/\/\/nr-end\s*$/.test(s.slice(-40)) || (t && Math.abs(new Blob([s]).size - t) > 4)) return end(T('файл нопурра', 'файл пришёл не целиком'));
+          clearInterval(timer);
+          ok(s);
+        };
+        x.onerror = function () { end(T('шабака', 'сеть')); };
+        x.onabort = function () { end(T('шабака ҷавоб намедиҳад', 'сеть не отвечает')); };
+        x.send();
+      }
+      function run(gfx) {
+        if (window.__nrStarted) return; // второй игровой цикл не запускаем никогда
+        window.__gfx = gfx;
+        stage(T('Омодакунии графика', 'Подготовка графики'), 100);
+        var s = document.createElement('script');
+        S.script = s;
+        s.src = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+        s.onload = function () { URL.revokeObjectURL(s.src); if (!window.__nrReady && !S.fail) fail('script', S.err); };
+        s.onerror = function () { fail('script', S.err || 'blob'); };
+        document.body.appendChild(s);
+      }
+      function start() {
+        if (busy || window.__nrReady) return;
+        busy = true;
+        S.fail = S.err = null;
+        info.why = '';
+        hide();
+        stage(T('Боркунии бозӣ', 'Загрузка игры'), 0);
+        var gfx, went = false, ready = function () { if (went || gfx === undefined || !code) return; went = true; if (!gfx) return fail('graphics'); run(gfx); };
+        if (window.__INLINE) return graphics(function (g) { if (!g) return fail('graphics'); window.__gfx = g; window.__INLINE(); });
+        graphics(function (g) { gfx = g; if (!g) return fail('graphics'); ready(); });
+        if (code) ready();
+        else get(1, function (s) { code = s; if (!S.fail) ready(); }, function (why) { if (!S.fail) fail('network', why); });
+      }
+      // ошибки самого кода; картинки и шрифты, которые не скачались, игру не останавливают
+      addEventListener('error', function (e) { if (e.target !== window && e.target) return; if (window.__nrReady) return; S.err = e.message; });
+      addEventListener('unhandledrejection', function (e) { if (!window.__nrReady) S.err = S.err || String(e.reason && e.reason.message || e.reason); });
+      window.__boot = {
+        stage: stage, fail: fail, info: info, T: T, fresh: fresh, attempt: attempt, safe: function (on) { sess('nr_safe', on ? '1' : null); },
+        ready: function () { busy = false; done = true; S.fail = null; hide(); stage(null); $('menuErr').textContent = ''; var w = S.want; S.want = null; if (w && $(w)) setTimeout(function () { $(w).click(); }, 0); }
       };
+      window.__nrBootFail = function (m) { fail('graphics', m); };
+      $('bootReload').onclick = function () { if (S.fail === 'script') return location.reload(); start(); };
+      $('bootSafe').onclick = function () { sess('nr_safe', '1'); if (S.fail === 'script') return location.reload(); start(); };
+      $('bootHide').onclick = hide;
+      $('bootCopy').onclick = function () {
+        var u = location.origin + '/', ok = function () { $('bootCopy').textContent = T('Нусха шуд', 'Скопировано'); };
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(u).then(ok, function () { prompt(T('Пайвандро нусха гир:', 'Скопируй ссылку:'), u); }); else prompt(T('Пайвандро нусха гир:', 'Скопируй ссылку:'), u);
+      };
+      // пока игры нет, меню отвечает само: ник сохраняется, язык меняется, остальное объясняет причину
+      $('menu').addEventListener('click', function (e) {
+        if (window.__nrReady) return;
+        var b = e.target.closest && e.target.closest('button');
+        if (!b) return;
+        if (S.fail) $('bootErr').className = '';
+        else { S.want = b.id; $('menuErr').textContent = T('Бозӣ бор мешавад, як лаҳза…', 'Игра загружается, секунду…'); }
+      });
+      try { $('nameInput').value = localStorage.getItem('nr_name') || ''; } catch (e) {}
+      $('nameInput').addEventListener('input', function () { if (!window.__nrReady) try { localStorage.setItem('nr_name', $('nameInput').value.slice(0, 16)); } catch (e) {} });
+      $('playBtn').disabled = false;
+      $('menuErr').textContent = '';
+      if (sess('nr_safe') === '1') info.wasSafe = true;
+      start();
     })();
   </script>
-  <script src="/dist/game.js"></script>
 </body>
 </html>

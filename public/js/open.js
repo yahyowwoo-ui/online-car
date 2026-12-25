@@ -440,26 +440,46 @@ export class OpenTrack {
     }
     // круглые заплатки перекрёстков
     this.discs = new Map();
+    this.cells0 = this.cells;
     const save = this.cells;
     this.cells = this.discs;
     for (const g of Object.values(this.nodes)) {
       if (g.length < 2) continue;
-      const w = Math.max(...g.map((q) => this.roads[this.road[q]].half)) * 1.5 + 2.5, p = this.pts[g[0]];
+      const w = this.discR(g), p = this.pts[g[0]];
       put([p.x, p.z, p.y - 0.03, w * 0.988], p.x - w, p.x + w, p.z - w, p.z + w);
     }
     this.cells = save;
   }
+  // радиус круглой заплатки перекрёстка; рядом дорога другого уровня — заплатка не должна над ней нависать
+  discR(g) {
+    const h = Math.max(...g.map((q) => this.roads[this.road[q]].half)), w = h * 1.5 + 2.5, p = this.pts[g[0]];
+    if (!this.def.city) return w;
+    this.discW ??= new Map();
+    if (this.discW.has(g[0])) return this.discW.get(g[0]);
+    const mine = new Set(g.map((q) => this.road[q]));
+    let r = w;
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const i of this.cells0?.get(cell8(p.x + a * 8, p.z + b * 8)) || []) {
+      const k = this.road[i], q = this.pts[i], d = Math.hypot(q.x - p.x, q.z - p.z), e = d - this.roads[k].half - 5.5;
+      if (!mine.has(k) && e < w && Math.abs(q.y - p.y) > 0.35) r = Math.min(r, Math.max(h * 0.9, e));
+    }
+    this.discW.set(g[0], r);
+    return r;
+  }
   // место точки на куске дороги: [поперёк, высота оси] или null
   offset(i, x, z, slack = 1e-3) {
     const j = this.step(i, 1), a = this.pts[i], b = this.pts[j], u = this.side[i], v = this.side[j], dx = b.x - a.x, dz = b.z - a.z, L = dx * dx + dz * dz || 1e-9;
-    let t = ((x - a.x) * dx + (z - a.z) * dz) / L, o = 0;
-    for (let k = 0; k < 5; k++) {
-      const sx = u.x + (v.x - u.x) * t, sz = u.z + (v.z - u.z) * t, px = x - a.x - dx * t, pz = z - a.z - dz * t;
-      o = (px * sx + pz * sz) / (sx * sx + sz * sz);
-      const e = ((px - o * sx) * dx + (pz - o * sz) * dz) / L;
-      t += e;
-      if (Math.abs(e) < 1e-5) break;
+    // точка куска: a + d·t + o·(u + w·t). Убираем o векторным произведением — остаётся квадратное уравнение для t.
+    // Приближения здесь не годятся: в крутых шпильках они не сходились, и колёса висели или проваливались.
+    const wx = v.x - u.x, wz = v.z - u.z, px = x - a.x, pz = z - a.z, A = dz * wx - dx * wz, B = px * wz - pz * wx - (dx * u.z - dz * u.x), C = px * u.z - pz * u.x, guess = (px * dx + pz * dz) / L;
+    let t;
+    if (Math.abs(A) < 1e-9) t = Math.abs(B) < 1e-12 ? guess : -C / B;
+    else {
+      const D = B * B - 4 * A * C;
+      if (D < 0) return null;
+      const q = -0.5 * (B + (B < 0 ? -1 : 1) * Math.sqrt(D)), t1 = q / A, t2 = q ? C / q : t1;
+      t = Math.abs(t1 - 0.5) < Math.abs(t2 - 0.5) ? t1 : t2;
     }
+    const sx = u.x + wx * t, sz = u.z + wz * t, o = ((px - dx * t) * sx + (pz - dz * t) * sz) / (sx * sx + sz * sz);
     // внутри крутого поворота полоса вывернута наизнанку: её не видно, и колёса на неё не опираются
     if ((dx + (v.x - u.x) * o) * dx + (dz + (v.z - u.z) * o) * dz <= 0) return null;
     return t < -slack || t > 1 + slack ? null : [o, a.y + (b.y - a.y) * t];

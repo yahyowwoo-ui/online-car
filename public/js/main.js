@@ -5,10 +5,10 @@ import { Track, MAPS, MAP_IDS, useRoad } from './track.js';
 import { World, THEMES } from './world.js';
 import { OpenTrack } from './open.js';
 import { OpenWorld } from './openworld.js';
-import { loadDushanbe, dushanbe } from './dushanbe.js';
+import { loadDushanbe, dushanbe, cityPart } from './dushanbe.js';
 import { Free } from './free.js';
 import { setupTone, Eye, GAIN, GOAL } from './tone.js';
-import { MOOD, setCarSky } from './nature.js';
+import { MOOD, setCarSky, leafCut } from './nature.js';
 import { GEARS, carContact, CAR_STATS, PLAIN, figures } from './drive.js';
 import { download, plantWheels,
   createCar, modelsLoaded, animateCar, setCarDetail, makeLabel, disposeCar, CarPhysics, rideHeight, seat, flightPitch, pieceOf, PARTS, WHEEL_BIT, BOOM, MAX_SPEED, CAR_MODELS, loadModel, loadRest, onModel, hasModel,
@@ -23,22 +23,67 @@ import { Hud, fmtTime } from './hud.js';
 import { EngineAudio } from './audio.js';
 import { Smoke, SkidMarks, Sparks, SpeedLines, SpeedBlur, ContactShadows, Confetti, Debris, Fire, Air, Rain } from './effects.js';
 import { Chase } from './chase.js';
+import { Account, levelOf } from './account.js';
 
 const $ = (id) => document.getElementById(id);
 
 // ================= Графика =================
-const canvas = $('game');
-let renderer;
-try {
-  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true, powerPreference: 'high-performance' });
-} catch (e) {
-  window.__nrBootFail?.(tr('3D-графика (WebGL) не запустилась. Включи аппаратное ускорение в настройках браузера или открой игру в другом браузере.'));
-  throw e;
+// Контекст WebGL 2 уже создал и проверил загрузчик на этом самом холсте (index.html). Если three.js на нём не поднялся —
+// один раз берём новый холст без сглаживания. Не вышло — выходим до любых обработчиков: меню остаётся живым, повтор безопасен.
+let canvas, renderer, safeGfx = false;
+{
+  const B = window.__boot, make = (g) => {
+    canvas = g?.canvas || $('game');
+    renderer = new THREE.WebGLRenderer({ canvas, context: g?.gl, antialias: !g?.safe, stencil: true, powerPreference: g?.safe ? 'default' : 'high-performance' });
+    safeGfx = !!g?.safe;
+  };
+  try {
+    make(window.__gfx);
+  } catch (e) {
+    try {
+      if (!B || safeGfx || window.__gfx?.safe) throw e;
+      const cv = B.fresh(), gl = B.attempt(cv, true);
+      if (!gl) throw e;
+      make({ canvas: cv, gl, safe: true });
+    } catch (e2) {
+      B?.fail('graphics', e2.message);
+      throw e2;
+    }
+  }
 }
-// видеокарта «отвалилась» (память телефона, драйвер): игра продолжится сама, когда графика вернётся
-let glLost = false;
-canvas.addEventListener('webglcontextlost', () => (glLost = true));
-canvas.addEventListener('webglcontextrestored', () => { glLost = false; envs.clear(); resetBake(); });
+window.__nrStarted = true;
+// Видеокарта «отвалилась» (память телефона, драйвер): рисование стоит, место в игре сохранено на сервере, ждём возвращения графики.
+// Сама страница не перезагружается: при повторных сбоях предлагаем облегчённый режим кнопкой.
+let glLost = false, glLosses = [], glTimer = 0;
+const glNote = (on, text = '') => {
+  const e = $('glNote');
+  e.classList.toggle('hidden', !on);
+  e.firstElementChild.textContent = text;
+  $('glSafe').hidden = !on || glLosses.length < 2;
+};
+canvas.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();
+  glLost = true;
+  glLosses = [...glLosses.filter((t) => Date.now() - t < 180000), Date.now()];
+  glNote(true, tr('Графика канда шуд, барқарор мешавад…'));
+  clearTimeout(glTimer);
+  glTimer = setTimeout(() => glLost && (glLosses.push(Date.now()), glNote(true, tr('Графика барнагашт. Режими сабукро санҷ.'))), 9000);
+});
+canvas.addEventListener('webglcontextrestored', () => {
+  clearTimeout(glTimer);
+  glLost = false;
+  envs.clear(); // отражения рисовались на видеокарте — строим заново
+  resetBake();
+  sun.shadow.map?.dispose();
+  sun.shadow.map = null;
+  if (glLosses.length > 1 && !autoLow) (autoLow = true), applyQuality(); // второй сбой — сразу легче
+  updateEnv();
+  glNote(glLosses.length > 1, tr('Графика баргашт. Агар такрор шавад, режими сабукро интихоб кун.'));
+});
+$('glSafe').onclick = () => {
+  window.__boot?.safe(true);
+  location.reload();
+};
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.setSize(innerWidth, innerHeight);
 renderer.debug.checkShaderErrors = false; // проверка шейдеров нужна только при разработке и тормозит старт
@@ -93,7 +138,7 @@ let carQ = ['low', 'medium', 'high', 'ultra'].includes(localStorage.getItem('nr_
 let autoLow = false; // «Авто» само выключило тени и часть дыма: устройство не тянет
 let highQuality = quality !== 'low';
 let dynScale = 1;
-const levelNow = () => (quality !== 'auto' ? LEVELS[quality] : autoLow ? { ...LEVELS.low, far: autoMin ? 0.6 : 0.8 } : isCoarse ? { ...LEVELS.mid, pr: 1.5 } : LEVELS.high);
+const levelNow = () => (safeGfx ? LEVELS.min : quality !== 'auto' ? LEVELS[quality] : autoLow ? { ...LEVELS.low, far: autoMin ? 0.6 : 0.8 } : isCoarse ? { ...LEVELS.mid, pr: 1.5 } : LEVELS.high);
 const isCoarse = matchMedia('(pointer: coarse)').matches;
 let autoMin = false; // и простая графика не спасла: видим ближе
 function applyQuality() {
@@ -1395,9 +1440,13 @@ try {
 } catch {}
 const upOf = (id, k) => Math.min(UP_MAX, Math.max(0, Math.floor(Number(ups[id]?.[k]) || 0)));
 const upCost = (lvl) => 150 + lvl * 100;
-function addCoins(n) {
-  coins += n;
+function setCoins(n) {
+  coins = n;
   localStorage.setItem('nr_coins', coins);
+}
+function addCoins(n, info) {
+  setCoins(coins + n);
+  if (info) acct.earn(info);
 }
 const specOf = (id) => Object.fromEntries(Object.entries({ ...PLAIN, ...CAR_STATS[id] }).map(([k, v]) => [k, v + upOf(id, k) * UP_STEP]));
 // что прокачиваем: ключ, название, единица, меньше — лучше
@@ -1421,8 +1470,21 @@ function renderStats() {
       b.disabled = lvl >= UP_MAX || coins < cost;
       b.setAttribute('aria-label', tr`Улучшить: ${name}, ${cost} монет, останется ${coins - cost}`);
       b.title = lvl >= UP_MAX ? tr('Лучше уже некуда') : tr`Ступень ${lvl + 1} из ${UP_MAX}. Останется ${Math.max(0, coins - cost)} монет`;
-      b.onclick = () => {
+      b.onclick = async () => {
         if (coins < cost || upOf(myModel, k) !== lvl) return;
+        if (acct.user) {
+          // деньги и ступень меняет сервер
+          const car = myModel;
+          for (const x of $('stats').querySelectorAll('button')) x.disabled = true;
+          const r = await acct.buy(car, k, lvl);
+          if (r.level !== undefined && r.result !== 'notOwned') {
+            ups[car] = { ...ups[car], [k]: r.level };
+            localStorage.setItem('nr_ups', JSON.stringify(ups));
+          }
+          if (r.result !== 'ok') hud.message(r.result === 'poor' ? tr('Не хватает монет') : r.result === 'net' ? tr('Нет связи с сервером, покупка не прошла') : tr('Уже изменено на другом устройстве'), 3000);
+          phys.spec = specOf(myModel);
+          return renderStats();
+        }
         addCoins(-cost);
         ups[myModel] = { ...ups[myModel], [k]: lvl + 1 };
         localStorage.setItem('nr_ups', JSON.stringify(ups));
@@ -1461,7 +1523,8 @@ function markCar() {
 }
 $('carPrev').onclick = () => stepCar(-1);
 $('carNext').onclick = () => stepCar(1);
-const menuBusy = (on) => { for (const id of ['playBtn', 'friendsGo']) $(id).disabled = on; };
+let entering = false; // игрок уже нажал «играть»
+const menuBusy = (on) => { entering = on; for (const id of ['playBtn', 'friendsGo']) $(id).disabled = on; };
 menuBusy(false); // скрипт загрузился — можно жать «Играть»
 $('menuErr').textContent = '';
 // Машины грузятся, пока игрок вписывает ник: кнопка «Играть» доступна сразу, а ждём машины только если они ещё не готовы
@@ -1603,13 +1666,16 @@ async function enter(code, mode, quick) {
   }
   // карта Душанбе — отдельный файл: качаем только тем, кто туда едет
   if ((code === 'DUSH' || (!code && roomKind === 'dushanbe') || /^\d{6}$/.test(code || '')) && !dushanbe()) {
-    $('menuErr').textContent = tr('Загрузка карты Душанбе…');
+    const show = () => ($('menuErr').textContent = tr`Загрузка города ${Math.round(cityPart() * 100)}%`), tick = setInterval(show, 150);
+    show();
     try {
       await loadDushanbe(null, download);
     } catch (e) {
       menuBusy(false);
       $('menuErr').textContent = tr`Карта Душанбе не загрузилась (${e.message}). Нажми ещё раз.`;
       return;
+    } finally {
+      clearInterval(tick);
     }
     $('menuErr').textContent = '';
   }
@@ -1619,6 +1685,7 @@ async function enter(code, mode, quick) {
   myName = cleanName(nameInput.value);
   localStorage.setItem('nr_name', myName);
   if (code !== 'SOLO') net.use('online');
+  if (code !== 'SOLO') await acct.guest();
   localStorage.setItem('nr_color', myColor);
   saveLook();
   engine.start();
@@ -1644,7 +1711,7 @@ async function enter(code, mode, quick) {
   } finally {
     clearInterval(tick);
   }
-  net.send({ type: 'join', name: myName, color: myColor, model: myModel, look: lookOf(myModel), room: code || undefined, map: !code && roomKind !== 'race' ? roomKind : mapPick, create: !code, pass: roomPass, role: chaseMode });
+  net.send({ type: 'join', name: myName, color: myColor, model: myModel, look: lookOf(myModel), room: code || undefined, map: !code && roomKind !== 'race' ? roomKind : mapPick, create: !code, pass: roomPass, role: chaseMode, acc: acct.ticket });
 }
 $('playBtn').onclick = () => (needName() ? 0 : net.canOnline ? enter('MAIN', 'race', true) : $('offlineBtn').onclick());
 $('friendsGo').onclick = () => {
@@ -1711,6 +1778,9 @@ net.on('welcome', (m) => {
   phys.reset(g.pos, g.yaw);
   lastIdx = g.i;
   camYaw = g.yaw;
+  // открытый мир продолжается с последнего места (ближайшая дорога к нему — точка всегда безопасная)
+  const back = track.free && acct.user?.place?.map === m.map ? acct.user.place : null;
+  if (back && Number.isFinite(back.x) && Number.isFinite(back.z)) respawnAt(back.x, back.z);
   $('menuErr').textContent = '';
   $('menu').classList.add('hidden');
   document.body.classList.add('ingame');
@@ -1939,7 +2009,9 @@ net.on('results', (m) => {
   if (me && paidFor !== startAt) {
     paidFor = startAt;
     const win = me.place ? [300, 220, 170, 130, 100, 80][me.place - 1] ?? 60 : 30;
-    addCoins(win);
+    // онлайн приз начисляет сервер и присылает новый баланс; без сети — отправим позже
+    if (acct.user && !net.offline) setCoins(coins + win);
+    else addCoins(win, { kind: 'solo', n: me.place || 0 });
     $('resCoins').textContent = tr`+${win} (всего ${coins})`;
   }
   $('againBtn').disabled = false;
@@ -2110,7 +2182,7 @@ net.on('resumeFail', () => {
   hud.setStartLights(-1);
   hud.center('');
   phase = 'lobby';
-  net.send({ type: 'join', name: myName, color: myColor, model: myModel, look: lookOf(myModel), room, create: /^\d{6}$/.test(room), pass: roomPass, role: chaseMode });
+  net.send({ type: 'join', name: myName, color: myColor, model: myModel, look: lookOf(myModel), room, create: /^\d{6}$/.test(room), pass: roomPass, role: chaseMode, acc: acct.ticket });
 });
 net.on('away', (m) => {
   if (m.id !== myId) hud.message(m.on ? tr`${nameOf(m.id)}: пропала связь, едет бот` : tr`${nameOf(m.id)} снова в игре`, 2500);
@@ -3022,6 +3094,7 @@ function lightGoal() {
 const blobList = [];
 const clock = new THREE.Clock();
 let fpsCap = [30, 60].includes(Number(localStorage.getItem('nr_fps'))) ? Number(localStorage.getItem('nr_fps')) : 0, capAt = 0;
+let loopOn = false; // игровой цикл один на страницу
 function frame(at = 0) {
   requestAnimationFrame(frame);
   if (fpsCap) {
@@ -3055,6 +3128,7 @@ function frame(at = 0) {
     rain.update(dt, camera.position, studioOn || !joined ? 0 : free.rain, joined ? phys.vx : 0, joined ? phys.vz : 0);
     world.clock = serverNow();
     world.eye = camera.position;
+    leafCut.value = shopOpen ? 0 : walker.on ? camera.position.distanceTo(walker.pos) - 0.8 : camMode < 2 ? camera.position.distanceTo(phys.pos) - 1 : 0;
     world.update(dt, spot.x, spot.z, joined ? phys.vx : 0, joined ? phys.vz : 0);
   } else world.update(dt * ts);
   air.pts.visible = !!air.cfg && !track.free && !studioOn && !(joined && phys.proj && track.under(phys.proj.i)); // под землёй ни снега, ни листьев
@@ -3088,6 +3162,154 @@ function frame(at = 0) {
   const fast = Math.min(1, Math.max(0, (Math.abs(phys.fwd) - 34) / 28));
   if (blurOn && highQuality && joined) speedBlur.render(renderer, dt, chase.cine ? 0 : fast * 0.6 + (phys.boosting ? 0.4 : 0));
 }
-frame();
-window.__nrReady = true; // игра запустилась — экран ошибки больше не нужен
-$('bootErr').classList.add('hidden'); // и если он успел появиться из-за медленной сети — убираем
+if (!loopOn) (loopOn = true), (window.__nrLoops = (window.__nrLoops || 0) + 1), frame();
+window.__nrReady = true; // игра запустилась — загрузчик убирает и полосу, и окно ошибки
+window.__boot?.ready();
+if (safeGfx) hud.message(tr('Графика дар режими сабук кор мекунад'), 5000);
+
+// ---------- аккаунт ----------
+const SETS = ['side', 'sens', 'gas', 'help', 'fps', 'blur']; // настройки, которые переезжают на другое устройство
+const acct = new Account({
+  coins: (n) => {
+    setCoins(n);
+    if (menuScreen === 'garage') renderStats();
+    if (free.on) free.coinsText();
+  },
+  local: () => ({ coins, ups, best: free.save.best, found: free.save.found }),
+  snapshot: () => ({ name: cleanName(nameInput.value) || undefined, car: myModel, look: myLook, tunes, settings: Object.fromEntries(SETS.map((k) => [k, localStorage.getItem('nr_' + k)]).filter((x) => x[1])) }),
+  // keepLook — вид и настройки этого браузера новее, берём с сервера только деньги и достижения
+  apply: (u, keepLook) => {
+    if (!acct.ops.some((x) => x.u === u.id)) setCoins(u.coins);
+    ups = u.ups;
+    localStorage.setItem('nr_ups', JSON.stringify(ups));
+    Object.assign(free.save, { best: u.best, found: u.found });
+    localStorage.setItem('nr_free', JSON.stringify(free.save));
+    phys.spec = specOf(myModel);
+    if (menuScreen === 'garage') renderStats();
+    if (free.on) free.coinsText();
+    if (keepLook || joined) return;
+    const want = { nr_name: u.name, nr_model: CAR_MODELS[u.car] ? u.car : null, nr_look: u.look?.paint ? JSON.stringify(u.look) : null, nr_tune: Object.keys(u.tunes).length ? JSON.stringify(u.tunes) : null };
+    for (const k of SETS) if (u.settings[k]) want['nr_' + k] = u.settings[k];
+    const same = (a, b) => a === b || (a && b && /^\{/.test(a) && canon(JSON.parse(a)) === canon(JSON.parse(b)));
+    let diff = false;
+    for (const [k, v] of Object.entries(want)) if (v && !same(localStorage.getItem(k), v)) (diff = true), localStorage.setItem(k, v);
+    // меню собрано из прежних значений: один раз открываем его заново с новыми
+    if (diff && !sessionStorage.getItem('nr_applied') && !entering) {
+      sessionStorage.setItem('nr_applied', '1');
+      location.reload();
+    }
+  },
+  changed: () => renderProfile(),
+});
+// одинаковые данные с другим порядком ключей и пустыми полями — это не изменение
+function canon(o) {
+  if (!o || typeof o !== 'object') return JSON.stringify(o);
+  return '{' + Object.keys(o).sort().map((k) => [k, canon(o[k])]).filter((x) => x[1] !== '{}').map((x) => x.join(':')).join(',') + '}';
+}
+net.on('wallet', (m) => acct.wallet(m));
+net.on('acc', async () => {
+  await acct.load();
+  if (acct.ticket) net.send({ type: 'acc', ticket: acct.ticket });
+});
+function renderProfile() {
+  if (!globalThis.__nrAcctReady) return; // вызов из конструктора — acct ещё не создан
+  $('profileBtn').hidden = !acct.on;
+  if (!acct.on) return;
+  const u = acct.user, L = levelOf(u?.xp || 0);
+  $('profileSub').textContent = u ? tr`Уровень ${L.level}` : tr('Войти или играть гостем');
+  $('pfWho').textContent = !u ? tr('Ты ещё не вошёл') : u.google ? tr`Аккаунт Google, ID ${u.number}` : tr`Гость, ID ${u.number}`;
+  $('pfLevel').textContent = u ? tr`Уровень ${L.level}` : '';
+  $('pfBar').style.width = `${Math.round(L.part * 100)}%`;
+  $('pfCoins').textContent = u ? tr`${coins} монет` : '';
+  $('pfStars').textContent = u ? tr`Звёзды: ${Object.values(free.save.best).reduce((s, b) => s + (b.n || 0), 0)}, осколки: ${free.save.found.length} из 40` : '';
+  $('pfStats').hidden = !u;
+  $('pfGuest').hidden = !!u;
+  $('pfGo').hidden = !u?.place;
+  $('pfOut').hidden = !u?.google;
+  $('pfGoogleBox').hidden = !acct.google;
+  $('pfHint').textContent = u?.stale ? tr('База сейчас не отвечает. Награды сохраняются здесь и отправятся позже.')
+    : !u ? tr('Гость сохраняется только в этом браузере. С Google прогресс откроется на любом устройстве.')
+    : u.google ? tr('Прогресс откроется на любом устройстве, где ты войдёшь.')
+    : acct.google ? tr('Войди через Google, чтобы открыть этот прогресс на другом устройстве. Монеты и машины останутся.')
+    : tr('Прогресс хранится на сервере и открывается в этом браузере.');
+  $('pfGoogleText').textContent = u?.google ? tr('Сменить аккаунт') : tr('Войти через Google');
+}
+// кнопку рисует сам Google; его скрипт загружаем только на этом экране
+let gsi = null;
+async function googleButton() {
+  if (!acct.google) return;
+  if (!acct.nonce) await acct.load();
+  $('pfErr').textContent = '';
+  try {
+    await (gsi ??= new Promise((ok, no) => {
+      const s = document.createElement('script');
+      s.src = 'https://accounts.google.com/gsi/client';
+      s.async = true;
+      s.onload = ok;
+      s.onerror = () => (s.remove(), (gsi = null), no(new Error('gsi')));
+      document.head.append(s);
+    }));
+    google.accounts.id.initialize({ client_id: acct.google, nonce: acct.nonce, auto_select: false, callback: async (r) => {
+      $('pfErr').textContent = tr('Входим…');
+      sessionStorage.removeItem('nr_applied');
+      const how = await acct.signIn(r.credential);
+      if (how === 'google') return void ($('pfErr').textContent = tr('Google не подтвердил вход. Попробуй ещё раз.'), acct.load().then(googleButton));
+      if (how === 'net') return void ($('pfErr').textContent = tr('Нет связи с сервером. Попробуй ещё раз.'));
+      $('pfErr').textContent = how === 'linked' ? tr('Готово: прогресс гостя привязан к Google') : tr('Готово: открыт твой аккаунт');
+      renderProfile();
+    } });
+    $('pfGoogle').replaceChildren();
+    google.accounts.id.renderButton($('pfGoogle'), { theme: 'filled_black', size: 'large', shape: 'pill', text: 'signin_with' });
+  } catch {
+    $('pfErr').textContent = tr('Вход Google не загрузился. Можно играть гостем.');
+  }
+}
+globalThis.__nrAcctReady = true;
+renderProfile();
+$('profileBtn').onclick = () => {
+  showScreen('profile');
+  renderProfile();
+  googleButton();
+};
+$('pfGuest').onclick = async () => {
+  $('pfGuest').disabled = true;
+  await acct.guest();
+  $('pfGuest').disabled = false;
+  $('pfErr').textContent = acct.user ? '' : tr('Нет связи с сервером. Попробуй ещё раз.');
+  renderProfile();
+};
+$('pfGo').onclick = () => {
+  showScreen('home');
+  $(acct.user?.place?.map === 'bay' ? 'goBay' : 'goCity').click();
+};
+$('pfOut').onclick = async () => {
+  $('pfErr').textContent = tr('Выходим…');
+  if (!(await acct.signOut())) return void ($('pfErr').textContent = tr('Нет связи с сервером. Попробуй ещё раз.'));
+  sessionStorage.removeItem('nr_applied');
+  globalThis.google?.accounts?.id?.disableAutoSelect();
+  // прогресс аккаунта остаётся на сервере; браузер возвращается к тому, что было в нём до входа
+  const old = (() => { try { return JSON.parse(localStorage.getItem('nr_backup')); } catch { return null; } })();
+  for (const k of ['nr_coins', 'nr_ups', 'nr_free', 'nr_tune', 'nr_backup', 'nr_dirty']) localStorage.removeItem(k);
+  if (old) {
+    localStorage.setItem('nr_coins', old.coins);
+    localStorage.setItem('nr_ups', JSON.stringify(old.ups || {}));
+    localStorage.setItem('nr_free', JSON.stringify({ best: old.best || {}, found: old.found || [] }));
+  }
+  location.reload();
+};
+
+// ---------- приложение: кэш и обновления ----------
+// Регистрируем позже, чтобы установка кэша не отбирала сеть у первой загрузки. На своём компьютере кэш выключен (localStorage nr_sw=1 — включить).
+if ('serviceWorker' in navigator && !window.__INLINE && (location.protocol === 'https:' || localStorage.getItem('nr_sw') === '1'))
+  setTimeout(async () => {
+    try {
+      const reg = await navigator.serviceWorker.register('/sw.js'), had = !!navigator.serviceWorker.controller, offer = () => had && reg.waiting && ($('updBtn').hidden = false);
+      offer();
+      reg.addEventListener('updatefound', () => reg.installing?.addEventListener('statechange', offer));
+      let once = false;
+      $('updBtn').onclick = () => {
+        navigator.serviceWorker.addEventListener('controllerchange', () => once || ((once = true), location.reload()));
+        reg.waiting?.postMessage('update');
+      };
+    } catch {}
+  }, localStorage.getItem('nr_sw') === '1' ? 200 : 9000);

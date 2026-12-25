@@ -424,14 +424,19 @@ export class Leaves {
     return m;
   }
 }
+// ближе этого расстояния до камеры листва становится сквозной: дерево у дороги не закрывает машину
+export const leafCut = { value: 0 };
 export function leafMaterial(PAL, id, time) {
   const mat = new THREE.MeshLambertMaterial({ map: foliageTexture(PAL, id), vertexColors: true, alphaTest: 0.42, side: THREE.DoubleSide });
   mat.onBeforeCompile = (s) => {
     s.uniforms.uT = time;
+    s.uniforms.uCut = leafCut;
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nuniform float uT;\nattribute float aSway;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nfloat ph = position.x * 0.13 + position.z * 0.17;\ntransformed.x += sin(uT * 1.5 + ph) * aSway * 0.13;\ntransformed.z += cos(uT * 1.2 + ph * 1.3) * aSway * 0.09;');
     // обе стороны листа освещены одинаково
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uCut;')
+      .replace('#include <map_fragment>', 'if (vViewPosition.z < uCut) { vec2 q = mod(gl_FragCoord.xy, 4.0); float d = fract(dot(floor(q), vec2(0.4375, 0.8125)) + 0.03); if (smoothstep(uCut * 0.7, uCut, vViewPosition.z) * 0.9 + 0.1 < d) discard; }\n#include <map_fragment>');
     s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', 'float faceDirection = 1.0;\nvec3 normal = normalize(vNormal);\nvec3 nonPerturbedNormal = normal;');
   };
   return mat;

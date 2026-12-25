@@ -39,7 +39,11 @@ html = html.replace(/<link rel="stylesheet"[^>]*>/, () => `<style>\n${css}\n</st
 html = html.replace(/<script type="importmap">[\s\S]*?<\/script>/, '');
 html = html.replace(
   /<script src="\/dist\/game\.js"><\/script>/,
-  () => `<script>window.__ASSETS=${JSON.stringify(assets)};</script>\n<script type="module">\n${js}\n</script>`
+  () => ''
+);
+html = html.replace(
+  '  <!-- Загрузчик не зависит',
+  () => `<script>window.__ASSETS=${JSON.stringify(assets)};window.__INLINE=function(){\n${js}\n};</script>\n  <!-- Загрузчик не зависит`
 );
 const out = path.join(root, 'nitro-rush.html');
 fs.writeFileSync(out, html);

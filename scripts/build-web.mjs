@@ -11,6 +11,7 @@ const r = await esbuild.build({
   entryPoints: [path.join(root, 'public', 'js', 'main.js')],
   outfile: path.join(root, 'public', 'dist', 'game.js'),
   bundle: true,
+  footer: { js: '//nr-end' } /* метка конца: по ней загрузчик видит, что файл скачался целиком */,
   format: 'iife',
   minify: true,
   target: ['es2020', 'safari15', 'chrome87', 'firefox90'], // iPhone с iOS 15+, Android Chrome 87+

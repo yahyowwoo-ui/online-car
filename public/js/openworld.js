@@ -53,6 +53,13 @@ export class OpenWorld {
     this.garages = track.garages.map((g) => this.garage(g));
     const s = track.gridPose(0).pos;
     this.startPos = s.clone();
+    // вывески готовим при входе: иначе их первый показ в пути даёт рывок (сборка шейдера и картинка)
+    if (this.track.def.city) {
+      const m = signMesh([{ a: [s.x, s.z], q: [s.x, s.z], lo: 0, hi: 0, id: 0, n: [0, 1] }]);
+      m.frustumCulled = false;
+      m.userData.keepMat = m.receiveShadow = true;
+      this.group.add(m);
+    }
     this.load(s.x, s.z, 0, 0, 14); // первые участки — сразу, остальные по ходу игры
     scene.add(this.group);
   }
@@ -88,59 +95,96 @@ export class OpenWorld {
       l.push(i);
     }
   }
-  // строим не больше n участков за раз; первыми — ближние и те, что впереди по ходу
-  load(x, z, vx, vz, n) {
-    const v = Math.hypot(vx, vz), ax = x + vx * 2.2, az = z + vz * 2.2, near = NEAR * this.reach, R = Math.ceil(near / CHUNK) + 1, cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK), want = [];
+  // ---------- стройка порциями ----------
+  // Каждая работа — генератор: в кадре она идёт не дольше отведённого времени и продолжается в следующем.
+  // Высоты дорог и стены для физики готовы заранее для всего города, поэтому машина никогда не въезжает в «пустоту».
+  finish(it) {
+    while (!it.next().done);
+  }
+  // чего не хватает вокруг: земля и дороги, дома, деревья; первыми — ближние и те, что впереди по ходу
+  wants(x, z, vx, vz) {
+    const v = Math.hypot(vx, vz), ax = x + vx * 2.2, az = z + vz * 2.2, near = NEAR * this.reach, R = Math.ceil(near / CHUNK) + 1, cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK), land = [], sec = [];
     for (let a = -R; a <= R; a++)
       for (let b = -R; b <= R; b++) {
         const i = cx + a, j = cz + b, mx = (i + 0.5) * CHUNK, mz = (j + 0.5) * CHUNK, d = Math.min(Math.hypot(mx - x, mz - z), v > 8 ? Math.hypot(mx - ax, mz - az) : 1e9);
         if (d > near || Math.abs(mx) > SIZE || Math.abs(mz) > SIZE || this.chunks.has(i + ',' + j)) continue;
-        want.push([d, i, j]);
+        land.push([d, i, j]);
       }
-    want.sort((p, q) => p[0] - q[0]);
-    for (const [, i, j] of want.slice(0, n)) this.addChunk(i, j);
-    const rest = n ? 0 : 1;
-    // дома и деревья: участки покрупнее и подальше
-    const sec = [];
     for (const [id, s] of this.inSector) if (!this.sectors.has(id)) { const d = Math.hypot(s.x - ax, s.z - az); if (d < SECTOR_R * this.reach) sec.push([d, id, s]); }
-    sec.sort((p, q) => p[0] - q[0]);
-    for (const [, id, s] of sec.slice(0, n > 4 ? 26 : rest)) this.addSector(id, s);
-    // дома: рядом полные, дальше облегчённые; за кадр меняем не больше одной порции
-    if (this.track.def.city) {
-      let left = n > 4 ? 40 : 1;
-      const R = (this.high ? 400 : 240) * this.reach;
-      for (const [id, c] of this.sectors) {
-        const s = this.inSector.get(id);
-        if (!s.b.length) continue;
-        const d = Math.hypot(s.cx - ax, s.cz - az);
-        if (d > R + 110 && c.full) (c.g.remove(c.full), c.full.geometry.dispose(), (c.full = null), (c.lite.visible = true));
-        else if (d < R && !c.full && left) (left--, (c.full = this.houses(s.b, false)), c.g.add(c.full), (c.lite.visible = false));
-      }
+    this.pending = land.length + sec.length;
+    return { land: land.sort((p, q) => p[0] - q[0]), sec: sec.sort((p, q) => p[0] - q[0]), ax, az };
+  }
+  // дома: рядом полные, дальше облегчённые
+  fullWant(ax, az) {
+    if (!this.track.def.city) return null;
+    const R = (this.high ? 400 : 240) * this.reach;
+    let best = null, bd = R;
+    for (const [id, c] of this.sectors) {
+      const s = this.inSector.get(id);
+      if (!s.b.length) continue;
+      const d = Math.hypot(s.cx - ax, s.cz - az);
+      if (d > R + 110 && c.full) this.drop(c.full), (c.full = null), (c.lite.visible = true);
+      else if (d < bd && !c.full) (bd = d), (best = [c, s]);
     }
-    for (const [k, c] of this.chunks)
-      if (Math.hypot(c.x - x, c.z - z) > near + 170) {
-        this.group.remove(c.g);
-        c.g.traverse((o) => o.geometry && !o.userData.keep && o.geometry.dispose());
-        this.chunks.delete(k);
-        this.dirty = true;
-      }
-    for (const [k, c] of this.sectors)
-      if (Math.hypot(c.x - x, c.z - z) > SECTOR_R * this.reach + 500) {
-        this.group.remove(c.g);
-        c.g.traverse((o) => o.geometry && o.geometry.dispose());
-        this.sectors.delete(k);
-      }
-    if (this.track.def.city) this.closeUp(x, z);
+    return best;
+  }
+  *makeFull([c, s]) {
+    const g = yield* this.houses(s.b, false);
+    if (!c.g.parent) return this.drop(g); // пока строили, квартал остался далеко позади
+    c.g.add(g);
+    c.full = g;
+    c.lite.visible = false;
+  }
+  drop(o) {
+    o.removeFromParent();
+    o.traverse((q) => q.geometry && !q.userData.keep && q.geometry.dispose());
+  }
+  clean(x, z) {
+    const near = NEAR * this.reach;
+    for (const [k, c] of this.chunks) if (Math.hypot(c.x - x, c.z - z) > near + 170) this.drop(c.g), this.chunks.delete(k), (this.dirty = true);
+    for (const [k, c] of this.sectors) if (Math.hypot(c.x - x, c.z - z) > SECTOR_R * this.reach + 500) this.drop(c.g), this.sectors.delete(k);
+  }
+  // вход в мир: ближнее строим сразу
+  load(x, z, vx, vz, n) {
+    this.job = null;
+    const w = this.wants(x, z, vx, vz);
+    for (const [, i, j] of w.land.slice(0, n)) this.finish(this.addChunk(i, j));
+    for (const [, id, s] of w.sec.slice(0, 26)) this.finish(this.addSector(id, s));
+    for (let k = 0, f; k < 40 && (f = this.fullWant(w.ax, w.az)); k++) this.finish(this.makeFull(f));
+    this.clean(x, z);
     if (this.dirty) this.cutFar();
-    this.pending = want.length + sec.length;
+    this.wants(x, z, vx, vz);
+  }
+  // в пути: одна работа за раз
+  stream(x, z, vx, vz) {
+    const t0 = performance.now();
+    if (!this.job) {
+      this.clean(x, z);
+      if (this.dirty) return this.cutFar(); // вырез в дальнем виде — отдельная работа этого кадра
+      const w = this.wants(x, z, vx, vz), f = w.land.length ? null : this.fullWant(w.ax, w.az);
+      this.hurry = w.land.length > 6;
+      if (w.land.length) this.job = this.addChunk(w.land[0][1], w.land[0][2]);
+      else if (f) this.job = this.makeFull(f);
+      else if (w.sec.length) this.job = this.addSector(w.sec[0][1], w.sec[0][2]);
+      else if (this.track.def.city) this.job = this.closeUp(x, z);
+      if (!this.job) return;
+    }
+    const till = t0 + (this.hurry ? 7 : 3.5);
+    do {
+      if (this.job.next().done) {
+        this.job = null;
+        if (this.dirty) this.cutFar();
+        return;
+      }
+    } while (performance.now() < till);
   }
 
   // мелкие детали домов — только рядом с игроком, по одному дому за раз
-  closeUp(x, z) {
+  *closeUp(x, z) {
     this.close ??= new Map();
     const far = this.high ? 135 * this.reach : 0;
     for (const [h, o] of this.close) if (!far || Math.hypot(h.x - x, h.z - z) > far + 60) (this.group.remove(o), o.traverse((q) => q.geometry?.dispose()), this.close.delete(h));
-    if (!far || (this.tick || 0) % 3) return;
+    if (!far) return;
     let best = null, bd = far;
     for (const h of this.track.buildings) {
       if (isLow(h) || this.close.has(h)) continue;
@@ -148,9 +192,15 @@ export class OpenWorld {
       if (d < bd) (bd = d), (best = h);
     }
     if (!best || this.close.size > 46) return;
-    const b = new Builder(), signs = [], g = new THREE.Group();
-    drawNear(b, best, signs);
-    if (b.p.length) { const m = b.mesh(this.mat); m.receiveShadow = true; m.castShadow = bd < 60; g.add(m); }
+    const signs = [], g = new THREE.Group();
+    let b = new Builder();
+    // готовые куски сразу превращаем в сетки: одна огромная сетка сама по себе даёт рывок
+    const flush = () => { if (b.p.length) { const m = b.mesh(this.mat); m.receiveShadow = true; m.castShadow = bd < 60; g.add(m); b = new Builder(); } }, out = new Proxy({}, { get: (_, k) => { const v = b[k]; return typeof v === 'function' ? v.bind(b) : v; } });
+    for (const it = drawNear(out, best, signs); !it.next().done; ) {
+      if (b.p.length > 24000) flush();
+      yield;
+    }
+    flush();
     if (signs.length) { const m = signMesh(signs); m.userData.keepMat = true; g.add(m); }
     this.group.add(g);
     this.close.set(best, g);
@@ -202,15 +252,17 @@ export class OpenWorld {
   }
 
   // ---------- ближний участок ----------
-  addChunk(ci, cj) {
+  *addChunk(ci, cj) {
     const T = this.track, b = new Builder(), g = T.grid(ci, cj), x0 = ci * CHUNK, z0 = cj * CHUNK, W = GRID + 1, grp = new THREE.Group();
     // рельеф: свои нормали по высотам соседей — на стыках участков нет швов
     const H = (i, j) => (i >= 0 && j >= 0 && i <= GRID && j <= GRID ? g[j * W + i] : T.terrain(x0 + i * CELL, z0 + j * CELL));
     const nrm = [];
     for (let j = 0; j <= GRID; j++) for (let i = 0; i <= GRID; i++) { const a = H(i - 1, j) - H(i + 1, j), c = H(i, j - 1) - H(i, j + 1), L = Math.hypot(a, 2 * CELL, c); nrm.push([a / L, (2 * CELL) / L, c / L]); }
+    yield;
     const pos = [], nor = [], col = [], kin = [], C = new THREE.Color(), kindOf = this.kindOf;
     const soil = [];
     for (let j = 0; j <= GRID; j++) for (let i = 0; i <= GRID; i++) soil.push(this.soilColor(x0 + i * CELL, z0 + j * CELL, g[j * W + i], nrm[j * W + i][1]));
+    yield;
     const v = (i, j, hex, k, drop = 0) => {
       const n = nrm[j * W + i], q = 0.93 + noise((x0 + i * CELL) * 0.11, (z0 + j * CELL) * 0.11) * 0.14;
       pos.push(x0 + i * CELL, g[j * W + i] - drop, z0 + j * CELL);
@@ -220,11 +272,13 @@ export class OpenWorld {
       col.push(C.r * q, C.g * q, C.b * q);
       kin.push(k);
     };
-    for (let j = 0; j < GRID; j++)
+    for (let j = 0; j < GRID; j++) {
+      yield;
       for (let i = 0; i < GRID; i++) {
         const y = g[j * W + i], hex = this.soilColor(x0 + (i + 0.5) * CELL, z0 + (j + 0.5) * CELL, y, nrm[j * W + i][1]), k = kindOf(hex);
         for (const [a, c] of [[0, 0], [0, 1], [1, 0], [1, 0], [0, 1], [1, 1]]) v(i + a, j + c, hex, k);
       }
+    }
     // юбка по краю закрывает щель с дальним видом
     const hexE = PAL.grassDark, kE = kindOf(hexE);
     for (let i = 0; i < GRID; i++)
@@ -244,9 +298,17 @@ export class OpenWorld {
     grp.add(land);
 
     const pool = [], bulbs = [], sig = [[], [], [], []];
-    for (const i of this.pointsOf.get(ci + ',' + cj) || []) this.roadPiece(b, i, pool, bulbs);
+    yield;
+    let part = 0;
+    for (const i of this.pointsOf.get(ci + ',' + cj) || []) {
+      this.roadPiece(b, i, pool, bulbs);
+      if (++part % 8 === 0) yield;
+    }
+    yield;
     this.places(b, x0, z0, pool, bulbs);
+    yield;
     this.roadside(b, x0, z0, pool, bulbs, sig, grp);
+    yield;
     sig.forEach((p, k) => {
       if (!p.length) return;
       const q = new THREE.BufferGeometry();
@@ -259,6 +321,7 @@ export class OpenWorld {
       m.castShadow = true;
       grp.add(m);
     }
+    yield;
     if (pool.length) {
       // пятна света под фонарями и сами лампы: видны только ночью
       const p = [], u = [];
@@ -285,7 +348,7 @@ export class OpenWorld {
     const strip = (o0, o1, hex, y0 = 0, y1 = y0, k = 1) => b.quad(at(i, o0, y0), at(j, o0, y0), at(j, o1, y1), at(i, o1, y1), hex, k);
     if (T.nodeAt[i] && T.nodes[T.nodeAt[i]].length > 1 && T.nodes[T.nodeAt[i]][0] === i) {
       // перекрёсток: круглая заплатка закрывает углы между улицами
-      const w = Math.max(...T.nodes[T.nodeAt[i]].map((q) => T.roads[T.road[q]].half)) * 1.5 + 2.5, p = T.pts[i];
+      const w = T.discR(T.nodes[T.nodeAt[i]]), p = T.pts[i];
       for (let k = 0; k < 20; k++) { const a = (k / 20) * 6.2832, c = ((k + 1) / 20) * 6.2832; b.tri([p.x, p.y - 0.03, p.z], [p.x + Math.sin(a) * w, p.y - 0.03, p.z + Math.cos(a) * w], [p.x + Math.sin(c) * w, p.y - 0.03, p.z + Math.cos(c) * w], R.dirt ? PAL.sand : PAL.road); }
     }
     if (i === j) return;
@@ -678,11 +741,11 @@ void main(){
   }
 
   // ---------- дома и деревья крупного участка ----------
-  addSector(id, s) {
+  *addSector(id, s) {
     const b = new Builder(), L = new Leaves(), grp = new THREE.Group();
-    const city = this.track.def.city, lite = city && s.b.length ? this.houses(s.b, true) : null;
+    const city = this.track.def.city, lite = city && s.b.length ? yield* this.houses(s.b, true) : null;
     if (lite) grp.add(lite);
-    else for (const h of s.b) this.building(b, h);
+    else for (const h of s.b) { this.building(b, h); yield; }
     for (const t of s.t) {
       if (t.kind === 'bush') { const q = 1.4 + (t.h % 1.7); L.add('bush', t.x, t.y - 0.2, t.z, q * 1.7, q * 1.15, 2, t.q, t.sh); continue; }
       const H = t.h * 1.25, [cell, k] = { poplar: ['poplar', 0.36], pine: ['pine', 0.56], palm: ['palm', 0.98], round: ['round', 0.8], cactus: ['cactus', 0.42] }[t.kind], hh = t.kind === 'cactus' ? H * 0.55 : H;
@@ -702,12 +765,17 @@ void main(){
     this.group.add(grp);
     this.sectors.set(id, { g: grp, x: s.x, z: s.z, lite, full: null });
   }
-  houses(list, lite) {
-    const b = new Builder();
-    for (const h of list) drawHouse(b, h, lite);
-    const m = b.mesh(this.mat);
-    m.castShadow = m.receiveShadow = !lite;
-    return m;
+  *houses(list, lite) {
+    const g = new THREE.Group();
+    let b = new Builder();
+    const flush = () => { if (b.p.length) { const m = b.mesh(this.mat); m.castShadow = m.receiveShadow = !lite; g.add(m); b = new Builder(); } };
+    for (const h of list) {
+      drawHouse(b, h, lite);
+      if (b.p.length > 90000) flush();
+      yield;
+    }
+    flush();
+    return g;
   }
   building(b, h) {
     if (h.poly) return drawHouse(b, h);
@@ -797,8 +865,7 @@ void main(){
     this.time.value = this.t;
     if (x === undefined) return;
     this.tick = (this.tick || 0) + 1;
-    // по очереди: участок земли, потом порция домов или деревьев
-    this.load(x, z, vx, vz, this.tick % 2 ? 1 : 0);
+    this.stream(x, z, vx, vz);
     this.skyMesh.position.set(x, 0, z);
     if (this.peakMesh && this.eye) this.peakMesh.position.set(this.eye.x * (1 - 1 / PEAK_K), this.eye.y * (1 - 1 / PEAK_K), this.eye.z * (1 - 1 / PEAK_K));
     this.lampMat.opacity = MOOD.night.value;

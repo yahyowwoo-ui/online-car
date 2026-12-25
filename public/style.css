@@ -481,3 +481,42 @@ body.swapped.wheelmode #touch .rs { right: calc(208px + var(--sr)); }
   [data-screen=home] > button small { font-size: 12px; line-height: 1.2; }
   body.touch #ping { top: calc(22px + var(--st)); right: calc(216px + var(--sr)); }
 }
+
+/* ---------- запуск ---------- */
+#bootBar { position: fixed; left: 50%; bottom: calc(14px + var(--sb)); transform: translateX(-50%); z-index: 60; width: min(420px, 86vw); display: flex; align-items: center; gap: 10px; padding: 9px 14px; font-size: 14px; color: #fff; background: rgba(14, 16, 20, .92); border-radius: 10px; }
+#bootBar.gone { display: none; }
+#bootBar span { flex: 1; }
+#bootBar i { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; overflow: hidden; border-radius: 0 0 10px 10px; background: var(--navy2); }
+#bootBar u { display: block; width: 0; height: 100%; background: var(--acc); transition: width .2s; }
+#bootErr { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: flex-end; padding: 16px calc(20px + var(--sr)) 16px 16px; pointer-events: none; }
+#bootErr.hidden { display: none; }
+#bootErr .card { pointer-events: auto; width: min(560px, 100%); max-height: 100%; overflow: auto; }
+#bootErr .row { flex-wrap: wrap; }
+#bootDiag { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; margin: 10px 0 14px; font-size: 13px; }
+#bootDiag dt { color: var(--soft); }
+#bootDiag dd { overflow-wrap: anywhere; }
+#glNote { position: fixed; left: 50%; top: 40%; transform: translateX(-50%); z-index: 65; display: flex; gap: 14px; align-items: center; padding: 14px 20px; font-size: 17px; color: #fff; background: rgba(14, 16, 20, .94); border-radius: 12px; }
+#glNote.hidden { display: none; }
+
+/* ---------- профиль ---------- */
+.two .wide { grid-column: 1 / -1; }
+#pfStats { display: grid; gap: 8px; margin: 10px 0; }
+#pfStats .bar { height: 8px; border-radius: 4px; background: var(--navy2); overflow: hidden; }
+#pfStats u { display: block; height: 100%; background: var(--acc); }
+#pfGoogle { min-height: 44px; margin-top: 8px; color-scheme: light; }
+[data-screen=profile] footer { display: flex; flex-wrap: wrap; gap: 10px; }
+/* кнопки ошибки всегда на виду, даже если текст длиннее экрана */
+#bootErr .row { position: sticky; bottom: -1px; margin-bottom: 0; padding: 8px 0 4px; background: var(--card, #16181d); }
+@media (max-height: 430px) {
+  #bootErr { padding: 8px; }
+  #bootErr .card { padding: 12px 16px; }
+  #bootErr h2 { font-size: 19px; }
+  #bootErr p { margin: 6px 0; font-size: 14px; }
+  #bootErr .row { gap: 6px; flex-wrap: nowrap; }
+  #bootErr .row button { flex: 1; min-height: 44px; padding: 4px 6px; font-size: 13px; }
+  [data-screen=home] .two { grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  [data-screen=home] .two .wide { grid-column: auto; }
+  [data-screen=home] .two .tile { min-height: 48px; padding: 6px 10px; gap: 8px; }
+  [data-screen=home] .two .tile small { display: none; }
+  [data-screen=home] .two .tile b { font-size: 16px; }
+}

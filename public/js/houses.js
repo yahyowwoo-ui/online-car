@@ -255,14 +255,16 @@ function drawPrivate(b, h, lite) {
 export const SIGNS = ['ДОРУХОНА', 'МАҒОЗА', 'НОНВОЙХОНА', 'ЧОЙХОНА', 'ОШХОНА', 'САРТАРОШХОНА', 'ҚАҲВАХОНА', 'ЛИБОС', 'ТЕЛЕФОН', 'МЕВА ВА САБЗАВОТ', 'КИТОБХОНА', 'ГУЛҲО', 'БОНК', 'ШИРИНИҲО', 'ТАЪМИРИ ТЕЛЕФОН', 'ХУШ ОМАДЕД!'];
 // окно в ячейке: [слева, снизу, справа, сверху] в долях — те же числа, что в шейдере
 export const WIN = [[0.2, 0.3, 0.8, 0.82], [0.24, 0.14, 0.76, 0.86], [0.04, 0.06, 0.96, 0.94], [0.3, 0.2, 0.7, 0.86], [0.03, 0.34, 0.97, 0.88], [0.24, 0.3, 0.76, 0.82]];
-export function drawNear(b, h, signs) {
+// генератор: отдаёт управление после каждого ряда окон, чтобы большой дом не строился целиком в одном кадре
+export function* drawNear(b, h, signs) {
   if (isLow(h)) return;
   const f = family(h), F = FAM[f], S = sides(h), [x0, v0, x1, v1] = WIN[f], c = F.trim, max = Math.min(S.floors, 9);
-  S.forEach((s, k) => {
-    const { n, L } = s;
-    if (!n) return;
+  for (let k = 0; k < S.length; k++) {
+    const s = S[k], { n, L } = s;
+    if (!n) continue;
     const cw = L / n;
-    if (f !== GLASS && f !== OFFICE) for (let q = s.shop || f === SOVIET ? 1 : 0; q < max; q++)
+    if (f !== GLASS && f !== OFFICE) for (let q = s.shop || f === SOVIET ? 1 : 0; q < max; q++) {
+      yield;
       for (let u = 0; u < n; u++) {
         const y = h.y + q * S.fh, a = (u + x0) * cw, e = (u + x1) * cw, lo = y + v0 * S.fh, hi = y + v1 * S.fh, r = rnd(h.id * 7 + k, u * 31 + q);
         // подоконник с отливом, наличник сверху и по бокам
@@ -274,6 +276,8 @@ export function drawNear(b, h, signs) {
         if ((f === SOVIET || f === BRICK) && r < 0.2 && q < 7) { const x = e + 0.16 + 0.75 < (u + 1) * cw ? e + 0.14 : a - 0.92; bar(b, s, x, x + 0.78, lo + 0.05, lo + 0.6, 0.08, 0.42, 0xe9ebea); wall(b, s.at(x + 0.12, 0.43), s.at(x + 0.6, 0.43), lo + 0.1, lo + 0.55, 0x8b9296); }
         else if (f === SOVIET && r > 0.93) { const p = s.at(e + 0.3, 0.45), g = (X, Y, Z) => [p[0] + s.ux * X + s.nx * Y, lo + 0.5 + Z, p[1] + s.uz * X + s.nz * Y]; b.lathe((X, Y, Z) => g(X, Y, Z), 9, [[0.42, 0.12], [0.28, 0.02], [0, 0]], 0xdfe2e3); }
       }
+    }
+    yield;
     if (f === CLASSIC || f === STONE_) for (let u = 0.4; u < L; u += 0.8) bar(b, s, u, u + 0.34, h.y + h.H - 0.98, h.y + h.H - 0.75, 0, 0.42, c); // сухарики под карнизом
     // водосточные трубы по углам
     if (f === SOVIET || f === BRICK || f === CLASSIC) bar(b, s, 0.12, 0.26, h.y + 0.3, h.y + h.H - 0.4, 0.02, 0.17, 0x8f979b, 1, true, false);
@@ -281,7 +285,7 @@ export function drawNear(b, h, signs) {
       const H = Math.min(4, S.fh + 0.55), w = Math.min(p.u1 - p.u0 - 0.6, 6.4), m = (p.u0 + p.u1) / 2, y = h.y + H - 0.98;
       signs.push({ a: s.at(m - w / 2, 0.8), q: s.at(m + w / 2, 0.8), lo: y + 0.02, hi: y + 0.6, id: p.id % SIGNS.length, n: [s.nx, s.nz] });
     }
-  });
+  }
 }
 // все вывески — одна картинка
 let atlas = null;

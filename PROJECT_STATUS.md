@@ -9,6 +9,10 @@
 - `scripts/import-dushanbe.py`: перевод данных OpenStreetMap и SRTM в файл города.
 - Комнаты сервера: `FREE` это Залив Аврора, `DUSH` это Душанбе. Пеший игрок шлёт в `state` поле `w`: где стоит его машина.
 
+- `account.js` (сервер) и `public/js/account.js`: аккаунты и кошелёк. SQL в `db/`. Ключи только в окружении Render.
+- `public/index.html`: загрузчик до игры. `public/sw.js`: кэш, версию подставляет сервер.
+- Метка `//nr-end` в конце `game.js`: по ней загрузчик видит, что файл пришёл целиком.
+
 ## После правок
 1. `npm run build` (файл `public/dist/game.js` хранится в git).
 2. Проверить игру локально: `npm start`.

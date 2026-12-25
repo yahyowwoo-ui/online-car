@@ -19,7 +19,7 @@ const cache = new Map(), C = 4;
 function tris(ci, cj) {
   const id = ci + ',' + cj;
   if (cache.has(id)) return cache.get(id);
-  W.addChunk(ci, cj);
+  W.finish(W.addChunk(ci, cj)); // участок строится порциями — здесь сразу целиком
   const g = W.chunks.get(id).g, m = new Map();
   W.chunks.delete(id);
   W.group.clear();

@@ -305,8 +305,8 @@ export class Free {
       if (Math.hypot(s.p.x - p.x, s.p.z - p.z) < 2.6 && Math.abs(s.p.y - p.y) < 3) {
         this.save.found.push(s.k);
         const n = this.save.found.length;
-        this.pay(100, tr`Осколок ${n} из ${this.shards.length}`);
-        if (n === this.shards.length) this.pay(3000, tr('Все осколки найдены!'));
+        this.pay(100, tr`Осколок ${n} из ${this.shards.length}`, { kind: 'mission', id: 'shard' + s.k });
+        if (n === this.shards.length) this.pay(3000, tr('Все осколки найдены!'), null);
         continue;
       }
       pv.copy(s.p).y += Math.sin(this.spin * 2 + s.k) * 0.15;
@@ -333,8 +333,9 @@ export class Free {
   }
 
   // ---------- награды ----------
-  pay(n, why) {
-    this.api.addCoins(n);
+  // info — что произошло: по нему сервер сам решает, сколько начислить
+  pay(n, why, info) {
+    this.api.addCoins(n, info);
     localStorage.setItem('nr_free', JSON.stringify(this.save));
     this.api.hud.message(tr`${why}: +${n} монет`, 2200);
     this.coinsText();
@@ -353,7 +354,7 @@ export class Free {
     if (v > 6) {
       this.clean += go;
       this.save.km += go / 1000;
-      if (this.clean > 1000) (this.clean -= 1000), this.pay(50, tr('Чистый километр'));
+      if (this.clean > 1000) (this.clean -= 1000), this.pay(50, tr('Чистый километр'), { kind: 'km' });
     }
   }
   // занос закончился: очки → монеты
@@ -364,7 +365,7 @@ export class Free {
     this.paid = 0;
     if (this.active?.type === 'drift') return void (this.active.pts += pts);
     const c = Math.min(400, Math.floor(pts / 20));
-    if (c >= 10) this.pay(c, tr`Дрифт ${Math.round(pts)}`);
+    if (c >= 10) this.pay(c, tr`Дрифт ${Math.round(pts)}`, { kind: 'drift', n: c });
   }
   result(e, value, better, text) {
     const n = e.goal.filter((g) => (better > 0 ? value >= g : value <= g)).length, was = this.save.best[e.id], best = was === undefined ? true : better > 0 ? value > was.v : value < was.v, had = was?.n || 0;
@@ -373,7 +374,7 @@ export class Free {
     let coins = n && again ? 40 * n : 0; // повтор тоже приносит немного
     for (let k = had; k < n; k++) coins += STAR_COINS[k];
     if (best) this.save.best[e.id] = { v: value, n: Math.max(n, had) };
-    if (coins) this.pay(coins, e.name);
+    if (coins) this.pay(coins, e.name, { kind: 'mission', id: e.id, stars: n, v: value });
     this.api.hud.center(`${stars(n)}\n${text}`, 3200, 'small');
     if (best && was) this.api.hud.message(tr('Новый рекорд!'), 2000);
     localStorage.setItem('nr_free', JSON.stringify(this.save));

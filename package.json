@@ -1,6 +1,6 @@
 {
   "name": "nitro-rush",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "TOJIKISTON RP: открытый мир и гонки в браузере (Three.js + Node.js WebSocket)",
   "main": "server.js",
   "private": true,
@@ -9,12 +9,16 @@
     "online": "node online.js",
     "build": "node scripts/build-web.mjs",
     "test:surface": "node tests/surface.mjs",
-    "test:wheels": "node tests/wheels.mjs 0 1"
+    "test:wheels": "node tests/wheels.mjs 0 1",
+    "test:fps": "node tests/fps.mjs",
+    "test:db": "node tests/db.mjs",
+    "test:account": "node tests/account.mjs"
   },
   "engines": {
     "node": ">=18"
   },
   "dependencies": {
+    "google-auth-library": "^11.4.1",
     "three": "0.170.0",
     "ws": "^8.18.0"
   },

@@ -85,8 +85,8 @@ export function groundMaterial(sun) {
     s.uniforms.uSunD = MOOD.sunDir;
     s.uniforms.uSunC = MOOD.sunCol;
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float aKind;\nvarying float vKind;\nvarying vec3 vP;\nvarying vec3 vN;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvKind = aKind;\nvP = position;\nvN = normal;');
+      .replace('#include <common>', '#include <common>\nattribute float aKind;\nattribute vec2 aF;\nvarying vec2 vF;\nvarying float vKind;\nvarying vec3 vP;\nvarying vec3 vN;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvKind = aKind;\nvF = aF;\nvP = position;\nvN = normal;');
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>
 uniform sampler2D uN;
@@ -94,6 +94,7 @@ uniform vec2 uSun;
 uniform float uNight, uWet;
 uniform vec3 uSkyC, uSunD, uSunC;
 vec3 glow = vec3(0.0);
+varying vec2 vF;
 varying float vKind;
 varying vec3 vP;
 varying vec3 vN;
@@ -147,6 +148,60 @@ float relief(vec2 uv, float e, vec4 ch) { return dot(texture2D(uN, uv) - texture
     float rip = texture2D(uN, vec2(g.x * 0.05 + g.y * 0.02, g.y * 0.16)).b, grain = texture2D(uN, g * 0.5).r, big = texture2D(uN, g * 0.012).a;
     c *= (0.84 + 0.22 * rip) * mix(0.84 + 0.3 * grain, 1.0, far) * (0.84 + 0.32 * big);
     c *= 1.0 + relief(vec2(g.x * 0.05 + g.y * 0.02, g.y * 0.16), 0.02, vec4(0.0, 0.0, 1.0, 0.0)) * 0.45 * (1.0 - far);
+  } else if (k > 7.5) {
+    // дома Душанбе: семейства 8…13 и витрины 14. vF — место в сетке «окно × этаж»
+    float st = k - 8.0;
+    vec4 R = st < 0.5 ? vec4(0.2, 0.3, 0.8, 0.82) : st < 1.5 ? vec4(0.24, 0.14, 0.76, 0.86) : st < 2.5 ? vec4(0.04, 0.06, 0.96, 0.94) : st < 3.5 ? vec4(0.3, 0.2, 0.7, 0.86) : st < 4.5 ? vec4(0.03, 0.34, 0.97, 0.88) : st < 5.5 ? vec4(0.24, 0.3, 0.76, 0.82) : vec4(0.03, 0.0, 0.97, 1.0);
+    vec2 cell = st < 0.5 ? vec2(3.2, 2.9) : st < 1.5 ? vec2(3.1, 3.3) : st < 2.5 ? vec2(1.55, 3.6) : st < 3.5 ? vec2(3.5, 3.9) : st < 4.5 ? vec2(1.7, 3.5) : st < 5.5 ? vec2(3.0, 3.0) : vec2(2.4, 2.8);
+    vec2 q = fract(vF), id = floor(vF), fw = max(fwidth(vF), vec2(1e-4)), m = vF * cell;
+    float soft = clamp(max(fw.x, fw.y) * 1.5, 0.0, 1.0), near = 1.0 - smoothstep(25.0, 110.0, length(vViewPosition)), rnd = fract(sin(dot(id, vec2(12.9898, 78.233))) * 43758.5453), rn2 = fract(rnd * 57.31);
+    // отделка: стыки панелей, швы камня, кирпич; потёки и пыль у земли
+    float dirt = texture2D(uN, vec2(m.x * 0.021, m.y * 0.012) + 0.13).a, grain = texture2D(uN, m * 0.31).r;
+    c *= (0.9 + 0.2 * dirt) * mix(1.0, 0.9 + 0.2 * grain, near);
+    c *= 0.72 + 0.28 * smoothstep(-0.2, 2.2, m.y);
+    if (st < 0.5) { vec2 e = min(q, 1.0 - q) * cell; c *= 1.0 - 0.3 * (1.0 - smoothstep(0.02, 0.05 + fw.x, min(e.x, e.y))) * (1.0 - soft); }
+    else if (st < 1.5 || (st > 2.5 && st < 3.5)) { vec2 g2 = m / vec2(1.05, 0.55); g2.x += 0.5 * mod(floor(g2.y), 2.0); vec2 e = min(fract(g2), 1.0 - fract(g2)) * vec2(1.05, 0.55); c *= 1.0 - 0.15 * (1.0 - smoothstep(0.008, 0.03, min(e.x, e.y))) * near; c *= 1.0 + 0.07 * (fract(sin(dot(floor(g2), vec2(41.3, 17.7))) * 2437.1) - 0.5) * near; }
+    else if (st > 4.5 && st < 5.5) { vec2 g2 = m / vec2(0.26, 0.085); g2.x += 0.5 * mod(floor(g2.y), 2.0); vec2 e = min(fract(g2), 1.0 - fract(g2)) * vec2(0.26, 0.085); c = mix(c, vec3(0.62, 0.58, 0.52), 0.5 * (1.0 - smoothstep(0.004, 0.014, min(e.x, e.y))) * near); c *= 1.0 + 0.22 * (fract(sin(dot(floor(g2), vec2(41.3, 17.7))) * 2437.1) - 0.5) * near; }
+    // проём
+    vec2 a0 = smoothstep(R.xy - fw, R.xy + fw, q), a1 = 1.0 - smoothstep(R.zw - fw, R.zw + fw, q);
+    float hole = a0.x * a0.y * a1.x * a1.y * step(0.0, vF.y);
+    vec2 w = (q - R.xy) / (R.zw - R.xy);
+    if (st > 2.5 && st < 3.5) { vec2 ar = vec2((w.x - 0.5) * 2.0, (w.y - 0.72) / 0.28); hole *= 1.0 - smoothstep(0.96, 1.04 + fw.x * 4.0, ar.y > 0.0 ? length(ar) : 0.0); } // арочный верх
+    float win = mix(hole, (R.z - R.x) * (R.w - R.y) * step(0.0, vF.y), soft);
+    // рамы и переплёт
+    vec2 sz = (R.zw - R.xy) * cell, e2 = min(w, 1.0 - w) * sz;
+    float fr = 1.0 - smoothstep(0.05, 0.075 + fw.x, min(e2.x, e2.y));
+    if (st < 1.5 || (st > 2.5 && st < 3.5) || (st > 4.5 && st < 5.5)) fr = max(fr, 1.0 - smoothstep(0.025, 0.045 + fw.x, abs(w.x - 0.5) * sz.x));
+    if (st < 2.5 || st > 4.5) fr = max(fr, (1.0 - smoothstep(0.02, 0.04 + fw.y, abs(w.y - 0.72) * sz.y)) * step(st, 5.5));
+    vec3 T = vec3(-vN.z, 0.0, vN.x), V = normalize(vP - cameraPosition);
+    if (dot(T.xz, vec2(dFdx(vP.x), dFdx(vP.z))) * dFdx(vF.x) < 0.0) T = -T;
+    // комната за стеклом: луч взгляда внутри коробки «окно × этаж × 4 м»
+    vec3 rd = vec3(dot(V, T) / cell.x, V.y / cell.y, max(-dot(V, vN), 0.02) / 4.0);
+    vec3 tt = vec3(((rd.x > 0.0 ? 1.0 : 0.0) - q.x) / (abs(rd.x) < 1e-4 ? 1e-4 : rd.x), ((rd.y > 0.0 ? 1.0 : 0.0) - q.y) / (abs(rd.y) < 1e-4 ? 1e-4 : rd.y), 1.0 / rd.z);
+    float th = min(tt.x, min(tt.y, tt.z));
+    vec3 hp = vec3(q, 0.0) + rd * th, room = mix(vec3(0.55, 0.48, 0.38), vec3(0.42, 0.5, 0.54), rn2);
+    if (th == tt.y) room = rd.y > 0.0 ? vec3(0.62) : vec3(0.3, 0.2, 0.13);
+    else if (th == tt.z) room *= 0.85 + 0.35 * step(0.55, fract(hp.x * 2.0 + rnd)) * step(hp.y, 0.42); // мебель у дальней стены
+    room *= 1.0 - 0.62 * hp.z;
+    if (st > 5.5) room = mix(room, vec3(0.9, 0.55, 0.25) * (0.4 + fract(rnd * 9.0)), step(0.35, fract(hp.y * 3.0)) * step(0.45, hp.z) * 0.6); // полки в магазине
+    // шторы и жалюзи
+    float cur = st > 5.5 || (st > 1.5 && st < 2.5) ? 0.0 : step(rn2, 0.62) * (1.0 - smoothstep(0.0, 0.05, min(w.x, 1.0 - w.x) - 0.12 - 0.22 * fract(rnd * 13.7)));
+    vec3 cloth = mix(vec3(0.75, 0.7, 0.6), vec3(0.62, 0.36, 0.28), step(0.7, fract(rnd * 3.3))) * (0.75 + 0.25 * sin(w.x * 60.0));
+    float lit = st > 5.5 ? 0.85 : step(0.52, fract(rnd * 7.31)) * (0.5 + 0.5 * rnd);
+    vec3 inside = mix(room, cloth, cur);
+    float fres = 0.12 + 0.88 * pow(1.0 - max(-dot(V, vN), 0.0), 4.0), up = clamp(reflect(V, vN).y * 1.5 + 0.35, 0.0, 1.0);
+    vec3 refl = mix(vec3(0.50, 0.56, 0.58), mix(uSkyC, vec3(0.22, 0.45, 0.75), 0.5), up) * (0.9 + 0.25 * texture2D(uN, vP.xz * 0.01 + vP.y * 0.013).a);
+    vec3 tint = st > 1.5 && st < 2.5 ? vec3(0.55, 0.75, 0.85) : vec3(0.85, 0.95, 0.95);
+    vec3 glass = mix(inside * 0.26 * tint, refl * tint, clamp(fres + (st > 1.5 && st < 2.5 ? 0.42 : 0.14), 0.0, 0.92));
+    glass = mix(glass, refl * 0.42 * tint, soft);
+    // откос: сверху и сбоку тень — окно утоплено в стену
+    float rev = max(1.0 - smoothstep(0.0, 0.16, (1.0 - w.y) * sz.y), 0.6 * (1.0 - smoothstep(0.0, 0.1, w.x * sz.x)));
+    glass *= 1.0 - 0.6 * rev * (1.0 - soft);
+    vec3 frame = st > 1.5 && st < 2.5 ? vec3(0.2, 0.23, 0.25) : st > 5.5 ? vec3(0.12) : vec3(0.78, 0.77, 0.73);
+    glass = mix(glass, frame * (1.0 - 0.45 * rev), fr * (1.0 - soft) * 0.95);
+    c = mix(c * (1.0 - 0.25 * (1.0 - smoothstep(0.0, 0.05, abs(w.y) + step(0.0, w.y))) * a0.x * a1.x), glass, win);
+    vec3 lamp = mix(vec3(1.0, 0.7, 0.38), vec3(0.85, 0.9, 1.0), step(0.78, fract(rnd * 3.7)));
+    glow = lamp * lit * win * uNight * mix((0.25 + 1.1 * dot(inside, vec3(0.33))) * (1.0 - fr * 0.8), 0.34, soft) * 0.95;
   } else if (k > 5.5) {
     // фасад: этажи и окна по сетке; стекло отражает небо, вдали сетка сливается в ровный тон
     vec2 T = normalize(vec2(-vN.z, vN.x) + 1e-5);

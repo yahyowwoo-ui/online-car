@@ -81,6 +81,7 @@ function build(D) {
 
   return (def = {
     id: 'dushanbe', name: tr('Душанбе'), city: true, data: D, sea: false, gap: 12, passes: 420,
+    y: D.y ? unpack(D.y) : null, lift: new Set(D.lift || []),
     nodes: D.nodes, roads: D.roads.map((r) => ({ ...r, loop: !!r.loop, one: !!r.one })),
     base, over: ground, under: (x, z) => sample(deep, x, z) > 0.25, coverAt, rivers, lakes, parks, at, district,
     ring: { ...D.ring, low: low - 12 },
@@ -88,6 +89,12 @@ function build(D) {
     surface: (x, z) => (coverAt(x, z) === COVER.town ? 'road' : 'grass'),
     fill: (T) => fillTown(T, D, def),
   });
+}
+
+// высоты дорог посчитаны заранее (scripts/bake-dushanbe.mjs): сантиметры, разность с предыдущей точкой
+function unpack(a) {
+  let v = 0;
+  return Float32Array.from(a, (d) => (v += d) / 100);
 }
 
 // ---------- дома, деревья, стоянки ----------
@@ -120,13 +127,15 @@ function fillTown(T, D, def) {
       const A = (u1 - u0) * (v1 - v0);
       if (!best || A < best.A) best = { A, ux, uz, u: (u0 + u1) / 2, v: (v0 + v1) / 2, hx: (u1 - u0) / 2, hz: (v1 - v0) / 2 };
     }
-    let y = 1e9;
-    for (const q of p) y = Math.min(y, T.groundAt(q[0], q[1]));
+    // на склоне: первый этаж — чуть выше середины перепада, цоколь уходит вниз до самой земли
+    let low = 1e9, hi = -1e9;
+    for (const q of p) { const g = T.groundAt(q[0], q[1]); (low = Math.min(low, g)), (hi = Math.max(hi, g)); }
+    const y = low + Math.min(3, (hi - low) * 0.75);
     // местная ось x коробки — вдоль (ux, uz): c = ux, s = -uz
     const yaw = Math.atan2(-best.uz, best.ux), bx = best.u * best.ux - best.v * best.uz, bz = best.u * best.uz + best.v * best.ux, rect = Math.abs(area) / best.A > 0.86;
     if (rect) S.box++, T.box(bx, bz, best.hx, best.hz, yaw, b.h);
     else for (let i = 0; i < m; i++) { const a = p[i], q = p[(i + 1) % m], L = Math.hypot(q[0] - a[0], q[1] - a[1]); if (L > 0.3) S.wall++, T.box((a[0] + q[0]) / 2, (a[1] + q[1]) / 2, L / 2, 0.45, Math.atan2(-(q[1] - a[1]) / L, (q[0] - a[0]) / L), b.h); }
-    T.buildings.push({ x: cx, z: cz, w: best.hx * 2, d: best.hz * 2, H: b.h, yaw, y, id: T.buildings.length, poly: p, rect, t: b.t, n: b.n, exact: b.e, bx, bz });
+    T.buildings.push({ x: cx, z: cz, w: best.hx * 2, d: best.hz * 2, H: b.h, yaw, y, low, id: T.buildings.length, poly: p, rect, t: b.t, n: b.n, exact: b.e, bx, bz });
   }
   // деревья: аллеи вдоль улиц, парки
   const add = (x, z, kind, H) => { T.trees.push({ x, z, y: T.soil(x, z), kind, h: H, q: r() * 6.28, sh: 0.78 + r() * 0.3 }); if (kind !== 'bush') T.solid({ x, z, r: 0.35 }); };
@@ -189,7 +198,10 @@ function spotGarages(T, D, def) {
     if (ok) out.push({ id: 'd' + out.length, name: `${tr('Гараж')} ${out.length + 1}`, x, z, yaw, y: 0 });
   }
   T.garages = def.garages = out;
-  for (const g of out) g.y = T.groundAt(g.x, g.z);
+  // пол — вровень с улицей перед воротами, земля вокруг выравнивается
+  for (const g of out) { const o = T.nearest(g.x + Math.sin(g.yaw) * 25, g.z + Math.cos(g.yaw) * 25); g.y = o ? T.pts[o.i].y - 0.05 : T.groundAt(g.x, g.z); }
+  T.level = out;
+  T.heights.clear();
 }
 function rng(s) {
   return () => {
@@ -200,72 +212,7 @@ function rng(s) {
   };
 }
 
-// ---------- как рисуется дом ----------
-export const STONE = [0xf1ece1, 0xe9dfcc, 0xe2d6c0, 0xf3ead6, 0xdccfb8, 0xeae4d8, 0xcdbb9f, 0xd8dde0]; // светлый камень и штукатурка: окна рисует шейдер
-const WALLS = [0xefe6d4, 0xe8dcc4, 0xdfcdb0, 0xe6e4dc, 0xd9c3a2], ROOFS = [0x8a4a3a, 0x9aa3a8, 0x6d7f78, 0xa8583c, 0x7c8890], SIGN = [0x1f8a5a, 0xc23b2e, 0x2a6cb0, 0xe39a1f, 0x7a3f8c];
-export function drawHouse(b, h) {
-  const p = h.poly, m = p.length, y0 = h.y - 2.5, y1 = h.y + h.H, low = h.H < 7.6, hex = low ? WALLS[h.id % 5] : STONE[h.id % 8], big = h.w * h.d > 260;
-  const wall = (a, q, lo, hi, c, k = 1) => b.quad([a[0], lo, a[1]], [q[0], lo, q[1]], [q[0], hi, q[1]], [a[0], hi, a[1]], c, k);
-  for (let i = 0; i < m; i++) {
-    // контур идёт так, что наружная сторона справа — переворачиваем для правильных нормалей
-    const q = p[i], a = p[(i + 1) % m], L = Math.hypot(q[0] - a[0], q[1] - a[1]);
-    if (L < 0.05) continue;
-    const ux = (q[0] - a[0]) / L, uz = (q[1] - a[1]) / L, nx = -uz, nz = ux;
-    const at = (u, o = 0) => [a[0] + ux * u + nx * o, a[1] + uz * u + nz * o];
-    wall(a, q, y0, y1, hex);
-    if (low) {
-      // окна и дверь частного дома
-      const n = Math.min(5, Math.floor(L / 3.4));
-      for (let k = 0; k < n; k++) {
-        const u = ((k + 0.5) / n) * L, door = i === 0 && k === n >> 1;
-        wall(at(u - 0.62, 0.07), at(u + 0.62, 0.07), h.y + (door ? 0 : 0.95), h.y + 2.35, 0xf4f1ea);
-        wall(at(u - 0.5, 0.1), at(u + 0.5, 0.1), h.y + (door ? 0 : 1.07), h.y + 2.23, door ? 0x5a3d2a : 0x35505e, 1.05);
-        if (h.H > 6 && !door) wall(at(u - 0.5, 0.1), at(u + 0.5, 0.1), h.y + 4.3, h.y + 5.5, 0x35505e, 1.05);
-      }
-    } else {
-      // цоколь, карниз; у больших домов первый этаж — магазины с витринами
-      wall(at(-0.1, 0.12), at(L + 0.1, 0.12), y0, h.y + 0.7, 0xb9b0a0);
-      wall(at(-0.35, 0.35), at(L + 0.35, 0.35), y1 - 0.5, y1 + 0.7, 0xf4f0e6);
-      if (big && L > 14 && (h.id + i) % 3 === 0) {
-        wall(at(0, 0.3), at(L, 0.3), y0, h.y + 3.9, 0xd9d2c4);
-        const n = Math.floor(L / 4.2), s = L / n;
-        for (let k = 0; k < n; k++) wall(at((k + 0.1) * s, 0.36), at((k + 0.9) * s, 0.36), h.y + 0.45, h.y + 2.9, 0x2f5f70, 1.15);
-        wall(at(0.4, 0.42), at(L - 0.4, 0.42), h.y + 3.05, h.y + 3.8, SIGN[(h.id * 7 + i) % 5]);
-      } else if (h.t === 'apartments' && L > 11) {
-        // балконы панельных домов: выступ с торцами
-        const n = Math.max(1, Math.floor(L / 9));
-        for (let k = 0; k < n; k++) for (let y = h.y + 4.3; y < y1 - 2.4; y += 3.3) {
-          const u = ((k + 0.5) / n) * L, A = at(u - 1.5, 1.05), B = at(u + 1.5, 1.05);
-          wall(A, B, y, y + 1.05, 0xf1ede4);
-          wall(at(u - 1.5, 0), A, y, y + 1.05, 0xd8d2c6);
-          wall(B, at(u + 1.5, 0), y, y + 1.05, 0xd8d2c6);
-          const [P, Q] = [at(u - 1.5, 0), at(u + 1.5, 0)];
-          b.quad([P[0], y, P[1]], [Q[0], y, Q[1]], [B[0], y, B[1]], [A[0], y, A[1]], 0xb9b3a8);
-        }
-      }
-    }
-  }
-  if (low && h.rect) {
-    // вальмовая крыша со свесом
-    const c = Math.cos(h.yaw), s = Math.sin(h.yaw), f = (x, y, z) => [h.bx + x * c + z * s, y, h.bz - x * s + z * c], long = h.w > h.d, X = h.w / 2 + 0.55, Z = h.d / 2 + 0.55, t = Math.min(X, Z) * 0.62, r = long ? X - Z * 0.9 : Z - X * 0.9, hx = ROOFS[h.id % 5];
-    const A = f(-X, y1 - 0.1, Z), B = f(X, y1 - 0.1, Z), C = f(X, y1 - 0.1, -Z), E = f(-X, y1 - 0.1, -Z), P = long ? f(-r, y1 + t, 0) : f(0, y1 + t, r), Q = long ? f(r, y1 + t, 0) : f(0, y1 + t, -r);
-    if (long) b.quad(A, B, Q, P, hx), b.quad(C, E, P, Q, hx), b.tri(B, C, Q, hx), b.tri(E, A, P, hx);
-    else b.quad(B, C, Q, P, hx), b.quad(E, A, P, Q, hx), b.tri(A, B, P, hx), b.tri(C, E, Q, hx);
-    b.quad(E, C, B, A, 0x8d867a);
-    return;
-  }
-  const top = low ? y1 : y1 + 0.35, v = p.map(([x, z]) => new THREE.Vector2(x, z));
-  for (const [i, j, k] of THREE.ShapeUtils.triangulateShape(v, [])) {
-    const t = [p[i], p[j], p[k]], up = (t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[1][1] - t[0][1]) * (t[2][0] - t[0][0]) < 0;
-    if (!up) t.reverse();
-    b.tri(...t.map(([x, z]) => [x, top, z]), low ? ROOFS[h.id % 5] : 0xb4b2ac);
-  }
-  // техника на крыше
-  if (!low && big) {
-    const c = Math.cos(h.yaw), s = Math.sin(h.yaw), f = (x, y, z) => [h.bx + x * c + z * s, y, h.bz - x * s + z * c];
-    if (h.rect) b.box(f, -h.w * 0.12, h.w * 0.12, y1, y1 + 2.6, -h.d * 0.16, h.d * 0.16, 0xc9c5bb);
-  }
-}
+export const STONE = [];
 
 // ---------- достопримечательности: свои модели на настоящих местах, размеры приблизительные ----------
 export const SIGHTS = [

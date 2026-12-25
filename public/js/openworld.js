@@ -6,9 +6,10 @@ import { groundMaterial, Leaves, leafMaterial, skyMaterial, waterMaterial, KIND,
 import { drawTower, PLAZA } from './city.js';
 import { parkedCar } from './car.js';
 import { SIZE, SEA, CHUNK, CELL, GRID, noise, seeded } from './open.js';
-import { drawHouse, drawSights, peaksGeometry, PEAK_K, COVER, SIGHTS } from './dushanbe.js';
+import { drawSights, peaksGeometry, PEAK_K, COVER, SIGHTS } from './dushanbe.js';
 
 const NEAR = 430, SECTOR = 500, SECTOR_R = 1500;
+import { drawHouse, drawNear, signMesh, isLow } from './houses.js';
 const TOWN = 0xa79d8a; // утоптанная земля и старый асфальт дворов
 const BOX = [0xc23b2e, 0x2a6cb0, 0x2f8f5b, 0xe39a1f, 0x7d8790, 0xe6e2d8];
 const HOUSE = ['wallA', 'wallB', 'wallC', 'wallD'];
@@ -75,6 +76,7 @@ export class OpenWorld {
       for (let k = 0; k < s.b.length; k += 9) jobs.set(id + '#' + n++, { b: s.b.slice(k, k + 9), t: [], x: s.x, z: s.z });
       for (let k = 0; k < s.t.length; k += 170) jobs.set(id + '#' + n++, { b: [], t: s.t.slice(k, k + 170), x: s.x, z: s.z });
     }
+    for (const s of jobs.values()) if (s.b.length) (s.cx = s.b.reduce((a, h) => a + h.x, 0) / s.b.length), (s.cz = s.b.reduce((a, h) => a + h.z, 0) / s.b.length);
     this.inSector = jobs;
     this.pointsOf = new Map(); // участок → точки дорог в нём
     const T = this.track;
@@ -103,6 +105,18 @@ export class OpenWorld {
     for (const [id, s] of this.inSector) if (!this.sectors.has(id)) { const d = Math.hypot(s.x - ax, s.z - az); if (d < SECTOR_R * this.reach) sec.push([d, id, s]); }
     sec.sort((p, q) => p[0] - q[0]);
     for (const [, id, s] of sec.slice(0, n > 4 ? 26 : rest)) this.addSector(id, s);
+    // дома: рядом полные, дальше облегчённые; за кадр меняем не больше одной порции
+    if (this.track.def.city) {
+      let left = n > 4 ? 40 : 1;
+      const R = (this.high ? 400 : 240) * this.reach;
+      for (const [id, c] of this.sectors) {
+        const s = this.inSector.get(id);
+        if (!s.b.length) continue;
+        const d = Math.hypot(s.cx - ax, s.cz - az);
+        if (d > R + 110 && c.full) (c.g.remove(c.full), c.full.geometry.dispose(), (c.full = null), (c.lite.visible = true));
+        else if (d < R && !c.full && left) (left--, (c.full = this.houses(s.b, false)), c.g.add(c.full), (c.lite.visible = false));
+      }
+    }
     for (const [k, c] of this.chunks)
       if (Math.hypot(c.x - x, c.z - z) > near + 170) {
         this.group.remove(c.g);
@@ -116,8 +130,30 @@ export class OpenWorld {
         c.g.traverse((o) => o.geometry && o.geometry.dispose());
         this.sectors.delete(k);
       }
+    if (this.track.def.city) this.closeUp(x, z);
     if (this.dirty) this.cutFar();
     this.pending = want.length + sec.length;
+  }
+
+  // мелкие детали домов — только рядом с игроком, по одному дому за раз
+  closeUp(x, z) {
+    this.close ??= new Map();
+    const far = this.high ? 135 * this.reach : 0;
+    for (const [h, o] of this.close) if (!far || Math.hypot(h.x - x, h.z - z) > far + 60) (this.group.remove(o), o.traverse((q) => q.geometry?.dispose()), this.close.delete(h));
+    if (!far || (this.tick || 0) % 3) return;
+    let best = null, bd = far;
+    for (const h of this.track.buildings) {
+      if (isLow(h) || this.close.has(h)) continue;
+      const d = Math.hypot(h.x - x, h.z - z) - Math.max(h.w, h.d) / 2;
+      if (d < bd) (bd = d), (best = h);
+    }
+    if (!best || this.close.size > 46) return;
+    const b = new Builder(), signs = [], g = new THREE.Group();
+    drawNear(b, best, signs);
+    if (b.p.length) { const m = b.mesh(this.mat); m.receiveShadow = true; m.castShadow = bd < 60; g.add(m); }
+    if (signs.length) { const m = signMesh(signs); m.userData.keepMat = true; g.add(m); }
+    this.group.add(g);
+    this.close.set(best, g);
   }
 
   // дальний вид: весь рельеф крупной сеткой и ленты дорог; под загруженными участками вырезаем
@@ -281,16 +317,22 @@ export class OpenWorld {
     strip(o, h, PAL.road);
     if (R.walk && !bridge) {
       for (const s of [-1, 1]) {
-        // рядом другая проезжая часть — вместо тротуара газон
-        if (T.def.city) { const e = T.at(i, s * (h + 4)), o = T.nearest(e.x, e.z); if (o && T.road[o.i] !== T.road[i] && o.d < T.roads[T.road[o.i]].half + 1.5) { const v = s > 0 ? [h, h + 2.4] : [-h - 2.4, -h]; strip(...v, PAL.verge, 0.02); continue; } }
-        const q = (a, c, hex, ya, yc) => (s > 0 ? strip(a, c, hex, ya, yc) : strip(-c, -a, hex, yc, ya));
+        // рядом другая проезжая часть — вместо тротуара газон или ничего (те же полосы считает физика: open.js → strips)
+        const side = T.walkSide(i, s);
+        if (side < 2) {
+          if (side) strip(...(s > 0 ? [h, h + 2.4] : [-h - 2.4, -h]), PAL.verge, 0.02);
+          const e = s * (h + (side ? 2.4 : 0)), w = [at(i, e, 0.02), at(j, e, 0.02), at(j, e, -2.2), at(i, e, -2.2)];
+          b.quad(...(s > 0 ? w.reverse() : w), 0x8f8a80);
+          continue;
+        }
+        const q = (a, c, hex, ya, yc = ya) => (s > 0 ? strip(a, c, hex, ya, yc) : strip(-c, -a, hex, yc, ya));
         q(h, h + 0.02, 0xa9a59b, 0, 0.16);
         q(h + 0.02, h + 0.3, 0xd6d2c8, 0.16);
         q(h + 0.3, h + 5.4, rel % 2 ? PAL.pave : PAL.paveDark, 0.16);
-        q(h + 5.4, h + 5.42, 0xa9a59b, 0.16, -0.5);
+        q(h + 5.4, h + 5.42, 0xa9a59b, 0.16, T.def.city ? -2.2 : -0.5);
       }
       // «зебра» у перекрёстка
-      if (T.crossR[j] >= 0.5 !== T.crossR[i] >= 0.5) for (let k = -Math.floor(h - 0.6); k < h - 0.6; k += 1.3) strip(k, k + 0.65, PAL.white, 0.022);
+      if (T.crossR[j] >= 0.5 !== T.crossR[i] >= 0.5) for (let k = -Math.floor(h - 0.6); k < h - 0.6; k += 1.3) strip(k, k + 0.65, PAL.white, 0.014);
     } else if (!bridge) {
       strip(-h - 4.8, -h - 1.2, PAL.verge, -0.9, -0.03);
       strip(-h - 1.2, -h, PAL.shoulder, -0.03, 0);
@@ -304,7 +346,7 @@ export class OpenWorld {
         b.quad(...(s > 0 ? q.reverse() : q), 0xe8ecef);
       }
       b.quad(at(i, h + 2.4, -1.8), at(j, h + 2.4, -1.8), at(j, -h - 2.4, -1.8), at(i, -h - 2.4, -1.8), 0x9aa5b0, 0.7);
-      if (rel % 9 === 0) for (const s of [-6, 6]) { const p = at(i, s); b.lathe((x, y, z) => [p[0] + x, p[1] + y, p[2] + z], 10, [[2, -30], [1.5, -1.8]], 0xd4d9de); }
+      if (rel % 9 === 0) for (const s of [-1, 1]) { const p = at(i, s * Math.min(6, h * 0.6)); if (T.def.city && T.paved(p[0], p[2], T.road[i], p[1] - 5.6, 1.2)) continue; b.lathe((x, y, z) => [p[0] + x, p[1] + y, p[2] + z], 10, [[2, -30], [1.5, -1.8]], 0xd4d9de); }
     }
     if (T.rail[i] && T.rail[j])
       for (const s of [-1, 1]) {
@@ -320,7 +362,11 @@ export class OpenWorld {
     // фонари
     const gap = R.k === 'hw' ? 12 : R.walk ? 8 : 0;
     if (gap && rel % gap === 4 && !cr) {
-      const s = Math.floor(rel / gap) % 2 ? 1 : -1, e = h + (R.walk ? 1 : 2.6), p = at(i, s * e, 0), d = T.side[i], H = R.k === 'st' ? 7 : 9;
+      const e = h + (R.walk ? 1 : 2.6), busy = (q) => { const o = at(i, q * e); return T.def.city && T.paved(o[0], o[2], T.road[i], o[1], 0.6, i); };
+      let s = Math.floor(rel / gap) % 2 ? 1 : -1;
+      if (busy(s)) s = -s; // столб не ставим на проезжую часть соседней улицы
+      if (busy(s)) return;
+      const p = at(i, s * e, 0), d = T.side[i], H = R.k === 'st' ? 7 : 9;
       const f = (x, y, z) => [p[0] - d.x * s * z + d.z * x, p[1] + y, p[2] - d.z * s * z - d.x * x];
       b.lathe(f, 6, [[0.15, -0.6], [0.08, H]], PAL.railDark);
       b.box(f, -0.06, 0.06, H - 0.1, H, 0, 2.6, PAL.railDark);
@@ -634,7 +680,9 @@ void main(){
   // ---------- дома и деревья крупного участка ----------
   addSector(id, s) {
     const b = new Builder(), L = new Leaves(), grp = new THREE.Group();
-    for (const h of s.b) this.building(b, h);
+    const city = this.track.def.city, lite = city && s.b.length ? this.houses(s.b, true) : null;
+    if (lite) grp.add(lite);
+    else for (const h of s.b) this.building(b, h);
     for (const t of s.t) {
       if (t.kind === 'bush') { const q = 1.4 + (t.h % 1.7); L.add('bush', t.x, t.y - 0.2, t.z, q * 1.7, q * 1.15, 2, t.q, t.sh); continue; }
       const H = t.h * 1.25, [cell, k] = { poplar: ['poplar', 0.36], pine: ['pine', 0.56], palm: ['palm', 0.98], round: ['round', 0.8], cactus: ['cactus', 0.42] }[t.kind], hh = t.kind === 'cactus' ? H * 0.55 : H;
@@ -652,7 +700,14 @@ void main(){
       grp.add(m);
     }
     this.group.add(grp);
-    this.sectors.set(id, { g: grp, x: s.x, z: s.z });
+    this.sectors.set(id, { g: grp, x: s.x, z: s.z, lite, full: null });
+  }
+  houses(list, lite) {
+    const b = new Builder();
+    for (const h of list) drawHouse(b, h, lite);
+    const m = b.mesh(this.mat);
+    m.castShadow = m.receiveShadow = !lite;
+    return m;
   }
   building(b, h) {
     if (h.poly) return drawHouse(b, h);
@@ -771,7 +826,7 @@ void main(){
     this.group.traverse((o) => {
       if (o.userData.keep) return;
       if (o.geometry) o.geometry.dispose();
-      if (o.material && !mats.has(o.material)) (o.material.map?.dispose(), o.material.dispose());
+      if (o.material && !mats.has(o.material) && !o.userData.keepMat) (o.material.map?.dispose(), o.material.dispose());
     });
     this.leaf.map?.dispose();
     this.lampMat.map?.dispose();

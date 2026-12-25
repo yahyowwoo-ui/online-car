@@ -10,7 +10,7 @@ import { Free } from './free.js';
 import { setupTone, Eye, GAIN, GOAL } from './tone.js';
 import { MOOD, setCarSky } from './nature.js';
 import { GEARS, carContact, CAR_STATS, PLAIN, figures } from './drive.js';
-import { download,
+import { download, plantWheels,
   createCar, modelsLoaded, animateCar, setCarDetail, makeLabel, disposeCar, CarPhysics, rideHeight, seat, flightPitch, pieceOf, PARTS, WHEEL_BIT, BOOM, MAX_SPEED, CAR_MODELS, loadModel, loadRest, onModel, hasModel,
   PAINTS, POLICE_MODELS, CAR_SPECS, DEFAULT_MODEL, DEFAULT_PAINT, paintHex,
 } from './car.js';
@@ -89,6 +89,7 @@ const LEVELS = {
   extreme: { pr: 3, near: 45, px: 4096, far: 1.4 },
 };
 let quality = LEVELS[localStorage.getItem('nr_gfx')] ? localStorage.getItem('nr_gfx') : 'auto';
+let carQ = ['low', 'medium', 'high', 'ultra'].includes(localStorage.getItem('nr_carq')) ? localStorage.getItem('nr_carq') : 'auto'; // качество своей машины
 let autoLow = false; // «Авто» само выключило тени и часть дыма: устройство не тянет
 let highQuality = quality !== 'low';
 let dynScale = 1;
@@ -105,7 +106,11 @@ function applyQuality() {
     if (world.reach) world.reach = L.far;
   }
   gfx.low = !highQuality;
-  gfx.near = L.near;
+  // своя машина: при слабой графике города остаётся подробной, пока хватает кадров
+  const cq = carQ !== 'auto' ? carQ : quality === 'min' || autoMin ? 'low' : !highQuality ? (isCoarse ? 'medium' : 'high') : 'high';
+  gfx.ownLow = cq === 'low';
+  gfx.ownHi = cq === 'high' || cq === 'ultra';
+  gfx.near = cq === 'ultra' ? Math.max(L.near, 30) : L.near;
   if (SHADOW_PX !== L.px) {
     SHADOW_PX = Math.min(L.px, renderer.capabilities.maxTextureSize);
     sun.shadow.mapSize.set(SHADOW_PX, SHADOW_PX);
@@ -373,7 +378,7 @@ let lobbyPlayers = [];
 // камеры: сзади, сзади подальше, с капота, из салона (салон есть только у подробной машины)
 const CAMS = [tr('Камера сзади'), tr('Камера подальше'), tr('Камера с капота'), tr('Камера из салона')];
 function nextCam() {
-  camMode = (camMode + 1) % (gfx.low ? 3 : 4);
+  camMode = (camMode + 1) % (gfx.ownHi ? 4 : 3);
   localStorage.setItem('nr_cam', camMode);
   hud.message(CAMS[camMode], 1100);
 }
@@ -757,6 +762,12 @@ $('blurSeg').onclick = (e) => {
   localStorage.setItem('nr_blur', v);
   applyControls();
 };
+for (const b of $('carqSeg').children) (b.classList.toggle('on', b.dataset.v === carQ)), (b.onclick = () => {
+  carQ = b.dataset.v;
+  localStorage.setItem('nr_carq', carQ);
+  for (const x of $('carqSeg').children) x.classList.toggle('on', x === b);
+  applyQuality();
+});
 $('gfxSeg').onclick = (e) => {
   const v = e.target.dataset && e.target.dataset.v;
   if (!v) return;
@@ -2319,7 +2330,9 @@ function updateLocal(dt, now) {
   // визуал машины
   const g = myCar.group;
   g.position.copy(phys.pos);
-  g.rotation.set(phys.pitch, phys.yaw, 0, 'YXZ');
+  g.rotation.set(phys.pitch, phys.yaw, phys.roll, 'YXZ');
+  if (track.free && phys.ride.air <= 0) plantWheels(myCar, track, phys.pos.y);
+  else myCar.plant = null;
   // крен, клевок и приседание считает подвеска в animateCar (car.js → SUSPENSION)
   setCarDetail(myCar, 0);
   animateCar(myCar, dt, phys.fwd, phys.steer * 0.45, phys.boosting, phys.braking || locked);
@@ -2389,7 +2402,7 @@ function updateLocal(dt, now) {
     if (n) sparks.emit(phys.scrape.x, phys.scrape.y, phys.scrape.z, phys.vx, phys.vz, n);
   } else sparkAcc = 0;
   // тряска на поребриках
-  myCar.body.position.y = phys.onCurb && Math.abs(phys.fwd) > 5 ? (Math.random() - 0.5) * 0.06 : 0;
+  if (phys.onCurb && Math.abs(phys.fwd) > 5) myCar.body.position.y += (Math.random() - 0.5) * 0.06;
 
   // очки дрифта: в конце заноса дают нитро
   if (phys.drifting && phys.onRoad) {
@@ -2682,11 +2695,13 @@ function updateRemotes(dt, now) {
     s.x = r.x;
     s.z = r.z;
     s.r = r.yaw;
+    const ownRef = track.refY;
+    if (track.free) track.refY = s.y; // высота друга: он может быть на мосту, а мы под ним
     const pr = track.project(s.x, s.z, r.hint);
     r.hint = pr.i;
     r.ride ??= {};
     const st = seat(track, s.x, s.z, s.r, r.hint, pr);
-    rideHeight(r.ride, st.ground + st.ramp, st.ramp, Math.min(dt, 0.05));
+    rideHeight(r.ride, st.ground + st.ramp, st.ramp, Math.min(dt, 0.05), track.free);
     const fly = r.ride.air > 0, tilt = fly ? -Math.atan2(r.ride.vy, Math.max(10, Math.abs(s.s))) : st.pitch;
     const pitch = (r.pitch = (r.pitch ?? tilt) + (tilt - (r.pitch ?? tilt)) * (fly ? Math.min(1, dt * 5) : st.ramp > 0 ? 1 : Math.min(1, dt * 25)));
     if (fly) r.pitch = flightPitch(r.pitch, r.ride.y - st.ground);
@@ -2696,8 +2711,12 @@ function updateRemotes(dt, now) {
     r.ground = st.ground;
     s.y = r.ride.y;
     r.car.group.position.set(s.x + r.bx, s.y, s.z + r.bz);
-    r.car.group.rotation.set(fly ? r.pitch : pitch, s.r, 0, 'YXZ');
+    r.roll = (r.roll || 0) + ((fly ? 0 : st.roll) - (r.roll || 0)) * Math.min(1, dt * 12);
+    r.car.group.rotation.set(fly ? r.pitch : pitch, s.r, r.roll, 'YXZ');
     const camD = Math.hypot(s.x - camera.position.x, s.z - camera.position.z);
+    if (track.free && !fly && camD < 45) plantWheels(r.car, track, s.y);
+    else r.car.plant = null;
+    track.refY = ownRef;
     setCarDetail(r.car, camD * (highQuality ? 1 : 2.2));
     if (r.car.tag) r.car.tag.visible = camD > 11 && camD < 140; // вплотную ник закрывал бы полэкрана
     animateCar(r.car, dt, s.s, 0, !!s.n, !!s.b);

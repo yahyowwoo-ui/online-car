@@ -154,18 +154,31 @@ class Body:
                 u = t * 2
                 y = lerp(sy, wy, u)
                 x = lerp(sx, wx, 1 - (1 - u) ** 2.2)
+                # впадина над порогом между колёсами: борт не надутый, а подтянутый
+                za, zb = min(C['axle']), max(C['axle'])
+                x -= C.get('scoop', 0.0) * math.exp(-((u - 0.46) / 0.2) ** 2) * smooth(za + 0.38, za + 0.95, zz) * smooth(zb - 0.38, zb - 0.95, zz)
             else:
                 u = t * 2 - 1
                 y = lerp(wy, by, u)
                 x = lerp(wx, bx, u ** 2.0)
                 # подштамповка: чёткое ребро вдоль борта, под ним лёгкая впадина
-                if u < 0.6: x -= C.get('crease', 0.016) * math.exp(-((u - 0.6) / 0.28) ** 2) * smooth(self.zt, self.zt + 0.5, zz) * smooth(self.zn, self.zn - 0.6, zz)
+                ln = C.get('line', 0.0)
+                if ln:
+                    # плечо с подрезом: под ребром борт резко уходит внутрь — на краске чёткая линия света
+                    if u < 0.63: x -= ln * smooth(0.05, 1.0, u / 0.63) * smooth(self.zt - 0.05, self.zt + 0.35, zz) * smooth(self.zn - 0.1, self.zn - 0.7, zz)
+                elif u < 0.6: x -= C.get('crease', 0.016) * math.exp(-((u - 0.6) / 0.28) ** 2) * smooth(self.zt, self.zt + 0.5, zz) * smooth(self.zn, self.zn - 0.6, zz)
             return x, y, zz
         if sec == 1:
             return lerp(bx, ex, t) + math.sin(t * math.pi) * C.get('glassbulge', 0.018) * smooth(0.08, 0.3, ey - by), lerp(by, ey, t), zz
         p, k = C.get('crown', (2.4, 1.7))
         x = ex * math.cos(t * math.pi / 2) if t < 1 else 0.0
-        return x, ey + (ty - ey) * max(0.0, 1 - (x / max(ex, 1e-4)) ** p) ** (1 / k), zz
+        y = ey + (ty - ey) * max(0.0, 1 - (x / max(ex, 1e-4)) ** p) ** (1 / k)
+        if C.get('hood'):
+            # силовой купол капота с двумя рёбрами
+            z0, z1, xa, xb, h = C['hood']
+            f = smooth(z0, z0 + 0.12, zz) * smooth(z1, z1 - 0.5, zz)
+            if f > 0: y += h * f * (1 if x < lerp(xa, xb, clamp((zz - z0) / (z1 - z0))) else 0)
+        return x, y, zz
 
     def loft(self):
         C, q = self.C, self.q

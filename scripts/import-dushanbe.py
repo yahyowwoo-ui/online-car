@@ -24,11 +24,12 @@ for e in load('roads'):
     try: lanes = int(float(t.get('lanes', '0').split(';')[0]))
     except ValueError: lanes = 0
     link = t['highway'].endswith('_link')
+    bridge = t.get('bridge') not in (None, 'no') and float(t.get('layer', '1') or 1) > 0
     if not lanes: lanes = (1 if link else {5: 3, 4: 3, 3: 2, 2: 2, 1: 1}[RANK[hw]]) if one else {5: 6, 4: 4, 3: 4, 2: 2, 1: 2}[RANK[hw]]
     lanes = min(lanes, 4 if one else 8)
     run = []
     def flush():
-        if len(run) > 1: ways.append({'n': run[:], 'name': name_of(t), 'rank': RANK[hw], 'one': one, 'lanes': lanes, 'link': link})
+        if len(run) > 1: ways.append({'br': bridge, 'n': run[:], 'name': name_of(t), 'rank': RANK[hw], 'one': one, 'lanes': lanes, 'link': link})
         run.clear()
     ids = e['nodes'] if t.get('oneway') != '-1' else e['nodes'][::-1]
     geo = e['geometry'] if t.get('oneway') != '-1' else e['geometry'][::-1]
@@ -57,6 +58,11 @@ for w in ways:
         if not n or n[-1] != i: n.append(i)
     w['n'] = n
 ways = [w for w in ways if len(w['n']) > 1]
+# мосты: отрезки, которые идут над другой дорогой или рекой
+spans = {}
+for w in ways:
+    if w['br']:
+        for a, b in zip(w['n'], w['n'][1:]): spans[frozenset((a, b))] = 1
 def angle(a, b, c):
     u, v = (pos[b][0] - pos[a][0], pos[b][1] - pos[a][1]), (pos[c][0] - pos[b][0], pos[c][1] - pos[b][1])
     return abs(math.degrees(math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1])))
@@ -145,6 +151,8 @@ for c in chains:
     n = c['lanes']
     half = round((n * 3.3 + 1.2) / 2, 1) if c['rank'] > 1 else (3.6 if not c['one'] else 2.8)
     roads.append({'k': 'ave' if c['rank'] >= 4 else 'st', 'name': c['name'], 'half': max(half, 2.8), 'lanes': n if c['one'] else max(1, n // 2), 'one': int(c['one']), 'r': c['rank'], 'loop': int(loop), 'pts': out})
+    br = [[r1(v) for v in (*pos[a], *pos[b])] for a, b in zip(c['n'], c['n'][1:]) if frozenset((a, b)) in spans]
+    if br: roads[-1]['br'] = br
 
 # ---------- дома ----------
 def ring(g): return [xz(q) for q in g if q]
@@ -214,6 +222,7 @@ out = {'name': 'Душанбе', 'lat': LAT, 'lon': LON, 'nodes': nodes, 'roads'
 s = json.dumps(out, ensure_ascii=False, separators=(',', ':'))
 open('public/maps/dushanbe.json', 'w', encoding='utf8').write(s)
 km = sum(length(c['n']) for c in chains) / 1000
+print('мостов', sum(len(q.get('br', [])) for q in roads))
 print(f'дорог {len(roads)}, {km:.1f} км, перекрёстков {len(nodes)}, отброшено не связанных кусков {sum(len(g) for g in group[1:])}')
 print(f'домов {len(builds)}, с известной высотой {known}, парков {len(parks)}, водоёмов {len(water)}, рек и каналов {len(river)}, точек {len(marks)}')
 print('самые высокие:', [(b['h'], b['n']) for b in sorted(builds, key=lambda b: -b['h'])[:8]])

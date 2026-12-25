@@ -6,7 +6,8 @@ import { MOOD } from './nature.js';
 export const CLS = { paint: 0, coat: 1, metal: 2, matte: 3, glass: 4, lens: 5, lamp: 6, tail: 7, reverse: 8 };
 
 // env — отражения вокруг машины (небо карты или студия); low — простой дешёвый материал для слабых устройств
-export const gfx = { env: null, low: false, near: 13 };
+// low, near — все машины; ownLow, ownHi — своя: её качество настраивается отдельно от города
+export const gfx = { env: null, low: false, near: 13, ownLow: false, ownHi: true };
 const live = new Set();
 
 const HEAD = `uniform vec3 uTopC, uLowC, uGndC, uPaint, uLight, uStickC; uniform vec4 uRim; uniform float uChar, uTint, uMatte, uMetal, uPearl, uChrome, uCarbon, uStick;
@@ -102,8 +103,8 @@ const CHEAP = `
   #include <opaque_fragment>`;
 
 // Краски и свет свои у каждой машины (uniforms), а программа видеокарты — одна на всех.
-export function carMaterial(U, glass = false) {
-  const low = gfx.low && !glass;
+export function carMaterial(U, glass = false, simple = gfx.low) {
+  const low = simple && !glass;
   const m = low ? new THREE.MeshLambertMaterial({ vertexColors: true }) : glass
     ? new THREE.MeshStandardMaterial({ vertexColors: true, transparent: true, depthWrite: false })
     : new THREE.MeshPhysicalMaterial({ vertexColors: true, clearcoat: 1, clearcoatRoughness: 0.035 });

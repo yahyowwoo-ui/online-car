@@ -154,6 +154,7 @@ export class Walker {
     while (this.acc >= 1 / 120) (this.acc -= 1 / 120), this.step(1 / 120, inp, track, cars);
   }
   step(dt, inp, track, cars) {
+    track.refY = this.pos.y;
     // ходим относительно камеры
     let f = inp.y, s = inp.x, L = Math.hypot(f, s);
     if (L > 1) (f /= L), (s /= L), (L = 1);

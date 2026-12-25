@@ -146,6 +146,15 @@ export class Builder {
     this.p = [];
     this.c = [];
     this.k = [];
+    this.f = null; // фасады: место в сетке окон
+  }
+  // стена с окнами: u — в окнах, v — в этажах; kind — рисунок фасада (nature.js)
+  facade(a, q, lo, hi, hex, kind, u0, u1, v0, v1) {
+    const n = this.p.length / 3;
+    this.quad([a[0], lo, a[1]], [q[0], lo, q[1]], [q[0], hi, q[1]], [a[0], hi, a[1]], hex);
+    this.f ??= [];
+    this.f.push([n, [u0, v0, u1, v0, u1, v1, u0, v0, u1, v1, u0, v1]]);
+    for (let i = n; i < n + 6; i++) this.k[i] = kind;
   }
   tri(a, b, c, hex, k = 1) {
     const q = rgb(hex);
@@ -212,6 +221,11 @@ export class Builder {
     g.computeVertexNormals(); // вершины не общие — нормали плоские
     this.soften(g);
     g.setAttribute('aKind', new THREE.Uint8BufferAttribute(this.k, 1));
+    if (this.f) {
+      const F = new Float32Array((this.p.length / 3) * 2);
+      for (const [n, v] of this.f) F.set(v, n * 2);
+      g.setAttribute('aF', new THREE.BufferAttribute(F, 2));
+    }
     g.computeBoundingSphere();
     const m = new THREE.Mesh(g, mat);
     m.matrixAutoUpdate = false;

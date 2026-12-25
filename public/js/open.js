@@ -128,6 +128,7 @@ function base(x, z) {
   return s > 0 ? lerp(y, -13, s) : y;
 }
 
+const cell8 = (x, z) => (Math.floor(x / 8) + 4096) * 8192 + Math.floor(z / 8) + 4096;
 const KC = 48, key = (x, z) => Math.floor(x / KC) * 4096 + Math.floor(z / KC);
 
 // описание мира «Залив Аврора»; город из настоящих данных — dushanbe.js
@@ -177,6 +178,7 @@ export class OpenTrack {
     this.fillPort();
     this.fillRoadside();
     this.fillVillages();
+    this.floors();
     this.fillTrees();
   }
 
@@ -185,6 +187,7 @@ export class OpenTrack {
     const pts = (this.pts = []), tan = (this.tan = []), road = (this.road = []), node = (this.nodeAt = []);
     const G = [];
     const NODES = this.def.nodes;
+    this.deck = []; // точка лежит на мосту (по данным карты)
     for (const R of this.def.roads) {
       const ctrl = R.pts.map((p) => (typeof p === 'string' ? NODES[p] : p)), straight = R.k === 'st' && R.pts.every((p) => /^c\d\d$/.test(p)) || (R.k === 'ave' && /^c/.test(R.pts[0]) && R.pts.length > 4);
       const cu = new THREE.CatmullRomCurve3(ctrl.map(([x, z]) => new THREE.Vector3(x, 0, z)), !!R.loop, 'centripetal');
@@ -194,6 +197,7 @@ export class OpenTrack {
         for (let k = 0; k < n; k++) {
           const p = straight ? new THREE.Vector3(lerp(a[0], b[0], k / n), 0, lerp(a[1], b[1], k / n)) : cu.getPoint((s + k / n) / spans);
           if (k === 0 && typeof R.pts[s] === 'string') (this.nodes[R.pts[s]] ??= []).push(pts.length), (node[pts.length] = R.pts[s]);
+          this.deck[pts.length] = !!R.br && R.br.some(([ax, az, bx, bz]) => { const L = (bx - ax) ** 2 + (bz - az) ** 2 || 1, u = ((p.x - ax) * (bx - ax) + (p.z - az) * (bz - az)) / L; return u > -0.02 && u < 1.02 && Math.hypot(p.x - ax - (bx - ax) * u, p.z - az - (bz - az) * u) < 3; });
           pts.push(p);
           road.push(id);
         }
@@ -230,6 +234,8 @@ export class OpenTrack {
       const a = tan[step(i, -2)], b = tan[step(i, 2)], d = Math.atan2(b.x, b.z) - Math.atan2(a.x, a.z);
       this.curv[i] = Math.atan2(Math.sin(d), Math.cos(d)) / 16;
     }
+    this.roadLinks();
+    if (this.def.y && this.def.y.length === N) return this.finishRoads(this.def.y);
     // высоты: дорога повторяет рельеф, но плавно; общий перекрёсток — одна высота на всех
     const T = pts.map((p, i) => (road[i] < 0 ? 0 : this.def.over ? this.def.over(p.x, p.z) : Math.max(this.base(p.x, p.z), SEA + 5.5)));
     // сначала сглаживаем рельеф вдоль каждой дороги, потом сводим перекрёстки
@@ -271,9 +277,16 @@ export class OpenTrack {
       join();
     }
     for (let r = 0; r < 14; r++) relax(0), join();
+    this.finishRoads(y);
+  }
+
+  // перекрёстки, мосты, отбойники и указатель полос — когда высоты уже известны
+  roadLinks() {}
+  finishRoads(y) {
+    const { pts, road, N, step } = this;
     for (let i = 0; i < N; i++) if (road[i] >= 0) pts[i].y = y[i]; else pts[i].y = pts[i - 1].y;
     // мост: под дорогой глубоко
-    this.bridge = pts.map((p, i) => road[i] >= 0 && (this.def.under ? this.def.under(p.x, p.z) : this.base(p.x, p.z) < SEA + 1));
+    this.bridge = pts.map((p, i) => road[i] >= 0 && (this.def.under ? this.def.under(p.x, p.z) || (!!this.def.lift && this.def.lift.has(i)) : this.base(p.x, p.z) < SEA + 1));
     // перекрёстки: чем ближе, тем сильнее (помощник и разметка там выключены)
     this.crossR = new Float32Array(N);
     for (const [nm, g] of Object.entries(this.nodes)) {
@@ -295,7 +308,9 @@ export class OpenTrack {
       if (!l) this.near.set(k, (l = []));
       l.push(i);
     }
-    this.rail = pts.map((_, i) => road[i] >= 0 && !!this.roads[road[i]].rail && !this.crossR[i]);
+    this.rail = pts.map((_, i) => road[i] >= 0 && (!!this.roads[road[i]].rail || (!!this.def.city && this.bridge[i])) && !this.crossR[i]);
+    this.bands = [];
+    this.index();
   }
 
   // ближайшая точка дороги: { i, d } — d расстояние до оси; широкой дороге отдаём предпочтение
@@ -308,7 +323,7 @@ export class OpenTrack {
         if (!l) continue;
         for (const i of l) {
           const p = this.pts[i], d2 = (p.x - x) ** 2 + (p.z - z) ** 2;
-          if (d2 > 5600) continue;
+          if (d2 > 5600 || (this.refY !== undefined && Math.abs(p.y - this.refY) > 3.4 && d2 < 900)) continue;
           const d = Math.sqrt(d2), s = d - this.roads[this.road[i]].half;
           if (s < bs) (bs = s), (best = i), (bd = d);
         }
@@ -327,7 +342,7 @@ export class OpenTrack {
         else if (db < d2) (i = b), (d2 = db);
         else break;
       }
-      if (!this.crossR[i] && d2 < this.roads[this.road[i]].half ** 2) n = { i, d: Math.sqrt(d2) };
+      if (!this.crossR[i] && (this.refY === undefined || Math.abs(this.pts[i].y - this.refY) < 3.4) && d2 < this.roads[this.road[i]].half ** 2) n = { i, d: Math.sqrt(d2) };
     }
     n ??= this.nearest(x, z);
     if (n && quick) this.hot = n.i;
@@ -339,12 +354,135 @@ export class OpenTrack {
   }
 
   // рельеф с учётом дорог (в узлах сетки): у дороги земля подходит к ней вплотную
+  // Земля ниже полотна у каждой дороги рядом, а не только у ближайшей: иначе она прорезала бы асфальт соседней.
   terrain(x, z) {
-    const n = this.onto(x, z), far = this.base(x, z);
-    if (!n) return far;
-    const h = n.R.half, k = smoothstep(h + 7, h + 41, n.d);
-    if (this.bridge[n.i]) return far;
-    return lerp(n.y - 0.32, far, k);
+    const far = this.base(x, z), cx = Math.floor(x / KC), cz = Math.floor(z / KC), best = new Map();
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const i of this.near.get((cx + a) * 4096 + cz + b) || []) {
+      const p = this.pts[i], d = (p.x - x) ** 2 + (p.z - z) ** 2, r = this.road[i], q = best.get(r);
+      if (d < 3600 && (!q || d < q[1])) best.set(r, [i, d]);
+    }
+    if (!best.size) return far;
+    let sum = 0, w = 0, cap = 1e9;
+    for (const [r, [i, d2]] of best) {
+      const h = this.roads[r].half, d = Math.sqrt(d2), t = this.tan[i], p = this.pts[i], along = (x - p.x) * t.x + (z - p.z) * t.z, j = this.step(i, along > 0 ? 1 : -1), q = this.pts[j], L = Math.hypot(q.x - p.x, q.z - p.z) || 1, y = p.y + ((q.y - p.y) * Math.min(L, Math.abs(along))) / L;
+      if (this.bridge[i]) {
+        // под мостом земля своя, но в плиту не упирается
+        if (d < h + 11.5) cap = Math.min(cap, y - 2);
+        continue;
+      }
+      const k = 1 / (Math.max(0, d - h) + 1.5) ** 2;
+      sum += k * lerp(y - 0.32, far, smoothstep(h + 14.4, h + 44, d));
+      w += k;
+      // треугольник земли бывает до 8,8 м: опускаем все его углы, которые достают до полотна и тротуара
+      if (d < h + 14.4) cap = Math.min(cap, y - 0.32);
+    }
+    let out = w ? sum / w : far;
+    // под гаражом площадка ровная
+    if (this.level) for (const g of this.level) {
+      const dx = x - g.x, dz = z - g.z;
+      if (Math.abs(dx) > 60 || Math.abs(dz) > 60) continue;
+      const c = Math.cos(g.yaw), s = Math.sin(g.yaw), u = Math.max(0, Math.abs(dx * c - dz * s) - 21), v = dx * s + dz * c, e = Math.hypot(u, Math.max(0, v - 34, -18 - v));
+      if (e < 18) out = lerp(g.y - 0.02, out, smoothstep(0, 18, e));
+    }
+    return Math.min(out, cap);
+  }
+
+  // ---------- одна поверхность для рисунка и для колёс ----------
+  // Полосы куска дороги i → i+1, как их рисует openworld.js: [от, до, высота у начала, высота у конца] поперёк дороги
+  strips(i) {
+    if (this.bands[i]) return this.bands[i];
+    const R = this.roads[this.road[i]], j = this.step(i, 1), h = R.half, out = [[-h, h, 0, 0]], bridge = this.bridge[i] || this.bridge[j];
+    this.bands[i] = out;
+    if (Math.max(this.crossR[i], this.crossR[j]) >= 1) return out;
+    if (R.dirt) out.push([-h - 3.6, -h, -0.75, -0.02], [h, h + 3.6, -0.02, -0.75]);
+    else if (bridge) out.push([-h - 2.4, -h, 0, 0], [h, h + 2.4, 0, 0]);
+    else if (R.walk) for (const s of [-1, 1]) {
+      const k = this.walkSide(i, s);
+      if (k === 2) out.push(s > 0 ? [h + 0.02, h + 5.4, 0.16, 0.16] : [-h - 5.4, -h - 0.02, 0.16, 0.16]);
+      else if (k === 1) out.push(s > 0 ? [h, h + 2.4, 0.02, 0.02] : [-h - 2.4, -h, 0.02, 0.02]);
+    }
+    else out.push([-h - 4.8, -h - 1.2, -0.9, -0.03], [-h - 1.2, -h, -0.03, 0], [h, h + 1.2, 0, -0.03], [h + 1.2, h + 4.8, -0.03, -0.9]);
+    return out;
+  }
+  // что у края улицы: 2 — тротуар, 1 — газон между проезжими частями, 0 — вплотную другая дорога
+  walkSide(i, s) {
+    if (!this.def.city) return 2;
+    const h = this.roads[this.road[i]].half, me = this.road[i];
+    let k = 2;
+    const j = this.step(i, 1), A = this.pts[i], B = this.pts[j], U = this.side[i], V = this.side[j];
+    for (const f of [0, 0.5, 1]) for (const o of [0.6, 2.4, 4, 5.6]) {
+      const e = s * (h + o), x = lerp(A.x + U.x * e, B.x + V.x * e, f), z = lerp(A.z + U.z * e, B.z + V.z * e, f);
+      if (this.paved(x, z, me, lerp(A.y, B.y, f), o > 3 ? 1.4 : 0.3, i)) k = Math.min(k, o < 3 ? 0 : 1);
+    }
+    return k;
+  }
+  // накрыта ли точка асфальтом другой дороги того же уровня
+  paved(x, z, me, y, m = 0, from = -1e6) {
+    for (const i of this.cells.get(cell8(x, z)) || []) {
+      const r = this.road[i];
+      if (r === me && Math.abs(i - from) < 7) continue;
+      const o = this.offset(i, x, z, 0.02);
+      if (o && Math.abs(o[0]) < this.roads[r].half + m && Math.abs(o[1] - y) < 2.5) return true;
+    }
+    return false;
+  }
+  index() {
+    this.cells = new Map();
+    const put = (v, x0, x1, z0, z1) => {
+      for (let a = Math.floor(x0 / 8); a <= Math.floor(x1 / 8); a++) for (let b = Math.floor(z0 / 8); b <= Math.floor(z1 / 8); b++) { const k = (a + 4096) * 8192 + b + 4096; let l = this.cells.get(k); if (!l) this.cells.set(k, (l = [])); l.push(v); }
+    };
+    for (let i = 0; i < this.N; i++) {
+      if (this.road[i] < 0) continue;
+      const j = this.step(i, 1);
+      if (j === i) continue;
+      const w = this.roads[this.road[i]].half + 5.5, a = this.pts[i], b = this.pts[j], u = this.side[i], v = this.side[j], X = [a.x - u.x * w, a.x + u.x * w, b.x - v.x * w, b.x + v.x * w], Z = [a.z - u.z * w, a.z + u.z * w, b.z - v.z * w, b.z + v.z * w];
+      put(i, Math.min(...X), Math.max(...X), Math.min(...Z), Math.max(...Z));
+    }
+    // круглые заплатки перекрёстков
+    this.discs = new Map();
+    const save = this.cells;
+    this.cells = this.discs;
+    for (const g of Object.values(this.nodes)) {
+      if (g.length < 2) continue;
+      const w = Math.max(...g.map((q) => this.roads[this.road[q]].half)) * 1.5 + 2.5, p = this.pts[g[0]];
+      put([p.x, p.z, p.y - 0.03, w * 0.988], p.x - w, p.x + w, p.z - w, p.z + w);
+    }
+    this.cells = save;
+  }
+  // место точки на куске дороги: [поперёк, высота оси] или null
+  offset(i, x, z, slack = 1e-3) {
+    const j = this.step(i, 1), a = this.pts[i], b = this.pts[j], u = this.side[i], v = this.side[j], dx = b.x - a.x, dz = b.z - a.z, L = dx * dx + dz * dz || 1e-9;
+    let t = ((x - a.x) * dx + (z - a.z) * dz) / L, o = 0;
+    for (let k = 0; k < 5; k++) {
+      const sx = u.x + (v.x - u.x) * t, sz = u.z + (v.z - u.z) * t, px = x - a.x - dx * t, pz = z - a.z - dz * t;
+      o = (px * sx + pz * sz) / (sx * sx + sz * sz);
+      const e = ((px - o * sx) * dx + (pz - o * sz) * dz) / L;
+      t += e;
+      if (Math.abs(e) < 1e-5) break;
+    }
+    // внутри крутого поворота полоса вывернута наизнанку: её не видно, и колёса на неё не опираются
+    if ((dx + (v.x - u.x) * o) * dx + (dz + (v.z - u.z) * o) * dz <= 0) return null;
+    return t < -slack || t > 1 + slack ? null : [o, a.y + (b.y - a.y) * t];
+  }
+  // Высота того, что видно в этой точке. refY — высота машины: по ней выбираем, под мостом мы или на нём
+  heightAt(x, z) {
+    const soil = this.soil(x, z) + (this.padHere(x, z) ? 0.05 : 0), ref = this.refY, lim = ref === undefined ? soil + 3.2 : ref + 1.3, k = cell8(x, z);
+    let best = soil <= lim ? soil : -1e9, low = soil;
+    const take = (y) => { if (y <= lim && y > best) best = y; if (y < low) low = y; };
+    for (const i of this.cells.get(k) || []) {
+      const o = this.offset(i, x, z);
+      if (!o) continue;
+      for (const [a, b, ya, yb] of this.strips(i)) if (o[0] >= a - 0.012 && o[0] <= b + 0.012) take(o[1] + ya + ((yb - ya) * (o[0] - a)) / (b - a));
+    }
+    // пол гаража и площадка перед воротами, стоянки и заправки — нарисованы чуть выше земли
+    for (const q of this.slabs || []) {
+      const dx = x - q.x, dz = z - q.z;
+      if (Math.abs(dx) > q.r || Math.abs(dz) > q.r) continue;
+      const u = dx * q.c - dz * q.s, v = dx * q.s + dz * q.c;
+      if (u > q.u0 && u < q.u1 && v > q.v0 && v < q.v1) take(q.lift ? best + q.lift : q.y);
+    }
+    for (const [cx, cz, y, r] of this.discs.get(k) || []) if ((x - cx) ** 2 + (z - cz) ** 2 < r * r) take(y);
+    return best > -1e8 ? best : low;
   }
   grid(cx, cz) {
     const k = cx * 4096 + cz;
@@ -363,14 +501,8 @@ export class OpenTrack {
     const p = g[o], q = g[o + 1], r = g[o + W], s = g[o + W + 1];
     return a + b < 1 ? p + (q - p) * a + (r - p) * b : s + (r - s) * (1 - a) + (q - s) * (1 - b);
   }
-  groundAt(x, z, n = this.onto(x, z)) {
-    if (n) {
-      const h = n.R.half + 1.2;
-      if (n.d < h) return n.y;
-      if (this.bridge[n.i]) return n.d < h + 1.6 ? n.y : this.soil(x, z);
-      if (n.d < h + 3.6) return lerp(n.y, this.soil(x, z), (n.d - h) / 3.6);
-    }
-    return this.soil(x, z) + (this.padHere(x, z) ? 0.04 : 0);
+  groundAt(x, z) {
+    return this.heightAt(x, z);
   }
   padHere(x, z) {
     return this.yards.find((p) => Math.abs(x - p.x) < p.hx && Math.abs(z - p.z) < p.hz);
@@ -591,7 +723,16 @@ export class OpenTrack {
     // высотки пригорода за северной улицей
     for (let x = -280; x < 780; x += 62) if (Math.abs(x - 240) > 45 && r() > 0.2) this.build(x + r() * 10, 84 - r() * 8, 24 + r() * 10, 18, 14 + r() * 24, 0, { shop: false, kind: r(), hue: Math.floor(r() * 8) });
   }
+  // полы, которые нарисованы выше земли (openworld.js → garage, places, roadside)
+  floors() {
+    const add = (x, z, yaw, u0, u1, v0, v1, o) => this.slabs.push({ x, z, c: Math.cos(yaw), s: Math.sin(yaw), u0, u1, v0, v1, r: Math.hypot(Math.max(-u0, u1), Math.max(-v0, v1)), ...o });
+    this.slabs = [];
+    for (const g of this.garages) add(g.x, g.z, g.yaw, -13, 13, 9.9, 26, { y: g.y + 0.07 }), add(g.x, g.z, g.yaw, -13, 13, -10, 10, { y: g.y + 0.09 });
+    for (const p of [...this.parks, ...this.lots]) add(p.cx, p.cz, 0, p.x0 - p.cx, p.x1 - p.cx, p.z0 - p.cz, p.z1 - p.cz, { lift: 0.06 });
+    for (const g of this.stations) add(g.x, g.z, g.yaw, -14, 14, -8, 16, { lift: 0.06 });
+  }
   garageWalls() {
+    this.floors();
     // стены гаража твёрдые, спереди ворота 9 м; крышу и начинку рисует openworld.js
     for (const g of this.garages) {
       const c = Math.cos(g.yaw), s = Math.sin(g.yaw), at = (u, v) => [g.x + u * c + v * s, g.z - u * s + v * c];

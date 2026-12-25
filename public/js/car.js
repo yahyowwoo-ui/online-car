@@ -312,12 +312,13 @@ export function createCar(color, model, look = {}) {
   // подробная версия: прозрачные стёкла, салон, руль, тормозные диски и суппорты
   car.setLod = (lod) => {
     if (lod === 'hi' && !hi[id]) (loadHi(id), (lod = 'mid'));
-    if (car.low !== gfx.low) {
-      car.low = gfx.low;
+    const simple = car.own ? gfx.ownLow : gfx.low;
+    if (car.low !== simple) {
+      car.low = simple;
       for (const [k, u] of [['mat', U], ['wheelMat', Ur], ['calMat', Uc]]) {
         const old = car[k];
         if (!old) continue;
-        car[k] = carMaterial(u);
+        car[k] = carMaterial(u, false, simple);
         group.traverse((o) => o.material === old && (o.material = car[k]));
         old.dispose();
       }
@@ -330,7 +331,7 @@ export function createCar(color, model, look = {}) {
       const H = hi[id];
       car.glass = mk(hiGeo(id, 0, true), carMaterial(U, true), false);
       car.glass.renderOrder = 2;
-      car.calMat = carMaterial(Uc);
+      car.calMat = carMaterial(Uc, false, car.low);
       car.calipers = four(H.caliper, car.calMat);
       car.steer = new THREE.Group();
       const sw = mk(cut(H, 'body', 'steer', (c, p) => p === 'steer'), car.mat, false);
@@ -440,18 +441,32 @@ export function setCarDetail(car, dist) {
   car.far.visible = far;
   car.body.visible = car.wheels.visible = !far;
   if (car.neon) car.neon.visible = dist < 45 && !(car.lost & BOOM);
-  car.setLod(!gfx.low && dist < (car.lod === 'hi' ? gfx.near + 2 : gfx.near) ? 'hi' : 'mid');
+  if (car.own) car.setLod(gfx.ownHi && dist < 60 ? 'hi' : 'mid');
+  else car.setLod(!gfx.low && dist < (car.lod === 'hi' ? gfx.near + 2 : gfx.near) ? 'hi' : 'mid');
   car.detail.visible = dist < 16;
   car.shell.castShadow = car.wheels.castShadow = dist < 35;
 }
 
 const wm = new THREE.Matrix4(), wq = new THREE.Quaternion(), we = new THREE.Euler(0, 0, 0, 'YXZ'), wp = new THREE.Vector3(), ws = new THREE.Vector3(1, 1, 1);
+// Колёса: у каждой машины свои ступицы и радиус из модели. Смотрим, где земля под каждым колесом, и двигаем его в арке.
+const hubW = new THREE.Vector3();
+export function plantWheels(car, track, ref) {
+  const was = track.refY, o = (car.plant ??= [0, 0, 0, 0]);
+  car.group.updateMatrixWorld();
+  if (ref !== undefined) track.refY = ref;
+  for (let i = 0; i < 4; i++) {
+    const h = car.hubs[i];
+    hubW.set(h[0], h[1] - car.wheelR, h[2]).applyMatrix4(car.group.matrixWorld);
+    o[i] = Math.max(-0.13, Math.min(0.13, track.heightAt(hubW.x, hubW.z) - hubW.y));
+  }
+  track.refY = was;
+}
 function placeWheels(car) {
   for (let i = 0; i < 4; i++) {
     ws.copy(car.fit).multiplyScalar(car.lost & (WHEEL_BIT << i) ? 0 : 1);
     const h = car.hubs[i], right = i % 2 === 1; // FL, FR, BL, BR; правые колёса — то же колесо, развёрнутое наружу
     we.set(right ? -car.spin : car.spin, (i < 2 ? car.steerA : 0) + (right ? Math.PI : 0), 0);
-    car.wheels.setMatrixAt(i, wm.compose(wp.set(h[0], h[1], h[2]), wq.setFromEuler(we), ws));
+    car.wheels.setMatrixAt(i, wm.compose(wp.set(h[0], h[1] + (car.plant ? car.plant[i] : 0), h[2]), wq.setFromEuler(we), ws));
     if (!car.calipers) continue;
     we.x = 0; // суппорт поворачивает вместе с колесом, но не крутится
     car.calipers.setMatrixAt(i, wm.compose(wp, wq.setFromEuler(we), ws));
@@ -500,6 +515,19 @@ export const SUSPENSION = {
 };
 function suspension(car, dt, speed) {
   const P = SUSPENSION;
+  // бордюры и стыки: кузов мягко догоняет колёса, а не подпрыгивает вместе с ними
+  const gy = car.group.position.y, S = (car._bob ??= { y: gy, v: 0, b: 0, bv: 0 });
+  if (dt > 0) {
+    const dy = gy - S.y;
+    S.y = gy;
+    if (Math.abs(dy) > 1) S.v = S.b = S.bv = 0;
+    else {
+      S.v += (dy / dt - S.v) * Math.min(1, dt * 7);
+      S.b = Math.max(-0.1, Math.min(0.1, S.b - (dy - S.v * dt)));
+      for (let t = Math.min(dt, 0.1); t > 1e-6; t -= 1 / 120) { const q = Math.min(t, 1 / 120); S.bv += (-150 * S.b - 19 * S.bv) * q; S.b += S.bv * q; }
+      if (Math.abs(S.b) < 2e-4 && Math.abs(S.bv) < 2e-3) S.b = S.bv = 0;
+    }
+  }
   const st = (car._susp ??= { spd: speed, yaw: car.group.rotation.y, acc: 0, lat: 0, p: 0, pv: 0, r: 0, rv: 0 });
   if (dt <= 0) return;
   let dyaw = car.group.rotation.y - st.yaw;
@@ -526,7 +554,8 @@ function suspension(car, dt, speed) {
   }
   car.body.rotation.x = st.p;
   car.body.rotation.z = st.r;
-  car.body.position.y = car.ride - Math.abs(st.p) * 0.6; // кузов чуть проседает на пружинах
+  if (Math.abs(speed) < 0.05 && Math.abs(st.p) + Math.abs(st.r) < 6e-4 && Math.abs(st.pv) + Math.abs(st.rv) < 4e-3) st.p = st.r = st.pv = st.rv = 0; // стоим — кузов неподвижен
+  car.body.position.y = car.ride + S.b - Math.abs(st.p) * 0.6; // кузов чуть проседает на пружинах
 }
 
 // Табличка с ником над машиной
@@ -596,12 +625,14 @@ export const HANDLING = {
 const FALL = 24; // м/с² — сила тяжести в прыжке (аркадная: летим красиво, но недолго)
 // Высота машины над дорогой: едет по трамплину, взлетает с его края, падает и приземляется.
 // o — объект с полями y, vy, air (свой у игрока и у каждой машины на экране). Возвращает силу удара о землю.
-export function rideHeight(o, ground, ramp, dt) {
+export function rideHeight(o, ground, ramp, dt, free = false) {
   if (o.y === undefined || Math.abs(o.y - ground) > 14) {
     Object.assign(o, { y: ground, vy: 0, air: 0, ramp: 0 });
     return 0;
   }
   let land = 0;
+  // в городе и открытом мире: съехал с высокого края — падает, а не прилипает вниз
+  if (free && !(o.air > 0) && ground < o.y - 0.45) (o.air = 1e-3), (o.vy = Math.min(3, o.vy || 0));
   if (o.air > 0 || (o.ramp > 0.25 && ground < o.y - 0.12)) {
     o.air += dt;
     o.vy -= FALL * dt;
@@ -613,7 +644,8 @@ export function rideHeight(o, ground, ramp, dt) {
   } else {
     // скорость подъёма запоминаем: с ней машина и взлетит
     const v = (ground - o.y) / Math.max(dt, 1e-3);
-    o.vy = ramp > 0 ? o.vy + (Math.min(14, Math.max(0, v)) - o.vy) * Math.min(1, dt * 40) : 0;
+    if (free) o.vy = Math.max(-6, Math.min(6, v)) * 0.2 + (o.vy || 0) * 0.8;
+    else o.vy = ramp > 0 ? o.vy + (Math.min(14, Math.max(0, v)) - o.vy) * Math.min(1, dt * 40) : 0;
     o.y = ground;
   }
   o.ramp = ramp;
@@ -621,9 +653,17 @@ export function rideHeight(o, ground, ramp, dt) {
 }
 
 // Как машина стоит на дороге: высота и наклон — по передним и задним колёсам, поэтому они не проваливаются в трамплин
-const AXLE = 1.4;
+const AXLE = 1.4, TRACK = 0.8;
 export function seat(track, x, z, yaw, hint, pr) {
   const sn = Math.sin(yaw), cs = Math.cos(yaw);
+  if (track.free) {
+    // каждое колесо стоит на своей точке; кузов — плоскость по всем четырём
+    const at = (a, b) => track.heightAt(x + sn * a + cs * b, z + cs * a - sn * b), fl = at(AXLE, TRACK), fr = at(AXLE, -TRACK), bl = at(-AXLE, TRACK), br = at(-AXLE, -TRACK);
+    // одно колесо над ямой или кромкой не должно ронять всю машину: крайнее значение берём с малым весом
+    const h = [fl, fr, bl, br], mid = (fl + fr + bl + br) / 4, w = h.map((v) => 1 / (1 + Math.max(0, mid - v - 0.12) * 14)), s = w[0] + w[1] + w[2] + w[3];
+    const y = (fl * w[0] + fr * w[1] + bl * w[2] + br * w[3]) / s;
+    return { ground: y, ramp: 0, pitch: -Math.atan2((fl + fr - bl - br) / 2, AXLE * 2), roll: Math.max(-0.35, Math.min(0.35, Math.atan2((fl + bl - fr - br) / 2, TRACK * 2))) };
+  }
   const low = (p) => p.y - 0.02 * Math.min(1, Math.max(0, Math.abs(p.off) - ROAD_HALF)); // обочина и поле вровень с дорогой
   const F = track.project(x + sn * AXLE, z + cs * AXLE, hint), B = track.project(x - sn * AXLE, z - cs * AXLE, hint);
   let hf = low(F), hb = low(B), ramp = 0;
@@ -637,7 +677,7 @@ export function seat(track, x, z, yaw, hint, pr) {
       ramp = (up + dn) / 2;
     }
   }
-  return { ground: (hf + hb) / 2 - ramp, ramp, pitch: -Math.atan2(hf - hb, AXLE * 2) };
+  return { ground: (hf + hb) / 2 - ramp, ramp, roll: 0, pitch: -Math.atan2(hf - hb, AXLE * 2) };
 }
 
 // у самой земли нос не опускаем ниже колёс
@@ -659,6 +699,7 @@ export class CarPhysics {
     this.nitroLock = false;
     this.hint = -1;
     this.pitch = 0;
+    this.roll = 0; // наклон вбок вместе с дорогой
     this.onRoad = true;
     this.boosting = false;
     this.braking = false;
@@ -690,6 +731,7 @@ export class CarPhysics {
     this.vx = this.vz = this.fwd = this.lat = this.steer = 0;
     this.hint = -1;
     this.ride = {};
+    this.roll = 0;
     this.driftMode = false;
     this.charge = this.miniT = 0;
     this.yawV = this.shiftT = this.brakeT = this.kick = this.feint = this.driftT = 0;
@@ -705,6 +747,7 @@ export class CarPhysics {
     let fwd = this.vx * hx + this.vz * hz;
     let lat = this.vx * rx + this.vz * rz;
 
+    if (track.free) track.refY = this.ride.y === undefined ? this.pos.y + 0.6 : this.pos.y; // уровень: под мостом мы или на нём
     const pr0 = track.project(this.pos.x, this.pos.z, this.hint);
     if (track.free) track.face(pr0, this.yaw);
     this.hint = pr0.i;
@@ -926,12 +969,13 @@ export class CarPhysics {
     // высота и наклон по рельефу дороги
     const pr2 = track.project(this.pos.x, this.pos.z, this.hint), st = seat(track, this.pos.x, this.pos.z, this.yaw, this.hint, pr2);
     this.ground = st.ground;
-    this.land = rideHeight(this.ride, st.ground + st.ramp, st.ramp, dt);
+    this.land = rideHeight(this.ride, st.ground + st.ramp, st.ramp, dt, track.free);
     this.pos.y = this.ride.y;
     // на земле нос точно по дороге, в полёте — вслед за движением
     const air = this.ride.air > 0, tilt = air ? -Math.atan2(this.ride.vy, Math.max(10, Math.abs(this.fwd))) : st.pitch;
     this.pitch += (tilt - this.pitch) * (air ? Math.min(1, dt * 5) : st.ramp > 0 ? 1 : Math.min(1, dt * 30));
     if (air) this.pitch = flightPitch(this.pitch, this.pos.y - st.ground);
+    this.roll += ((air ? 0 : st.roll) - this.roll) * Math.min(1, dt * (air ? 2 : 30));
     this.proj = pr2;
   }
 

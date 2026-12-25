@@ -6,6 +6,7 @@ import { groundMaterial, Leaves, leafMaterial, skyMaterial, waterMaterial, KIND,
 import { drawTower, PLAZA } from './city.js';
 import { parkedCar } from './car.js';
 import { SIZE, SEA, CHUNK, CELL, GRID, noise, seeded } from './open.js';
+import { greenGroup } from './flow.js';
 import { Grove, groveAt } from './grove.js';
 import { Props } from './props.js';
 import { drawSights, peaksGeometry, PEAK_K, COVER, SIGHTS } from './dushanbe.js';
@@ -150,6 +151,7 @@ export class OpenWorld {
     c.lite.visible = false;
   }
   drop(o) {
+    o.userData.gone = true;
     o.removeFromParent();
     o.traverse((q) => q.geometry && !q.userData.keep && q.geometry.dispose());
   }
@@ -456,6 +458,12 @@ export class OpenWorld {
         const p = at(i, e + s * 0.12);
         b.box((x, y, z) => [p[0] + x, p[1] + y, p[2] + z], -0.07, 0.07, -0.7, 0.9, -0.07, 0.07, PAL.railDark);
       }
+    // парапет там, где за тротуаром обрыв: его же видит физика (open.js → fences)
+    for (const s of T.fenced?.get(i) || []) {
+      const e = s * (T.fenceAt(i)), g = (o, y0, y1) => b.quad(at(i, o, y0), at(j, o, y0), at(j, o, y1), at(i, o, y1), 0xc9c4b8);
+      b.quad(at(i, e - 0.11, 0.95), at(j, e - 0.11, 0.95), at(j, e + 0.11, 0.95), at(i, e + 0.11, 0.95), 0xdedad0);
+      for (const [o, flip] of [[e - 0.11, 0], [e + 0.11, 1]]) { const q = [at(i, o, -0.2), at(j, o, -0.2), at(j, o, 0.95), at(i, o, 0.95)]; b.quad(...(flip ? q.reverse() : q), 0xc4beb1); void g; }
+    }
     // фонари
     const gap = R.k === 'hw' ? 12 : R.walk ? 8 : 0;
     if (gap && rel % gap === 4 && !cr) {
@@ -563,6 +571,16 @@ export class OpenWorld {
     }
   }
 
+  // машина на стоянке; false — её модель ещё не догрузилась
+  addParked(c, grp) {
+    const m = parkedCar(c.id, [0xc42a2a, 0xe8e8e4, 0x23272d, 0x2a5ea8, 0x8d949b, 0xd8a21c][c.c]);
+    if (!m) return false;
+    m.position.set(c.x, c.y + 0.02, c.z);
+    m.rotation.set(c.pitch || 0, c.yaw, c.roll || 0, 'YXZ');
+    c.mesh = m;
+    grp.add(m);
+    return true;
+  }
   // ---------- обочины: светофоры, стоянки, заправки, остановки, провода ----------
   roadside(b, x0, z0, pool, bulbs, sig, grp) {
     const T = this.track, inside = (x, z) => x >= x0 && x < x0 + CHUNK && z >= z0 && z < z0 + CHUNK, dark = 0x20252b;
@@ -589,14 +607,7 @@ export class OpenWorld {
         }
       }
     }
-    for (const c of T.parked) if (inside(c.x, c.z)) {
-      const m = parkedCar(c.id, [0xc42a2a, 0xe8e8e4, 0x23272d, 0x2a5ea8, 0x8d949b, 0xd8a21c][c.c]);
-      if (!m) continue;
-      m.position.set(c.x, c.y + 0.02, c.z);
-      m.rotation.set(c.pitch || 0, c.yaw, c.roll || 0, 'YXZ');
-      c.mesh = m;
-      grp.add(m);
-    }
+    for (const c of T.parked) if (inside(c.x, c.z) && !this.addParked(c, grp)) (this.late ??= []).push([c, grp]);
     for (const g of T.stations) if (inside(g.x, g.z)) {
       const c = Math.cos(g.yaw), s = Math.sin(g.yaw), f = (x, y, z) => [g.x + x * c + z * s, g.y + y, g.z - x * s + z * c], red = 0xd8232b, up = (x, z) => { const p = f(x, 0, z); return [p[0], T.groundAt(p[0], p[2]) + 0.06, p[2]]; };
       for (let u = -14; u < 14; u += 4) for (let v = -8; v < 16; v += 4) b.quad(up(u, v + 4), up(u + 4, v + 4), up(u + 4, v), up(u, v), PAL.road);
@@ -942,6 +953,8 @@ void main(){
     if (x === undefined) return;
     this.tick = (this.tick || 0) + 1;
     this.stream(x, z, vx, vz);
+    // участок построен раньше, чем догрузилась модель: ставим машину, как только она есть (участок уже убран — забываем)
+    if (this.late?.length && this.tick % 20 === 0) this.late = this.late.filter(([c, g]) => !g.userData.gone && !this.addParked(c, g));
     this.grove?.update(x, z, this.veg || 60);
     this.props?.update(x, z, (this.veg || 60) * 1.1);
     this.skyMesh.position.set(x, 0, z);
@@ -949,8 +962,8 @@ void main(){
     this.lampMat.opacity = MOOD.night.value;
     this.bulbMat.opacity = MOOD.night.value;
     this.lampMat.visible = this.bulbMat.visible = MOOD.night.value > 0.03;
-    const phase = Math.floor(((this.clock ?? this.t * 1000) / 9000) % 2);
-    this.lamps.forEach((m, k) => (m.visible = k === 0 || k === 3 ? phase === 0 : phase === 1));
+    const green = greenGroup(this.clock ?? this.t * 1000); // те же часы, что у машин потока
+    this.lamps.forEach((m, k) => (m.visible = k % 2 ? green !== k >> 1 : green === k >> 1));
     for (const g of this.garages) {
       const near = Math.hypot(g.x - x, g.z - z) < 30;
       g.open += ((near ? 1 : 0) - g.open) * Math.min(1, dt * 3);

@@ -38,6 +38,7 @@ const flameMat = new THREE.MeshBasicMaterial({ color: 0xffb52e });
 const sirenGeo = new THREE.CapsuleGeometry(0.075, 0.36, 5, 16).rotateZ(Math.PI / 2).scale(1, 0.85, 1.5);
 // свет фар на дороге: веер, который тает вдаль и по краям; виден в тёмных тоннелях
 const beamMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: -0.5, polygonOffsetUnits: -2 });
+export const beamLight = (night) => (beamMat.opacity = 1 * (0.06 + 0.94 * night)); // днём веер света почти не виден
 const beamGeo = (() => {
   const g = new THREE.BufferGeometry(), p = [], c = [], rows = [[2.3, 0.4, 0.1], [6, 1.6, 0.42], [14, 3.2, 0.24], [27, 5.4, 0]];
   for (const s of [-0.62, 0.62])
@@ -447,12 +448,12 @@ export function createCar(color, model, look = {}) {
 
 // Чем дальше машина, тем она проще: рядом — подробная с салоном, дальше — средняя без номера и флага, вдали — одна упрощённая сетка
 export function setCarDetail(car, dist) {
-  const far = dist > 60;
+  const far = dist > (car.traffic ? 48 : 60); // машин потока много: их раньше заменяем простой моделью
   car.far.visible = far;
   car.body.visible = car.wheels.visible = !far;
   if (car.neon) car.neon.visible = dist < 45 && !(car.lost & BOOM);
   if (car.own) car.setLod(gfx.ownHi && dist < 60 ? 'hi' : 'mid');
-  else car.setLod(!gfx.low && dist < (car.lod === 'hi' ? gfx.near + 2 : gfx.near) ? 'hi' : 'mid');
+  else car.setLod(!gfx.low && !car.traffic && dist < (car.lod === 'hi' ? gfx.near + 2 : gfx.near) ? 'hi' : 'mid');
   car.detail.visible = dist < 16;
   car.shell.castShadow = car.wheels.castShadow = dist < 35;
 }

@@ -3,11 +3,11 @@
 // far — дальность города, cl — объёмные облака, room — мебель за окнами, veg — радиус объёмных деревьев и предметов, м,
 // fx — доля частиц, env — раз в сколько кадров обновлять отражения, ao — тень-подложка: 1 простая, 2 подробная, bits — осколки
 export const LEVELS = {
-  min: { pr: 0.7, px: 1024, sh: 0, cheap: true, near: 0, far: 0.6, cl: 'off', room: 0, veg: 30, fx: 0.4, env: 240, ao: 1, bits: 0 },
-  low: { pr: 1, px: 1024, sh: 0, cheap: true, near: 0, far: 0.8, cl: 'off', room: 0, veg: 45, fx: 0.5, env: 120, ao: 2, bits: 6 },
-  mid: { pr: 1.25, px: 1024, sh: 1, near: 1, far: 0.9, cl: 'off', room: 0.6, veg: 60, fx: 0.8, env: 60, ao: 2, bits: 16 },
-  high: { pr: 1.5, px: 1024, sh: 1, near: 13, far: 1, cl: 'low', room: 1, veg: 72, fx: 1, env: 30, ao: 2, bits: 32 },
-  ultra: { pr: 2, px: 2048, sh: 1, near: 26, far: 1.15, cl: 'high', room: 1, veg: 90, fx: 1, env: 30, ao: 2, bits: 64 },
+  min: { pr: 0.7, px: 1024, sh: 0, cheap: true, near: 0, far: 0.6, cl: 'off', room: 0, veg: 30, fx: 0.4, env: 240, ao: 1, bits: 0, cars: 5 },
+  low: { pr: 1, px: 1024, sh: 0, cheap: true, near: 0, far: 0.8, cl: 'off', room: 0, veg: 45, fx: 0.5, env: 120, ao: 2, bits: 6, cars: 10 },
+  mid: { pr: 1.25, px: 1024, sh: 1, near: 1, far: 0.9, cl: 'off', room: 0.6, veg: 60, fx: 0.8, env: 60, ao: 2, bits: 16, cars: 16 },
+  high: { pr: 1.5, px: 1024, sh: 1, near: 13, far: 1, cl: 'low', room: 1, veg: 72, fx: 1, env: 30, ao: 2, bits: 32, cars: 24 },
+  ultra: { pr: 2, px: 2048, sh: 1, near: 26, far: 1.15, cl: 'high', room: 1, veg: 90, fx: 1, env: 30, ao: 2, bits: 64, cars: 32 },
 };
 // настройки прежних версий
 export const OLD = { perf: 'mid', extreme: 'ultra' };
@@ -21,11 +21,11 @@ export const CUTS = [
   ['облака выключены, комнаты проще', (q) => { q.cl = 'off'; q.room = Math.min(q.room, 0.4); }],
   ['тени', (q) => { q.px = 1024; q.sh = q.sh && 0.7; }],
   ['частицы', (q) => { q.fx *= 0.5; q.bits = Math.min(q.bits, 8); }],
-  ['деревья и предметы', (q) => { q.veg *= 0.6; }],
+  ['деревья, предметы, часть машин потока', (q) => { q.veg *= 0.6; q.cars = Math.round(q.cars * 0.65); }],
   ['чёткость', (q) => { q.scale = 0.85; }],
   ['чёткость ещё', (q) => { q.scale = 0.7; q.sh = 0; }],
   ['простые материалы и ближе даль', (q) => { q.cheap = true; q.near = 0; q.scale = 0.8; q.far *= 0.8; }],
-  ['минимум', (q) => { q.scale = 0.6; q.far *= 0.75; q.veg = 30; q.ao = 1; }],
+  ['минимум', (q) => { q.scale = 0.6; q.far *= 0.75; q.veg = 30; q.ao = 1; q.cars = Math.min(q.cars, 4); }],
 ];
 
 export class Quality {

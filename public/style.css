@@ -400,6 +400,20 @@ body.autogas.swapped #touch .tr { grid-template: "n ." auto "d br" auto / 112px 
 #touch .rs { position: absolute; left: calc(24px + var(--sl)); bottom: calc(128px + var(--sb)); width: 48px; height: 48px; }
 #touch .rs svg { width: 24px; height: 24px; }
 #touch .cm { left: calc(88px + var(--sl)); }
+/* поворотники — над кнопками возврата и камеры */
+#touch .sg { bottom: calc(184px + var(--sb)); }
+#touch .sg.r { left: calc(88px + var(--sl)); }
+#touch .sg.on { background: #35e07a; }
+body.wheelmode #touch .sg { left: calc(264px + var(--sl)); bottom: calc(80px + var(--sb)); }
+body.wheelmode #touch .sg.r { bottom: calc(24px + var(--sb)); }
+body.swapped #touch .sg { left: auto; right: calc(24px + var(--sr)); }
+body.swapped #touch .sg.r { right: calc(88px + var(--sr)); }
+body.swapped.wheelmode #touch .sg { right: calc(264px + var(--sr)); }
+/* низкий экран телефона: нитро встаёт рядом с тормозом, а не под мини-карту */
+@media (max-height: 420px) {
+  body.autogas #touch .tr { grid-template: "n br d" auto / 72px 72px 112px; }
+  body.autogas.swapped #touch .tr { grid-template: "d br n" auto / 112px 72px 72px; }
+}
 #wheel { position: absolute; left: calc(24px + var(--sl)); bottom: calc(16px + var(--sb)); width: 168px; height: 168px; color: rgba(255, 255, 255, .85); pointer-events: auto; touch-action: none; }
 #wheel svg { width: 100%; height: 100%; display: block; }
 body.touch #help { display: none; }

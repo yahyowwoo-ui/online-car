@@ -30,6 +30,8 @@ const KEYS = [
 const cA = new THREE.Color(), cB = new THREE.Color();
 const blend = (out, a, b, k) => out.copy(cA.setHex(a)).lerp(cB.setHex(b), k);
 // день длиннее ночи
+// время одной строкой — и для строки наверху, и для экрана в машине
+export const clockText = (h) => { const m = Math.floor(h * 60 + 1e-6) % 1440; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
 export const hourAt = (now) => { const f = (((now % DAY_MS) + DAY_MS) % DAY_MS) / DAY_MS, h = f < 0.74 ? 6 + (f / 0.74) * 13.8 : 19.8 + ((f - 0.74) / 0.26) * 10.2; return h % 24; };
 const rnd = (n) => { const s = Math.sin(n * 91.7 + 3.1) * 43758.5; return s - Math.floor(s); };
 const cloudy = (now, F) => F.forceRain === undefined && skyAt(now, F.hour).cloud > 0.45;
@@ -228,8 +230,7 @@ export class Free {
         if ((this.maybeT += 0.25) < 1) d = this.district || d; // перекрёсток проехали — не мигаем чужим названием
       }
       if (d !== this.district) (this.district = d), hud.message(d, 2200);
-      const h = this.hour, mm = Math.floor((h % 1) * 60);
-      $('fhClock').textContent = `${String(Math.floor(h)).padStart(2, '0')}:${String(mm - (mm % 5)).padStart(2, '0')}`;
+      $('fhClock').textContent = clockText(this.hour);
       $('fhWeather').textContent = this.rain > 0.72 ? tr('Ливень') : this.rain > 0.2 ? tr('Дождь') : this.fog > 0.3 ? tr('Туман') : this.night > 0.6 ? tr('Ночь') : this.wet > 0.25 ? tr('После дождя') : cloudy(now, this) ? tr('Облачно') : tr('Ясно');
       if (this.target) this.guide(p);
     }

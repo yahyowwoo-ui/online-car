@@ -339,11 +339,13 @@ export function createCar(color, model, look = {}) {
       car.steer.position.set(...H.steer);
       sw.position.set(...H.steer).negate();
       car.steer.add(sw);
+      car.hiModel = H; // по нему салон ставит приборы (cabin.js)
       body.add(car.glass, car.steer);
     }
     if (lod === 'hi' || was === 'hi') {
       const h = lod === 'hi';
       car.glass.visible = car.steer.visible = h;
+      if (car.cabin) car.cabin.group.visible = h;
       car.calipers.visible = h;
       rims();
       shape();
@@ -484,6 +486,13 @@ function placeWheels(car) {
 }
 
 const STEER_AXIS = new THREE.Vector3(0, 0.36, 0.93).normalize();
+// поворотники: 0 — нет, 1 — левый, 2 — правый, 3 — аварийка. Фаза по общим часам игры, поэтому у всех мигает одинаково.
+// Возвращает, какая сторона горит прямо сейчас, — для стрелок на щитке
+export function setTurn(car, sig, now) {
+  const t = (now % 720) / 720, on = sig && t < 0.56 ? Math.min(1, 0.12 + t / 0.3) : 0;
+  car.U.uTurn.value.set(sig & 1 ? on : 0, sig & 2 ? on : 0);
+  return [!!(sig & 1) && on > 0, !!(sig & 2) && on > 0];
+}
 // Анимация общих деталей (колёса, огонь нитро, стоп-сигналы)
 // speed — м/с со знаком; угол поворота колеса = путь / радиус
 export function animateCar(car, dt, speed, steerAngle, boosting, braking) {

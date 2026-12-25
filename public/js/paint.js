@@ -4,14 +4,14 @@ import * as THREE from 'three';
 import { MOOD } from './nature.js';
 import { dentUniforms, DENT_VERT_HEAD, DENT_VERT, DENT_FRAG_HEAD, DENT_COLOR } from './damage.js';
 
-export const CLS = { paint: 0, coat: 1, metal: 2, matte: 3, glass: 4, lens: 5, lamp: 6, tail: 7, reverse: 8 };
+export const CLS = { paint: 0, coat: 1, metal: 2, matte: 3, glass: 4, lens: 5, lamp: 6, tail: 7, reverse: 8, amber: 9 };
 
 // env — отражения вокруг машины (небо карты или студия); low — простой дешёвый материал для слабых устройств
 // low, near — все машины; ownLow, ownHi — своя: её качество настраивается отдельно от города
 export const gfx = { env: null, low: false, near: 13, ownLow: false, ownHi: true };
 const live = new Set();
 
-const HEAD = `uniform vec3 uTopC, uLowC, uGndC, uPaint, uLight, uStickC; uniform vec4 uRim; uniform float uChar, uTint, uMatte, uMetal, uPearl, uChrome, uCarbon, uStick;
+const HEAD = `uniform vec2 uTurn; uniform vec3 uTopC, uLowC, uGndC, uPaint, uLight, uStickC; uniform vec4 uRim; uniform float uChar, uTint, uMatte, uMetal, uPearl, uChrome, uCarbon, uStick;
 varying vec3 vObj;
 float cutAt(float e, float x) { float w = max(fwidth(x), 1e-4); return smoothstep(e - w, e + w, x); }
 float inBand(float a, float b, float x) { return cutAt(a, x) * (1.0 - cutAt(b, x)); }
@@ -74,6 +74,8 @@ const GLOW = `
   if (vDent > 0.03 && cls <= 3) normal = normalize(mix(normal, normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))), clamp(vDent * 0.8, 0.0, 0.75)));
   if (cls == 6) totalEmissiveRadiance += vColor.rgb * (0.22 + 1.5 * uLight.x) * (1.0 - uChar) * (1.0 - dead);
   if (cls == 7) totalEmissiveRadiance += (vec3(0.22, 0.004, 0.006) + vec3(1.0, 0.07, 0.03) * uLight.y) * (1.0 - uChar) * (1.0 - dead);
+  // поворотник: секции загораются от середины машины к краю
+  if (cls == 9) totalEmissiveRadiance += vec3(1.0, 0.36, 0.02) * (0.05 + 1.9 * smoothstep(-0.03, 0.03, (vObj.x > 0.0 ? uTurn.x : uTurn.y) * 0.62 - max(0.0, abs(vObj.x) - 0.42))) * (1.0 - uChar) * (1.0 - dead);
   if (cls == 8) totalEmissiveRadiance += vec3(1.0, 0.98, 0.94) * uLight.z * (1.0 - uChar) * (1.0 - dead);`;
 // шероховатость, металл и лак для каждого класса
 const ROUGH = `float roughnessFactor = cls == 0 ? mix(mix(mix(0.34, 0.62, uMatte), 0.3, uMetal), 0.05, uChrome) : cls == 1 ? 0.3 : cls == 2 ? 0.24 : cls == 3 ? 0.78 : cls == 4 ? 0.04 : 0.18;
@@ -143,7 +145,7 @@ export function carMaterial(U, glass = false, simple = gfx.low) {
   m.addEventListener('dispose', () => live.delete(m));
   return m;
 }
-export const carUniforms = (hex) => ({ uPaint: { value: new THREE.Color(hex) }, uLight: { value: new THREE.Vector3() }, uChar: { value: 0 }, uTint: { value: 0.62 }, uMatte: { value: 0 }, uMetal: { value: 0 }, uPearl: { value: 0 }, uChrome: { value: 0 }, uCarbon: { value: 0 },
+export const carUniforms = (hex) => ({ uPaint: { value: new THREE.Color(hex) }, uLight: { value: new THREE.Vector3() }, uTurn: { value: new THREE.Vector2() }, uChar: { value: 0 }, uTint: { value: 0.62 }, uMatte: { value: 0 }, uMetal: { value: 0 }, uPearl: { value: 0 }, uChrome: { value: 0 }, uCarbon: { value: 0 },
   uStick: { value: 0 }, uStickC: { value: new THREE.Color(0xffffff) }, uRim: { value: new THREE.Vector4(0, 0, 0, 0) }, ...dentUniforms(),
 });
 // колёса и суппорты: свет и копоть общие с кузовом, а цвет свой и без наклеек

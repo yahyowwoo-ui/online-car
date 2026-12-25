@@ -709,6 +709,7 @@ function handle(p, m) {
       if (room.phase === 'free' && p.user) account.moved(p.user, m.p);
       if (Number.isInteger(m.d) && m.d > 0 && m.d < 1024) p.state.d = m.d; // какие детали отлетели
       if (Number.isInteger(m.k) && m.k > 0 && m.k <= 0xffffff) p.state.k = m.k; // вмятины: 8 зон по 3 бита
+      if (m.g === 1 || m.g === 2 || m.g === 3) p.state.g = m.g; // поворотники и аварийка
       if (isNum(m.m, 1.01) && m.m > 0) p.state.m = Math.round(m.m * 100) / 100;
       if (counted && p.run >= lapsOf(room) * trackOf(room).N) finish(p);
       break;

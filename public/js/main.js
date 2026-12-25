@@ -12,10 +12,11 @@ import { MOOD, setCarSky, leafCut } from './nature.js';
 import { Quality } from './quality.js';
 import { clouds } from './clouds.js';
 import { Shards, hitDents, levelOf as dentAt, withLevel, repairCost, ZONES, MAX_DENTS } from './damage.js';
+import { Cabin } from './cabin.js';
 import { frameTick, diagFrame, initDiag, toggleDiag, spend, gpuBegin, gpuEnd } from './diag.js';
 import { carContact, CAR_STATS, PLAIN, figures, chassisOf, modeOf, MODES } from './drive.js';
 import { download, plantWheels,
-  createCar, modelsLoaded, animateCar, setCarDetail, makeLabel, disposeCar, CarPhysics, rideHeight, seat, flightPitch, pieceOf, PARTS, WHEEL_BIT, BOOM, MAX_SPEED, CAR_MODELS, loadModel, loadRest, onModel, hasModel,
+  createCar, modelsLoaded, animateCar, setTurn, setCarDetail, makeLabel, disposeCar, CarPhysics, rideHeight, seat, flightPitch, pieceOf, PARTS, WHEEL_BIT, BOOM, MAX_SPEED, CAR_MODELS, loadModel, loadRest, onModel, hasModel,
   PAINTS, POLICE_MODELS, CAR_SPECS, DEFAULT_MODEL, DEFAULT_PAINT, paintHex,
 } from './car.js';
 import { gfx, setEnv, mapEnv, studioEnv, resetBake, Studio } from './paint.js';
@@ -537,6 +538,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'F3') e.preventDefault(), toggleDiag();
   if (e.code === 'KeyE' && free.on) free.use();
   if (!e.repeat && joined && !walker.on && (e.code === 'KeyX' || e.code === 'KeyZ')) shiftGear(e.code === 'KeyX' ? 1 : -1);
+  if (!e.repeat && joined && !walker.on && ['Comma', 'Period', 'KeyJ'].includes(e.code)) turnKey(e.code === 'Comma' ? 1 : e.code === 'Period' ? 2 : 3);
   if (e.code === 'KeyH') hud.message([tr('Фары: сами'), tr('Фары включены'), tr('Фары выключены')][(lampMode = (lampMode + 1) % 3)], 1300);
   if (e.code === 'KeyM' && free.on) free.showMap($('worldMap').classList.contains('hidden'));
   else if (e.code === 'KeyM') hud.message(engine.toggleMute() ? tr('Звук выключен') : tr('Звук включён'), 1500);
@@ -1064,6 +1066,34 @@ function showScreen(n) {
 for (const b of document.querySelectorAll('#menu .back')) b.onclick = () => showScreen('home');
 // ---------- открытый мир ----------
 let shopOpen = false, lampMode = 0;
+// Поворотники. Клавиши «,» «.» и J. В городе включаются и сами: на малой скорости руль долго повёрнут — значит, поворачиваем.
+const turn = { sig: 0, auto: false, hold: 0, straight: 0, went: false };
+function turnKey(k) {
+  turn.sig = turn.sig === k && !turn.auto ? 0 : k;
+  turn.auto = turn.went = false;
+}
+function updateTurn(dt, steer) {
+  const side = steer > 0.5 ? 1 : steer < -0.5 ? 2 : 0, slow = Math.abs(phys.fwd) < 13;
+  if (turn.sig === 3) return;
+  turn.hold = side && slow && phys.fwd > 1 ? turn.hold + dt : 0;
+  if (!turn.sig && track.free && turn.hold > 0.3) (turn.sig = side), (turn.auto = true);
+  if (!turn.sig) return;
+  if (side === turn.sig) turn.went = true;
+  turn.straight = Math.abs(steer) < 0.2 ? turn.straight + dt : 0;
+  // повернули и выровняли руль — выключается сам, как в настоящей машине
+  if (turn.went && turn.straight > 0.7) (turn.sig = 0), (turn.auto = turn.went = false);
+}
+// приборы и экран в салоне
+function updateCabin(dt, lit) {
+  if (myCar.lod !== 'hi' || !myCar.hiModel) return;
+  if (!myCar.cabin) (myCar.cabin = new Cabin(myCar.hiModel, phys.chassis.red)), myCar.body.add(myCar.cabin.group);
+  const h = track.free ? free.hour : new Date().getHours() + new Date().getMinutes() / 60, two = (v) => String(Math.floor(v)).padStart(2, '0');
+  myCar.cabin.update(dt, {
+    kmh: Math.abs(phys.fwd) * 3.6, rpm: THREE.MathUtils.clamp(phys.rpm, 0.12, 1), gear: phys.fwd < -0.6 ? 'R' : Math.abs(phys.fwd) < 0.3 ? 'N' : phys.gear,
+    turn: lit, lights: myCar.beams.visible, brake: phys.braking, hp: dmg.hp, night: track.free ? free.night : 0,
+    clock: two(h) + ':' + two((h % 1) * 60), place: track.def?.district ? track.def.district(phys.pos.x, phys.pos.z) : '', map: hud.map,
+  }, camMode === 3);
+}
 const free = new Free({
   scene, hud, phys, addCoins, coins: () => coins, now: () => serverNow(), openShop, inShop: () => shopOpen, respawnAt, at: here, onFoot: () => walker.on,
   drift: () => driftPts, camera: (yaw) => (camYaw = yaw),
@@ -2545,6 +2575,8 @@ function updateLocal(dt, now) {
   // крен, клевок и приседание считает подвеска в animateCar (car.js → SUSPENSION)
   setCarDetail(myCar, 0);
   animateCar(myCar, dt, phys.fwd, phys.steer * 0.45, phys.boosting, phys.braking || locked);
+  updateTurn(dt, phys.steer);
+  updateCabin(dt, setTurn(myCar, turn.sig, now));
 
   // дым и пыль
   const hx = Math.sin(phys.yaw), hz = Math.cos(phys.yaw), rx = Math.cos(phys.yaw), rz = -Math.sin(phys.yaw);
@@ -2751,6 +2783,7 @@ function updateLocal(dt, now) {
       d: dmg.mask || undefined,
       k: dmg.dents || undefined,
       y: settings.mode === 'sim' ? 1 : undefined,
+      g: turn.sig || undefined,
       m: chase.online && chase.role === 'runner' && chase.meter > 0 ? Math.round(chase.meter * 100) / 100 : undefined,
     });
   }
@@ -2932,6 +2965,7 @@ function updateRemotes(dt, now) {
     setCarDetail(r.car, camD * (highQuality ? 1 : 2.2));
     if (r.car.tag) r.car.tag.visible = camD > 11 && camD < 140; // вплотную ник закрывал бы полэкрана
     animateCar(r.car, dt, s.s, 0, !!s.n, !!s.b);
+    setTurn(r.car, last.g || 0, now);
     r.car.beams.visible = camD < 120 && (track.free ? free.night > 0.35 || free.rain > 0.5 || free.fog > 0.35 : !!track.under(pr.i)?.dark);
     if (fly && !r.wasFly && r.ride.vy > 2 && camD < 90) rampFire(s.x, s.y, s.z, s.r);
     r.wasFly = fly;

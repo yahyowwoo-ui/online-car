@@ -348,8 +348,11 @@ export class OpenWorld {
     const strip = (o0, o1, hex, y0 = 0, y1 = y0, k = 1) => b.quad(at(i, o0, y0), at(j, o0, y0), at(j, o1, y1), at(i, o1, y1), hex, k);
     if (T.nodeAt[i] && T.nodes[T.nodeAt[i]].length > 1 && T.nodes[T.nodeAt[i]][0] === i) {
       // перекрёсток: круглая заплатка закрывает углы между улицами
-      const w = T.discR(T.nodes[T.nodeAt[i]]), p = T.pts[i];
-      for (let k = 0; k < 20; k++) { const a = (k / 20) * 6.2832, c = ((k + 1) / 20) * 6.2832; b.tri([p.x, p.y - 0.03, p.z], [p.x + Math.sin(a) * w, p.y - 0.03, p.z + Math.cos(a) * w], [p.x + Math.sin(c) * w, p.y - 0.03, p.z + Math.cos(c) * w], R.dirt ? PAL.sand : PAL.road); }
+      const o = T.disc(T.nodes[T.nodeAt[i]]), hex = R.dirt ? PAL.sand : PAL.road, at = (q, k) => { const a = (k / o.K) * 6.2832; return [o.x + Math.sin(a) * o.w * o.F[q], o.Y[q][k % o.K], o.z + Math.cos(a) * o.w * o.F[q]]; };
+      for (let k = 0; k < o.K; k++) for (let q = 1; q < o.F.length; q++) {
+        b.tri(at(q - 1, k), at(q, k), at(q, k + 1), hex);
+        if (q > 1) b.tri(at(q - 1, k), at(q, k + 1), at(q - 1, k + 1), hex);
+      }
     }
     if (i === j) return;
     if (cr >= 1) return strip(-h, h, R.dirt ? PAL.sand : PAL.road);
@@ -403,9 +406,10 @@ export class OpenWorld {
       strip(h + 1.2, h + 4.8, PAL.verge, -0.03, -0.9);
     } else {
       // мост: плита и опоры
-      strip(-h - 2.4, -h, PAL.pave, 0, 0); strip(h, h + 2.4, PAL.pave, 0, 0);
       for (const s of [-1, 1]) {
-        const q = [at(i, s * (h + 2.4), 0.02), at(j, s * (h + 2.4), 0.02), at(j, s * (h + 2.4), -1.8), at(i, s * (h + 2.4), -1.8)];
+        const free = T.apart(i, s), e = s * (h + (free ? 2.4 : 0));
+        if (free) strip(...(s > 0 ? [h, h + 2.4] : [-h - 2.4, -h]), PAL.pave, 0, 0);
+        const q = [at(i, e, free ? 0.02 : 0), at(j, e, free ? 0.02 : 0), at(j, e, -1.8), at(i, e, -1.8)];
         b.quad(...(s > 0 ? q.reverse() : q), 0xe8ecef);
       }
       b.quad(at(i, h + 2.4, -1.8), at(j, h + 2.4, -1.8), at(j, -h - 2.4, -1.8), at(i, -h - 2.4, -1.8), 0x9aa5b0, 0.7);
@@ -806,7 +810,8 @@ void main(){
   garage(g) {
     const b = new Builder(), c = Math.cos(g.yaw), s = Math.sin(g.yaw), y = g.y, f = (x, h, z) => [g.x + x * c + z * s, y + h, g.z - x * s + z * c], H = 7;
     // площадка перед воротами и бетонный пол
-    b.quad(f(-13, 0.07, 26), f(13, 0.07, 26), f(13, 0.07, 9.9), f(-13, 0.07, 9.9), PAL.road);
+    const ap = this.track.apron(g), pt = (i, j) => f(ap.U[i], ap.Y[j][i] - y, ap.V[j]);
+    for (let j = 0; j < ap.V.length - 1; j++) for (let i = 0; i < ap.U.length - 1; i++) b.tri(pt(i, j), pt(i, j + 1), pt(i + 1, j), PAL.road), b.tri(pt(i + 1, j + 1), pt(i + 1, j), pt(i, j + 1), PAL.road);
     b.quad(f(-13, 0.09, 10), f(13, 0.09, 10), f(13, 0.09, -10), f(-13, 0.09, -10), 0x9a9c9e);
     for (const x of [-4.5, 4.5]) b.quad(f(x - 0.12, 0.11, 9), f(x + 0.12, 0.11, 9), f(x + 0.12, 0.11, -7), f(x - 0.12, 0.11, -7), PAL.center);
     const wall = (x0, x1, z0, z1, y0 = -0.5, y1 = H) => b.box(f, x0, x1, y0, y1, z0, z1, 0x3a3f47, 0x2b2f35);

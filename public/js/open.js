@@ -128,6 +128,14 @@ function base(x, z) {
   return s > 0 ? lerp(y, -13, s) : y;
 }
 
+// высота въезда в гараж: две половинки клетки, как нарисовано
+function apronY(q, u, v) {
+  let i = 0, j = 0;
+  while (i < q.U.length - 2 && u > q.U[i + 1]) i++;
+  while (j < q.V.length - 2 && v > q.V[j + 1]) j++;
+  const a = (u - q.U[i]) / (q.U[i + 1] - q.U[i]), b = (v - q.V[j]) / (q.V[j + 1] - q.V[j]), A = q.Y[j][i], B = q.Y[j][i + 1], C = q.Y[j + 1][i], D = q.Y[j + 1][i + 1];
+  return a + b < 1 ? A + (B - A) * a + (C - A) * b : D + (C - D) * (1 - a) + (B - D) * (1 - b);
+}
 const cell8 = (x, z) => (Math.floor(x / 8) + 4096) * 8192 + Math.floor(z / 8) + 4096;
 const KC = 48, key = (x, z) => Math.floor(x / KC) * 4096 + Math.floor(z / KC);
 
@@ -395,7 +403,7 @@ export class OpenTrack {
     this.bands[i] = out;
     if (Math.max(this.crossR[i], this.crossR[j]) >= 1) return out;
     if (R.dirt) out.push([-h - 3.6, -h, -0.75, -0.02], [h, h + 3.6, -0.02, -0.75]);
-    else if (bridge) out.push([-h - 2.4, -h, 0, 0], [h, h + 2.4, 0, 0]);
+    else if (bridge) { for (const s of [-1, 1]) if (this.apart(i, s)) out.push(s > 0 ? [h, h + 2.4, 0, 0] : [-h - 2.4, -h, 0, 0]); }
     else if (R.walk) for (const s of [-1, 1]) {
       const k = this.walkSide(i, s);
       if (k === 2) out.push(s > 0 ? [h + 0.02, h + 5.4, 0.16, 0.16] : [-h - 5.4, -h - 0.02, 0.16, 0.16]);
@@ -406,8 +414,13 @@ export class OpenTrack {
   }
   // что у края улицы: 2 — тротуар, 1 — газон между проезжими частями, 0 — вплотную другая дорога
   walkSide(i, s) {
-    if (!this.def.city) return 2;
     const h = this.roads[this.road[i]].half, me = this.road[i];
+    // напротив ворот гаража бордюра нет
+    for (const f of [0, 1]) {
+      const q = this.step(i, f), x = this.pts[q].x + this.side[q].x * s * (h + 2.7), z = this.pts[q].z + this.side[q].z * s * (h + 2.7);
+      for (const g of this.garages) { const dx = x - g.x, dz = z - g.z, c = Math.cos(g.yaw), n = Math.sin(g.yaw), v = dx * n + dz * c; if (v > 8 && v < 27 && Math.abs(dx * c - dz * n) < 12.5) return 0; }
+    }
+    if (!this.def.city) return 2;
     let k = 2;
     const j = this.step(i, 1), A = this.pts[i], B = this.pts[j], U = this.side[i], V = this.side[j];
     for (const f of [0, 0.5, 1]) for (const o of [0.6, 2.4, 4, 5.6]) {
@@ -415,6 +428,13 @@ export class OpenTrack {
       if (this.paved(x, z, me, lerp(A.y, B.y, f), o > 3 ? 1.4 : 0.3, i)) k = Math.min(k, o < 3 ? 0 : 1);
     }
     return k;
+  }
+  // край моста свободен: рядом нет другого полотна того же уровня, на которое легла бы плита
+  apart(i, s) {
+    if (!this.def.city) return true;
+    const e = s * (this.roads[this.road[i]].half + 1.3), j = this.step(i, 1), A = this.pts[i], B = this.pts[j], U = this.side[i], V = this.side[j];
+    for (const f of [0, 0.5, 1]) if (this.paved(lerp(A.x + U.x * e, B.x + V.x * e, f), lerp(A.z + U.z * e, B.z + V.z * e, f), this.road[i], lerp(A.y, B.y, f), 0.6, i)) return false;
+    return true;
   }
   // накрыта ли точка асфальтом другой дороги того же уровня
   paved(x, z, me, y, m = 0, from = -1e6) {
@@ -446,9 +466,54 @@ export class OpenTrack {
     for (const g of Object.values(this.nodes)) {
       if (g.length < 2) continue;
       const w = this.discR(g), p = this.pts[g[0]];
-      put([p.x, p.z, p.y - 0.03, w * 0.988], p.x - w, p.x + w, p.z - w, p.z + w);
+      put(this.disc(g), p.x - w, p.x + w, p.z - w, p.z + w);
     }
     this.cells = save;
+  }
+  // Заплатка перекрёстка повторяет уклон своих улиц: веер из 20 секторов и трёх колец, высота каждой вершины — по дороге рядом.
+  // Эти же треугольники рисует openworld.js, поэтому колесо стоит ровно на том, что видно.
+  disc(g) {
+    this.discM ??= new Map();
+    if (this.discM.has(g[0])) return this.discM.get(g[0]);
+    const p = this.pts[g[0]], w = this.discR(g), K = 20, F = [0, 0.4, 0.7, 1], near = [...new Set(g.map((q) => this.road[q]))].map((r) => {
+      const l = new Set();
+      for (const q of g) if (this.road[q] === r) for (let d = -9; d <= 9; d++) l.add(this.step(q, d));
+      return [this.roads[r].half, [...l]];
+    });
+    const high = (x, z) => {
+      let sum = 0, W = 0;
+      for (const [half, l] of near) {
+        let bd = 1e9, by = 0;
+        for (const i of l) {
+          const a = this.pts[i], b = this.pts[this.step(i, 1)], dx = b.x - a.x, dz = b.z - a.z, L = dx * dx + dz * dz;
+          const t = L ? Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / L)) : 0, d = Math.hypot(x - a.x - dx * t, z - a.z - dz * t);
+          if (d < bd) (bd = d), (by = a.y + (b.y - a.y) * t);
+        }
+        const k = 1 / (Math.max(0, bd - half) + 0.15) ** 3;
+        (sum += by * k), (W += k);
+      }
+      return sum / W - 0.03;
+    };
+    const Y = F.map((f) => Array.from({ length: K }, (_, k) => (f ? high(p.x + Math.sin((k / K) * 6.2832) * w * f, p.z + Math.cos((k / K) * 6.2832) * w * f) : p.y - 0.03)));
+    const o = { x: p.x, z: p.z, w, K, F, Y };
+    this.discM.set(g[0], o);
+    return o;
+  }
+  // высота заплатки в точке или null, если точка снаружи
+  discY(o, x, z) {
+    const dx = (x - o.x) / o.w, dz = (z - o.z) / o.w;
+    if (dx * dx + dz * dz > 1) return null;
+    const k = Math.floor(((Math.atan2(dx, dz) / 6.2832 + 1) % 1) * o.K) % o.K, m = (k + 1) % o.K, a = (k / o.K) * 6.2832, c = ((k + 1) / o.K) * 6.2832;
+    const ax = Math.sin(a), az = Math.cos(a), cx = Math.sin(c), cz = Math.cos(c), D = ax * cz - az * cx, u = (dx * cz - dz * cx) / D, v = (ax * dz - az * dx) / D, t = u + v;
+    if (t > 1) return null;
+    let q = 1;
+    while (q < o.F.length - 1 && t > o.F[q]) q++;
+    const f0 = o.F[q - 1], f1 = o.F[q], A0 = o.Y[q - 1][k], C0 = o.Y[q - 1][m], A1 = o.Y[q][k], C1 = o.Y[q][m];
+    // точка = u·A + v·C; кольцо разрезано по диагонали A0 → C1
+    const vv = v / f1;
+    if (f0 === 0) return A0 + ((A1 - A0) * u + (C1 - A0) * v) / f1;
+    const h = (t - f0) / (f1 - f0); // доля пути от внутреннего кольца к внешнему
+    return vv <= h ? A0 + (A1 - A0) * (h - vv) + (C1 - A0) * vv : A0 + (C1 - A0) * h + (C0 - A0) * ((v - f1 * h) / f0);
   }
   // радиус круглой заплатки перекрёстка; рядом дорога другого уровня — заплатка не должна над ней нависать
   discR(g) {
@@ -499,9 +564,12 @@ export class OpenTrack {
       const dx = x - q.x, dz = z - q.z;
       if (Math.abs(dx) > q.r || Math.abs(dz) > q.r) continue;
       const u = dx * q.c - dz * q.s, v = dx * q.s + dz * q.c;
-      if (u > q.u0 && u < q.u1 && v > q.v0 && v < q.v1) take(q.lift ? best + q.lift : q.y);
+      if (u > q.u0 && u < q.u1 && v > q.v0 && v < q.v1) take(q.lift ? best + q.lift : q.Y ? apronY(q, u, v) : q.y);
     }
-    for (const [cx, cz, y, r] of this.discs.get(k) || []) if ((x - cx) ** 2 + (z - cz) ** 2 < r * r) take(y);
+    for (const o of this.discs.get(k) || []) {
+      const y = this.discY(o, x, z);
+      if (y !== null) take(y);
+    }
     return best > -1e8 ? best : low;
   }
   grid(cx, cz) {
@@ -747,9 +815,21 @@ export class OpenTrack {
   floors() {
     const add = (x, z, yaw, u0, u1, v0, v1, o) => this.slabs.push({ x, z, c: Math.cos(yaw), s: Math.sin(yaw), u0, u1, v0, v1, r: Math.hypot(Math.max(-u0, u1), Math.max(-v0, v1)), ...o });
     this.slabs = [];
-    for (const g of this.garages) add(g.x, g.z, g.yaw, -13, 13, 9.9, 26, { y: g.y + 0.07 }), add(g.x, g.z, g.yaw, -13, 13, -10, 10, { y: g.y + 0.09 });
+    for (const g of this.garages) add(g.x, g.z, g.yaw, -13, 13, 9.9, 26, this.apron(g)), add(g.x, g.z, g.yaw, -13, 13, -10, 10, { y: g.y + 0.09 });
     for (const p of [...this.parks, ...this.lots]) add(p.cx, p.cz, 0, p.x0 - p.cx, p.x1 - p.cx, p.z0 - p.cz, p.z1 - p.cz, { lift: 0.06 });
     for (const g of this.stations) add(g.x, g.z, g.yaw, -14, 14, -8, 16, { lift: 0.06 });
+  }
+  // Въезд в гараж: у ворот ровно, у дороги — точно по её краю, с любым уклоном улицы. Высоты в сетке 5 × 6.
+  apron(g) {
+    const c = Math.cos(g.yaw), s = Math.sin(g.yaw), U = [-13, -6.5, 0, 6.5, 13], V = [9.9, 12, 15.5, 19, 22.5, 26], flat = g.y + 0.07;
+    const road = (u, v) => {
+      const x = g.x + u * c + v * s, z = g.z - u * s + v * c;
+      let y = null;
+      for (const i of this.cells.get(cell8(x, z)) || []) { const o = this.offset(i, x, z, 0.02); if (o && Math.abs(o[0]) <= this.roads[this.road[i]].half && Math.abs(o[1] - g.y) < 2 && (y === null || o[1] > y)) y = o[1]; }
+      return y;
+    };
+    const edge = U.map((u) => road(u, 26) ?? road(u, 27.5));
+    return { U, V, Y: V.map((v) => U.map((_, k) => (edge[k] === null ? flat : lerp(flat, edge[k] + 0.015, smoothstep(12, 25, v))))) };
   }
   garageWalls() {
     this.floors();

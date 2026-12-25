@@ -78,6 +78,7 @@
       <div id="wheel" class="hidden" aria-label="Руль"><svg viewBox="-50 -50 100 100"><circle r="42" fill="none" stroke="currentColor" stroke-width="11"/><circle r="11" fill="currentColor"/><path d="M-40 4 L-9 2 M40 4 L9 2 M0 9 L0 40" stroke="currentColor" stroke-width="10" stroke-linecap="round"/><rect x="-5" y="-48" width="10" height="12" fill="#ffc61a"/></svg></div>
       <div class="gbox"><b data-k="KeyX" class="gb" aria-label="Дандаи боло">+</b><b data-k="KeyZ" class="gb" aria-label="Дандаи поён">−</b></div>
       <b data-k="KeyR" class="rs" aria-label="Ба роҳ баргаштан"><svg><use href="#i-reset"/></svg></b>
+      <b class="rs sg" data-turn="1" aria-label="Гардиш ба чап"><svg><use href="#i-left"/></svg></b><b class="rs sg r" data-turn="2" aria-label="Гардиш ба рост"><svg><use href="#i-right"/></svg></b>
       <b data-k="KeyC" class="rs cm" aria-label="Камера"><svg><use href="#i-cam"/></svg></b>
     </div>
     <div id="footPad"><div id="stick" aria-label="Роҳравӣ"><i></i></div><b id="jumpBtn" aria-label="Ҷаҳидан"><svg><use href="#i-up"/></svg></b></div>
@@ -236,6 +237,7 @@
         <div class="field" id="sensRow">Ҳассосияти руль <b id="sensVal" class="val"></b><input id="sens" type="range" min="0.5" max="2" step="0.1"></div>
         <div class="field">Забон / Язык<div class="seg" id="langSeg"><button type="button" data-v="tg">Тоҷикӣ</button><button type="button" data-v="ru">Русский</button></div></div>
         <div class="field">Графика<div class="seg" id="gfxSeg"><button type="button" data-v="auto">Худкор</button><button type="button" data-v="min">Камтарин</button><button type="button" data-v="low">Паст</button><button type="button" data-v="mid">Миёна</button><button type="button" data-v="high">Баланд</button><button type="button" data-v="ultra">Ултра</button></div></div>
+        <div class="field">Мошинҳо дар кӯча<div class="seg" id="trafficSeg"><button type="button" data-v="auto">Худкор</button><button type="button" data-v="off">Хомӯш</button><button type="button" data-v="few">Кам</button><button type="button" data-v="many">Зиёд</button></div></div>
         <div class="field">Абрҳои ҳаҷмдор<div class="seg" id="cloudSeg"><button type="button" data-v="auto">Худкор</button><button type="button" data-v="off">Хомӯш</button><button type="button" data-v="low">Паст</button><button type="button" data-v="medium">Миёна</button><button type="button" data-v="high">Баланд</button><button type="button" data-v="ultra">Хеле баланд</button></div></div>
         <div class="field">Сифати мошини ман<div class="seg" id="carqSeg"><button type="button" data-v="auto">Худкор</button><button type="button" data-v="low">Паст</button><button type="button" data-v="medium">Миёна</button><button type="button" data-v="high">Баланд</button><button type="button" data-v="ultra">Ултра</button></div></div>
         <div class="field">Кадр дар сония<div class="seg" id="fpsSeg"><button type="button" data-v="0">Ҳадди аксар</button><button type="button" data-v="60">60</button><button type="button" data-v="30">30</button></div></div>

@@ -714,6 +714,15 @@ function handle(p, m) {
       if (counted && p.run >= lapsOf(room) * trackOf(room).N) finish(p);
       break;
     }
+    case 'tr': { // поток машин: игрок рассказывает тем, кто рядом, какие машины у него едут; сервер только пересылает
+      const now = Date.now();
+      if (!p.joined || room.phase !== 'free' || !p.state || now - (p.trAt || 0) < 150 || !Array.isArray(m.c) || m.c.length > 24) return;
+      if (!m.c.every((q) => Array.isArray(q) && q.length === 8 && q.every((v) => isNum(v, 1e5)))) return;
+      p.trAt = now;
+      const s = JSON.stringify({ type: 'tr', id: p.id, c: m.c });
+      for (const q of room.players) if (q !== p && q.joined && q.state && Math.hypot(q.state.p[0] - p.state.p[0], q.state.p[2] - p.state.p[2]) < 420 && q.ws?.readyState === 1 && q.ws.bufferedAmount < 65536) q.ws.send(s);
+      break;
+    }
     case 'rooms': { // список комнат друзей для экрана «Комнаты»
       const list = [...rooms.values()].filter((r) => isRoomId(r.code) && r.players.size).slice(-40).reverse()
         .map((r) => ({ id: r.code, host: hostOf(r)?.name || '', n: joinedPlayers(r).length, lock: !!r.pass, race: r.phase !== 'lobby' && r.phase !== 'free', free: r.phase === 'free' || undefined }));

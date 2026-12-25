@@ -6,17 +6,18 @@ import { World, THEMES } from './world.js';
 import { OpenTrack } from './open.js';
 import { OpenWorld } from './openworld.js';
 import { loadDushanbe, dushanbe, cityPart } from './dushanbe.js';
-import { Free } from './free.js';
+import { Free, clockText } from './free.js';
 import { setupTone, Eye, GAIN, GOAL } from './tone.js';
 import { MOOD, setCarSky, leafCut } from './nature.js';
 import { Quality } from './quality.js';
 import { clouds } from './clouds.js';
 import { Shards, hitDents, levelOf as dentAt, withLevel, repairCost, ZONES, MAX_DENTS } from './damage.js';
 import { Cabin } from './cabin.js';
+import { Traffic } from './traffic.js';
 import { frameTick, diagFrame, initDiag, toggleDiag, spend, gpuBegin, gpuEnd } from './diag.js';
 import { carContact, CAR_STATS, PLAIN, figures, chassisOf, modeOf, MODES } from './drive.js';
 import { download, plantWheels,
-  createCar, modelsLoaded, animateCar, setTurn, setCarDetail, makeLabel, disposeCar, CarPhysics, rideHeight, seat, flightPitch, pieceOf, PARTS, WHEEL_BIT, BOOM, MAX_SPEED, CAR_MODELS, loadModel, loadRest, onModel, hasModel,
+  createCar, modelsLoaded, animateCar, setTurn, beamLight, setCarDetail, makeLabel, disposeCar, CarPhysics, rideHeight, seat, flightPitch, pieceOf, PARTS, WHEEL_BIT, BOOM, MAX_SPEED, CAR_MODELS, loadModel, loadRest, onModel, hasModel,
   PAINTS, POLICE_MODELS, CAR_SPECS, DEFAULT_MODEL, DEFAULT_PAINT, paintHex,
 } from './car.js';
 import { gfx, setEnv, mapEnv, studioEnv, resetBake, Studio } from './paint.js';
@@ -242,6 +243,7 @@ function setMap(id) {
   if (!isMap(id) || id === track.id) return;
   stopFoot();
   free.stop();
+  traffic?.stop();
   for (const [k, t] of envs) if (k.startsWith('bay')) (t.dispose(), envs.delete(k));
   world.dispose();
   sunDir.copy(SUN0);
@@ -347,6 +349,7 @@ function onLapDone(lapMs) {
 }
 const engine = new EngineAudio();
 const net = new Net();
+let traffic = null; // городской поток, создаётся ниже (updateTraffic)
 // режим погони: бот-полицейский или бот-беглец
 let chaseMode = 'race';
 const chase = new Chase({
@@ -584,7 +587,8 @@ const touchButtons = [];
 const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 const isPhone = isTouch && matchMedia('(pointer: coarse)').matches;
 {
-  for (const b of document.querySelectorAll('#touch b')) {
+  for (const b of document.querySelectorAll('#touch [data-turn]')) b.addEventListener('pointerdown', (e) => { e.preventDefault(); if (joined && !walker.on) turnKey(Number(b.dataset.turn)); });
+  for (const b of document.querySelectorAll('#touch b[data-k]')) {
     const k = b.dataset.k;
     // каждая кнопка помнит свои пальцы: отпустили все — клавиша отпущена
     const fingers = new Set();
@@ -735,6 +739,7 @@ function applyControls() {
   for (const b of $('blurSeg').children) b.classList.toggle('on', (b.dataset.v === 'on') === blurOn);
   for (const b of $('gfxSeg').children) b.classList.toggle('on', b.dataset.v === qual.pick);
   for (const b of $('cloudSeg').children) b.classList.toggle('on', b.dataset.v === qual.cloudPick);
+  for (const b of $('trafficSeg').children) b.classList.toggle('on', b.dataset.v === trafficPick);
   for (const b of $('fpsSeg').children) b.classList.toggle('on', Number(b.dataset.v) === Number(localStorage.getItem('nr_fps') || 0));
   for (const b of $('sndSeg').children) b.classList.toggle('on', (b.dataset.v === 'off') === !!engine.muted);
 }
@@ -1087,11 +1092,11 @@ function updateTurn(dt, steer) {
 function updateCabin(dt, lit) {
   if (myCar.lod !== 'hi' || !myCar.hiModel) return;
   if (!myCar.cabin) (myCar.cabin = new Cabin(myCar.hiModel, phys.chassis.red)), myCar.body.add(myCar.cabin.group);
-  const h = track.free ? free.hour : new Date().getHours() + new Date().getMinutes() / 60, two = (v) => String(Math.floor(v)).padStart(2, '0');
+  const h = track.free ? free.hour : new Date().getHours() + new Date().getMinutes() / 60;
   myCar.cabin.update(dt, {
     kmh: Math.abs(phys.fwd) * 3.6, rpm: THREE.MathUtils.clamp(phys.rpm, 0.12, 1), gear: phys.fwd < -0.6 ? 'R' : Math.abs(phys.fwd) < 0.3 ? 'N' : phys.gear,
     turn: lit, lights: myCar.beams.visible, brake: phys.braking, hp: dmg.hp, night: track.free ? free.night : 0,
-    clock: two(h) + ':' + two((h % 1) * 60), place: track.def?.district ? track.def.district(phys.pos.x, phys.pos.z) : '', map: hud.map,
+    clock: clockText(h), place: track.def?.district ? track.def.district(phys.pos.x, phys.pos.z) : '', map: hud.map,
   }, camMode === 3);
 }
 const free = new Free({
@@ -1101,6 +1106,7 @@ const free = new Free({
 });
 function startFree() {
   free.start(track, world);
+  traffic?.start(track);
   hud.message(tr('Свободная езда. Карта — клавиша M или мини-карта'), 4500);
 }
 let moodT = 0, freeDt = 0;
@@ -2523,7 +2529,7 @@ function updateLocal(dt, now) {
     // прожектор светит туда, куда смотрит нос
     const sx = Math.sin(phys.yaw), cx = Math.cos(phys.yaw);
     myCar.beams.scale.setScalar(1e-3); // вместо нарисованного веера — настоящий свет
-    headLamp.intensity = myCar.beams.visible ? 46 : 0;
+    headLamp.intensity = myCar.beams.visible ? 46 * (0.035 + 0.965 * (free.night || 0)) : 0; // днём в туман и дождь фары едва подсвечивают: полная сила рассчитана на ночь
     headLamp.position.set(phys.pos.x + sx * 1.9, phys.pos.y + 3.4, phys.pos.z + cx * 1.9);
     headLamp.target.position.set(phys.pos.x + sx * 30, phys.pos.y - 0.6 - Math.sin(phys.pitch) * 28, phys.pos.z + cx * 30);
     if (free.on) {
@@ -2577,6 +2583,7 @@ function updateLocal(dt, now) {
   animateCar(myCar, dt, phys.fwd, phys.steer * 0.45, phys.boosting, phys.braking || locked);
   updateTurn(dt, phys.steer);
   updateCabin(dt, setTurn(myCar, turn.sig, now));
+  if (turn.shown !== turn.sig) for (const b of document.querySelectorAll('#touch [data-turn]')) b.classList.toggle('on', !!((turn.shown = turn.sig) & Number(b.dataset.turn)));
 
   // дым и пыль
   const hx = Math.sin(phys.yaw), hz = Math.cos(phys.yaw), rx = Math.cos(phys.yaw), rz = -Math.sin(phys.yaw);
@@ -2820,8 +2827,9 @@ function computeStandings() {
 // Столкновения с другими машинами. Чужая машина нарисована там же, где считается удар, — «зацепиться за воздух» нельзя.
 // Борт о борт — скользим рядом, скорость вперёд не теряется; сзади — толкаем.
 function collideRemotes(dt, now, gas) {
-  for (const r of remotes.values()) {
-    if (!r.shown) continue;
+  for (const r of [...remotes.values(), ...traffic.shown]) {
+    if (!r.shown && !r.car) continue;
+    const flow = !!r.car.traffic;
     const c = now < (r.ghostTill || 0) || Math.abs(phys.pos.y - r.car.group.position.y) > 1.3 ? null : carContact({ x: phys.pos.x, z: phys.pos.z, yaw: phys.yaw }, r);
     if (!c) {
       r.touchT = Math.max(0, (r.touchT || 0) - dt * 2);
@@ -2860,6 +2868,7 @@ function collideRemotes(dt, now, gas) {
       r.touchT = 0;
     }
     // искры там, где машины соприкоснулись
+    if (flow && -vn > 2.5 && now > (r.hitAt || 0)) (r.hitAt = now + 350), traffic.hit(r, -vn, nx, nz);
     if (-vn > 4) sparks.emit(phys.pos.x - nx * 1.05, phys.pos.y + 0.5, phys.pos.z - nz * 1.05, phys.vx * 0.5, phys.vz * 0.5, Math.min(14, Math.round(-vn)));
     if (-vn > HP.from) {
       hurt(-vn * 0.8, -nx, -nz);
@@ -2903,7 +2912,37 @@ function predictRemote(r, now) {
   return out;
 }
 
+// ---------- городской поток ----------
+traffic = new Traffic(scene);
+const TRAFFIC = { off: 0, few: 0.5, auto: 1, many: 1.6 };
+let trafficPick = TRAFFIC[localStorage.getItem('nr_traffic')] !== undefined ? localStorage.getItem('nr_traffic') : 'auto';
+traffic.level = TRAFFIC[trafficPick];
+const eyeT = { x: 0, z: 0, hx: 0, hz: 1, v: 0 };
+function updateTraffic(dt, now) {
+  const q = here();
+  camera.getWorldDirection(tmpV);
+  const L = Math.hypot(tmpV.x, tmpV.z) || 1;
+  Object.assign(eyeT, { x: q.x, z: q.z, hx: tmpV.x / L, hz: tmpV.z / L, v: Math.abs(phys.fwd) });
+  const others = [{ x: phys.pos.x, y: phys.pos.y, z: phys.pos.z, vx: phys.vx, vz: phys.vz }], near = [];
+  if (walker.on) others.push({ x: q.x, y: q.y, z: q.z, r: 0.5 });
+  for (const [id, r] of remotes) if (r.shown) others.push({ x: r.x, y: r.car.group.position.y, z: r.z, vx: r.vx, vz: r.vz }), r.bot || near.push({ id, x: r.x, z: r.z });
+  // днём машин больше, ночью меньше; во время заезда на время — вдвое меньше
+  const h = free.hour, busy = h > 7 && h < 20 ? 1 : h > 5.5 && h < 22.5 ? 0.7 : 0.4, o = { eye: eyeT, others, near, me: myId, cam: camera.position, want: Q.cars * busy * (free.active ? 0.5 : 1), lights: free.night > 0.35 || free.rain > 0.5 || free.fog > 0.35 };
+  traffic.update(dt, now, o);
+  const m = net.offline ? null : traffic.pack(now, o);
+  if (m) net.send({ type: 'tr', c: m });
+}
+net.on('tr', (m) => traffic.take(m.id, m.c, serverNow()));
+$('trafficSeg').onclick = (e) => {
+  const v = e.target.dataset && e.target.dataset.v;
+  if (!v) return;
+  e.target.blur();
+  localStorage.setItem('nr_traffic', (trafficPick = v));
+  traffic.level = TRAFFIC[v];
+  applyControls();
+};
 function updateRemotes(dt, now) {
+  beamLight(track.free ? free.night || 0 : 1);
   for (const r of remotes.values()) {
     const last = r.buf[r.buf.length - 1];
     const s = last && now - (r.seen || last.t) < 3000 ? predictRemote(r, now) : null;
@@ -3003,6 +3042,7 @@ function clearView(p) {
     return;
   }
 }
+let camInto = 0;
 let boostFx = 0, camPull = 0, camRoll = 0, camSpd = 0;
 function updateCamera(dt) {
   if (shopOpen) {
@@ -3088,7 +3128,10 @@ function updateCamera(dt) {
     tmpV.y = Math.max(tmpV.y, pc.y + track.rampAt(pc.i, pc.along, pc.off) + 1.2);
     camera.position.lerp(tmpV, 1 - Math.exp(-dt * 17));
     const lx = Math.sin(seen.yaw + slide * 0.5), lz = Math.cos(seen.yaw + slide * 0.5);
-    camera.lookAt(p.x + lx * 5, p.y + 1.1, p.z + lz * 5);
+    // взгляд чуть уходит туда, куда поворачиваем: впереди видно дорогу, а не обочину
+    const into = Math.abs(phys.fwd) > 4 ? THREE.MathUtils.clamp(phys.yawV * 0.55, -0.85, 0.85) : 0;
+    camInto += (into - camInto) * (1 - Math.exp(-dt * 3.2));
+    camera.lookAt(p.x + lx * 5 + lz * camInto, p.y + 1.1, p.z + lz * 5 - lx * camInto);
     // лёгкий наклон горизонта в повороте
     camRoll += (THREE.MathUtils.clamp(-phys.yawV * phys.fwd * 0.0008, -0.035, 0.035) - camRoll) * (1 - Math.exp(-dt * 4));
     camera.rotateZ(camRoll);
@@ -3272,6 +3315,7 @@ function frame(at = 0) {
     updateMenuCamera(dt);
   }
   updateRemotes(dt, now);
+  if (traffic.flow && joined && myCar) updateTraffic(dt, now);
   smoke.update(dt * ts);
   sparks.update(dt * ts);
   debris.update(dt * ts);
@@ -3296,6 +3340,7 @@ function frame(at = 0) {
     const bot = chase.car && chase.car.group.visible ? chase.car.group.position : null;
     if (bot) blobList.push({ x: bot.x, y: bot.y, z: bot.z, yaw: chase.car.group.rotation.y });
   } else if (previewCar) blobList.length = 0, blobList.push({ x: previewCar.group.position.x, y: previewCar.group.position.y, z: previewCar.group.position.z, yaw: previewCar.group.rotation.y });
+  if (joined) for (const c of traffic.shown) if (blobList.length < 22 && Math.hypot(c.x - camera.position.x, c.z - camera.position.z) < 55) blobList.push({ x: c.x, y: c.y, z: c.z, yaw: c.yaw, pitch: c.pitch || 0 });
   blobs.update(blobList, track.free ? free.night || 0 : 0);
   speedLines.update(dt, joined ? Math.abs(phys.fwd) : 0, phys.boosting);
   if (joined) {

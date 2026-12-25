@@ -180,7 +180,7 @@ export class OpenTrack {
     this.buildings = [];
     this.trees = [];
     for (const g of this.garages) g.y = this.groundAt(g.x, g.z);
-    if (def.fill) return void (def.fill(this), this.garageWalls());
+    if (def.fill) return void (def.fill(this), this.garageWalls(), this.fences());
     this.fillCity();
     this.garageWalls();
     this.fillPort();
@@ -962,6 +962,32 @@ export class OpenTrack {
       if (Math.hypot(x - k.cx, z - k.cz) > 17 && this.clear(x, z, 2.5)) add(x, z, r() < 0.5 ? 'round' : r() < 0.6 ? 'poplar' : 'bush', 6 + r() * 4);
     }
     for (const k of this.parks) this.solid({ x: k.cx, z: k.cz, r: 8 }); // фонтан
+  }
+
+  // Обрывы за тротуаром (въезды на мосты, улицы разной высоты): ставим парапет — и для глаз, и для машины
+  fenceAt(i) { return this.roads[this.road[i]].half + 5.2; }
+  fences() {
+    this.fenced = new Map();
+    for (let i = 0; i < this.N; i++) {
+      const R = this.road[i] >= 0 && this.roads[this.road[i]], j = R ? this.step(i, 1) : i;
+      if (!R || i === j || !R.walk || this.crossR[i] || this.crossR[j] || this.bridge[i] || this.bridge[j]) continue;
+      for (const s of [-1, 1]) {
+        const e = R.half + 5.4, x = this.pts[i].x + this.side[i].x * s * (e + 0.9), z = this.pts[i].z + this.side[i].z * s * (e + 0.9), top = this.pts[i].y + 0.16;
+        // сначала дёшево: по самому рельефу; точную высоту спрашиваем только у подозрительных мест
+        if (top - this.terrain(x, z) < 0.75 || this.walkSide(i, s) !== 2 || top - this.groundAt(x, z) < 0.75) continue;
+        const f = this.fenceAt(i), a = this.pts[i], b = this.pts[j], u = this.side[i], v = this.side[j], ax = a.x + u.x * s * f, az = a.z + u.z * s * f, bx = b.x + v.x * s * f, bz = b.z + v.z * s * f;
+        // внутри крутого поворота линия парапета легла бы на ту же улицу
+        let own = false;
+        for (let d = -24; d <= 24 && !own; d++) { const q = this.pts[this.step(i, d)]; own = [[ax, az], [(ax + bx) / 2, (az + bz) / 2], [bx, bz]].some(([X, Z]) => Math.hypot(q.x - X, q.z - Z) < R.half + 3); }
+        if (own) continue;
+        // не перегораживаем соседнюю улицу того же уровня
+        if ([0, 0.5, 1].some((u) => this.paved(lerp(ax, bx, u), lerp(az, bz, u), this.road[i], lerp(a.y, b.y, u), 1.8, i))) continue;
+        let l = this.fenced.get(i);
+        if (!l) this.fenced.set(i, (l = []));
+        l.push(s);
+        this.box((ax + bx) / 2, (az + bz) / 2, 0.14, Math.hypot(bx - ax, bz - az) / 2 + 0.1, Math.atan2(bx - ax, bz - az), 1);
+      }
+    }
   }
 
   // ---------- кратчайший путь по дорогам ----------

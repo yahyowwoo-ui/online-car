@@ -165,8 +165,7 @@ function fillTown(T, D, def) {
       const s = r() < 0.5 ? 1 : -1, x = T.pts[i].x + T.side[i].x * s * (R.half + 1.5), z = T.pts[i].z + T.side[i].z * s * (R.half + 1.5), t = T.tan[i], o = T.nearest(x, z);
       if (!T.clear(x, z, 2.5) || (o && o.d < T.roads[T.road[o.i]].half + 1.2)) continue;
       const yaw = Math.atan2(t.x, t.z) + (s > 0 ? Math.PI : 0);
-      T.parked.push({ x, z, yaw, y: T.groundAt(x, z), id: ids[Math.floor(r() * 7)], c: Math.floor(r() * 6) });
-      T.box(x, z, 1, 2.3, yaw, 2);
+      T.park(x, z, yaw, ids[Math.floor(r() * 7)], Math.floor(r() * 6));
     }
   }
   // светофоры там, где они есть на самом деле

@@ -37,7 +37,7 @@ export class OpenWorld {
     this.t = 0;
     this.mat = groundMaterial(sunDir);
     this.leaf = leafMaterial(PAL, 'bay', this.time, track.def.city && groveAt);
-    if (track.def.city && typeof document !== 'undefined') this.grove = new Grove(track.trees, this.time), this.group.add(this.grove.group), (this.props = new Props(track)), this.group.add(this.props.group), many && this.group.add((this.batch = farBatch(this.mat))); // общая сетка — ещё один шейдер; где он собирается не параллельно, вход дороже выигрыша
+    if (track.def.city && typeof document !== 'undefined') this.grove = new Grove(track.trees, this.time, this.leaf.map), this.group.add(this.grove.group), (this.props = new Props(track)), this.group.add(this.props.group), many && this.group.add((this.batch = farBatch(this.mat))); // общая сетка — ещё один шейдер; где он собирается не параллельно, вход дороже выигрыша
     this.high = true;
     this.reach = 1; // дальность: на слабых устройствах меньше
     this.chunks = new Map(); // ближние участки
@@ -151,6 +151,7 @@ export class OpenWorld {
     c.lite.visible = false;
   }
   drop(o) {
+    o.userData.gone = true;
     o.removeFromParent();
     o.traverse((q) => q.geometry && !q.userData.keep && q.geometry.dispose());
   }
@@ -202,8 +203,9 @@ export class OpenWorld {
     if (!far) return;
     let best = null, bd = far;
     for (const h of this.track.buildings) {
-      if (isLow(h) || this.close.has(h)) continue;
+      if (this.close.has(h)) continue;
       const d = Math.hypot(h.x - x, h.z - z) - Math.max(h.w, h.d) / 2;
+      if (d > 75 && isLow(h)) continue; // у частного дома мелочи видны только вблизи
       if (d < bd) (bd = d), (best = h);
     }
     if (!best || this.close.size > 46) return;
@@ -569,6 +571,16 @@ export class OpenWorld {
     }
   }
 
+  // машина на стоянке; false — её модель ещё не догрузилась
+  addParked(c, grp) {
+    const m = parkedCar(c.id, [0xc42a2a, 0xe8e8e4, 0x23272d, 0x2a5ea8, 0x8d949b, 0xd8a21c][c.c]);
+    if (!m) return false;
+    m.position.set(c.x, c.y + 0.02, c.z);
+    m.rotation.set(c.pitch || 0, c.yaw, c.roll || 0, 'YXZ');
+    c.mesh = m;
+    grp.add(m);
+    return true;
+  }
   // ---------- обочины: светофоры, стоянки, заправки, остановки, провода ----------
   roadside(b, x0, z0, pool, bulbs, sig, grp) {
     const T = this.track, inside = (x, z) => x >= x0 && x < x0 + CHUNK && z >= z0 && z < z0 + CHUNK, dark = 0x20252b;
@@ -595,13 +607,7 @@ export class OpenWorld {
         }
       }
     }
-    for (const c of T.parked) if (inside(c.x, c.z)) {
-      const m = parkedCar(c.id, [0xc42a2a, 0xe8e8e4, 0x23272d, 0x2a5ea8, 0x8d949b, 0xd8a21c][c.c]);
-      if (!m) continue;
-      m.position.set(c.x, c.y + 0.02, c.z);
-      m.rotation.y = c.yaw;
-      grp.add(m);
-    }
+    for (const c of T.parked) if (inside(c.x, c.z) && !this.addParked(c, grp)) (this.late ??= []).push([c, grp]);
     for (const g of T.stations) if (inside(g.x, g.z)) {
       const c = Math.cos(g.yaw), s = Math.sin(g.yaw), f = (x, y, z) => [g.x + x * c + z * s, g.y + y, g.z - x * s + z * c], red = 0xd8232b, up = (x, z) => { const p = f(x, 0, z); return [p[0], T.groundAt(p[0], p[2]) + 0.06, p[2]]; };
       for (let u = -14; u < 14; u += 4) for (let v = -8; v < 16; v += 4) b.quad(up(u, v + 4), up(u + 4, v + 4), up(u + 4, v), up(u, v), PAL.road);
@@ -947,6 +953,8 @@ void main(){
     if (x === undefined) return;
     this.tick = (this.tick || 0) + 1;
     this.stream(x, z, vx, vz);
+    // участок построен раньше, чем догрузилась модель: ставим машину, как только она есть (участок уже убран — забываем)
+    if (this.late?.length && this.tick % 20 === 0) this.late = this.late.filter(([c, g]) => !g.userData.gone && !this.addParked(c, g));
     this.grove?.update(x, z, this.veg || 60);
     this.props?.update(x, z, (this.veg || 60) * 1.1);
     this.skyMesh.position.set(x, 0, z);

@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ROAD_HALF, CURB_W } from './track.js';
 import { applyDents } from './damage.js';
-import { ENGINE, GEARS, cornerSpeed, engineAccel, airDrag, nitroAccel, sideGrip, brakeOf, turboOf, PLAIN, pullAt, chassisOf, MODES, simStep } from './drive.js';
+import { ENGINE, GEARS, cornerSpeed, engineAccel, airDrag, nitroAccel, sideGrip, brakeOf, turboOf, PLAIN, pullAt, chassisOf, MODES, simStep, strike, inertiaOf } from './drive.js';
 import { gfx, carMaterial, carUniforms, rimUniforms, wingGeo, neonGeo, neonBar, neonMaterial, CLS } from './paint.js';
 import { COLORS, cleanTune } from './tune.js';
 import { attachLook, mountsFromBox, PLATE_SHARED } from './plates.js';
@@ -754,6 +754,7 @@ export class CarPhysics {
     this.miniT = 0;  // сколько ещё длится это ускорение
     this.grip = DRIFT.grip;
     this.yawV = 0; // скорость поворота кузова
+    this.knock = 0; // добавка к ней после удара
     this.ride = {}; // прыжок: высота, скорость падения, сколько в воздухе
     this.land = 0;
     this.pull = 0; // без колеса машину тянет в сторону
@@ -790,7 +791,7 @@ export class CarPhysics {
     this.roll = 0;
     this.driftMode = false;
     this.charge = this.miniT = 0;
-    this.yawV = this.shiftT = this.brakeT = this.kick = this.feint = this.driftT = 0;
+    this.yawV = this.knock = this.shiftT = this.brakeT = this.kick = this.feint = this.driftT = 0;
     this.gear = 1;
     this.rpm = 0.12;
     this.spin = 0;
@@ -968,7 +969,8 @@ export class CarPhysics {
     // у кузова есть вес: поворот набирается и гаснет не мгновенно
     if (this.pull && !flying) yawRate += this.pull * Math.min(1, fwd / 20);
     this.yawV += (yawRate - this.yawV) * Math.min(1, dt * H.inertia);
-    this.yaw += this.yawV * dt;
+    this.yaw += (this.yawV + this.knock) * dt;
+    this.knock *= Math.exp(-dt * (flying ? 0.4 : 4));
     this.pos.x += this.vx * dt;
     this.pos.z += this.vz * dt;
     this.fwd = fwd;
@@ -1105,20 +1107,31 @@ export class CarPhysics {
     }
     this.scrape ||= { x, y, z };
   }
+  // удар в открытом мире: приходится в точку кузова, поэтому закручивает машину; стоящая машина отлетает
+  crash(h, track) {
+    const push = Math.min(1.2, h.push), K = this.chassis, me = { x: this.pos.x, z: this.pos.z, vx: this.vx, vz: this.vz, w: this.yawV + this.knock, m: K.m, i: inertiaOf(K) };
+    const hit = strike(me, h.body, h);
+    this.pos.x -= h.nx * push;
+    this.pos.z -= h.nz * push;
+    this.vx = me.vx;
+    this.vz = me.vz;
+    this.twist(me.w - this.yawV - this.knock);
+    this.wallHit = Math.max(this.wallHit, hit);
+    this.scrape ||= { x: h.x, y: this.pos.y, z: h.z };
+    if (hit > 0.2 && h.body) track.moved?.add(h.body);
+  }
+  // кузов закрутило ударом. В «Симуляторе» это гасят сами шины, в остальных режимах — быстрее и мягче
+  twist(w) {
+    if (this.mode === 'sim') this.yawV = Math.max(-5, Math.min(5, this.yawV + w));
+    else this.knock = Math.max(-3.2, Math.min(3.2, this.knock + w * (this.mode === 'easy' ? 0.5 : 0.8)));
+  }
   // Твёрдые края по четырём углам кузова: отбойники, стена развилки, бока и задняя стенка трамплинов
   sides(track) {
     if (track.free) {
       for (let round = 0; round < 2; round++) {
         const list = track.hitCar(this.pos.x, this.pos.z, this.yaw, this.pos.y);
         if (!list.length) return;
-        for (const h of list) {
-          this.block(h.nx, h.nz, Math.min(1.2, h.push), h.x, this.pos.y, h.z);
-          // удар углом — машину разворачивает вдоль стены
-          if (round === 0 && this.fwd > 2) {
-            const side = Math.sin(this.yaw) * h.nz - Math.cos(this.yaw) * h.nx, face = Math.sin(this.yaw) * h.nx + Math.cos(this.yaw) * h.nz;
-            if (face > 0.05 && face < 0.92) this.yaw += Math.sign(side || 1) * Math.min(0.03, face * 0.02 + 0.004);
-          }
-        }
+        for (const h of list) this.crash(h, track);
       }
       return;
     }

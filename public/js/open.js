@@ -1,6 +1,7 @@
 // Открытый мир «Залив Аврора»: рельеф, сеть дорог, районы, здания, деревья и столкновения.
 // Отвечает физике на те же вопросы, что и кольцевая трасса (track.js): где дорога, какая высота, где стена.
 // Рисует мир openworld.js; здесь только числа, поэтому файл работает и без браузера.
+import { chassisOf, inertiaOf, strike } from './drive.js';
 import { tr } from './lang.js';
 import * as THREE from 'three';
 import { smoothstep } from './track.js';
@@ -157,6 +158,7 @@ export class OpenTrack {
     this.cranes = [];
     this.stations = [];
     this.parked = [];
+    this.moved = new Set(); // сдвинутые ударом
     this.lights = [];
     this.stops = null;
     this.free = true;
@@ -683,6 +685,59 @@ export class OpenTrack {
   box(x, z, hx, hz, yaw = 0, h = 50) {
     return this.solid({ x, z, hx, hz, c: Math.cos(yaw), s: Math.sin(yaw), h });
   }
+  // препятствие сдвинулось: переставляем его по клеткам
+  moveSolid(o, x, z, yaw) {
+    const r = Math.hypot(o.hx, o.hz), span = (a) => [Math.floor((a - r) / KC), Math.floor((a + r) / KC)];
+    const [x0, x1] = span(o.x), [z0, z1] = span(o.z), [u0, u1] = span(x), [v0, v1] = span(z), same = x0 === u0 && x1 === u1 && z0 === v0 && z1 === v1;
+    if (!same)
+      for (let a = x0; a <= x1; a++) for (let b = z0; b <= z1; b++) { const l = this.solidGrid.get(a * 4096 + b), k = l ? l.indexOf(o) : -1; if (k >= 0) l.splice(k, 1); }
+    Object.assign(o, { x, z, c: Math.cos(yaw), s: Math.sin(yaw) });
+    if (!same) this.solid(o);
+  }
+  // Машина на стоянке: стоит на ручнике, но сильный удар её сдвигает и разворачивает
+  park(x, z, yaw, id, c) {
+    const K = chassisOf(id), b = { x, z, yaw, y: this.groundAt(x, z), id, c, m: K.m, i: inertiaOf(K), vx: 0, vz: 0, w: 0, home: [x, z, yaw], still: 0 };
+    b.solid = this.box(x, z, 1, 2.3, yaw, 2);
+    b.solid.body = b;
+    this.parked.push(b);
+    return b;
+  }
+  // шаг для сдвинутых машин; (px, pz) — игрок: брошенная далеко машина возвращается на место
+  tickParked(dt, px, pz) {
+    for (const b of this.moved) {
+      const v = Math.hypot(b.vx, b.vz);
+      if (v < 0.05 && Math.abs(b.w) < 0.03) {
+        b.vx = b.vz = b.w = 0;
+        b.still += dt;
+        if (b.still > 40 && Math.hypot(b.x - px, b.z - pz) > 220 && Math.hypot(b.home[0] - px, b.home[1] - pz) > 220) {
+          this.placeParked(b, ...b.home);
+          this.moved.delete(b);
+        }
+        continue;
+      }
+      b.still = 0;
+      // заблокированные колёса скользят: вбок держат сильнее, чем вдоль
+      const sn = Math.sin(b.yaw), cs = Math.cos(b.yaw), slow = (a, by) => Math.sign(a) * Math.max(0, Math.abs(a) - by * dt), u = slow(b.vx * sn + b.vz * cs, 6.5), l = slow(b.vx * cs - b.vz * sn, 8.5);
+      b.vx = sn * u + cs * l;
+      b.vz = cs * u - sn * l;
+      b.w = slow(Math.max(-6, Math.min(6, b.w)), 5.5);
+      this.placeParked(b, b.x + b.vx * dt, b.z + b.vz * dt, b.yaw + b.w * dt);
+      for (const h of this.hitCar(b.x, b.z, b.yaw, b.y, b.solid)) {
+        this.placeParked(b, b.x - h.nx * Math.min(0.6, h.push), b.z - h.nz * Math.min(0.6, h.push), b.yaw);
+        if (strike(b, h.body, h) > 0.2 && h.body) this.moved.add(h.body);
+      }
+    }
+  }
+  placeParked(b, x, z, yaw) {
+    this.moveSolid(b.solid, x, z, yaw);
+    Object.assign(b, { x, z, yaw });
+    // стоит всеми колёсами: высота и наклон по земле
+    const sn = Math.sin(yaw), cs = Math.cos(yaw), at = (a, c) => this.groundAt(x + sn * a + cs * c, z + cs * a - sn * c), f = [at(1.4, 0.8), at(1.4, -0.8)], r = [at(-1.4, 0.8), at(-1.4, -0.8)];
+    b.y = (f[0] + f[1] + r[0] + r[1]) / 4;
+    b.pitch = -Math.atan2((f[0] + f[1] - r[0] - r[1]) / 2, 2.8);
+    b.roll = Math.atan2((f[0] + r[0] - f[1] - r[1]) / 2, 1.6);
+    b.dirty = true;
+  }
   // все предметы рядом с точкой (для пешехода)
   solidsAt(x, z, m = 0.5) {
     const k = key(x - m, z - m), l = key(x + m, z + m);
@@ -699,14 +754,14 @@ export class OpenTrack {
     return true;
   }
   // во что упёрлась машина: список { nx, nz — куда нельзя, push — на сколько выйти, x, z — место удара }
-  hitCar(x, z, yaw, y) {
+  hitCar(x, z, yaw, y, self = null) {
     const out = [], sn = Math.sin(yaw), cs = Math.cos(yaw), A = 2.32, B = 0.97, seen = new Set();
     const pts = [[A, B], [A, -B], [-A, B], [-A, -B], [A, 0], [-A, 0], [0, B], [0, -B]].map(([a, b]) => [x + sn * a + cs * b, z + cs * a - sn * b]);
     for (const k of new Set([key(x, z), ...pts.slice(0, 4).map((p) => key(p[0], p[1]))]))
       for (const o of this.solidGrid.get(k) || []) {
         if (seen.has(o)) continue;
         seen.add(o);
-        if (o.off) continue;
+        if (o.off || o === self) continue;
         if (o.r) {
           // столб или ствол против прямоугольника машины
           const dx = o.x - x, dz = o.z - z, a = dx * sn + dz * cs, b = dx * cs - dz * sn, qa = Math.max(-A, Math.min(A, a)), qb = Math.max(-B, Math.min(B, b));
@@ -719,19 +774,27 @@ export class OpenTrack {
             else (ea = 0), (eb = Math.sign(b) || 1), (push = pb + o.r);
             d = 1;
           }
-          out.push({ nx: (ea * sn + eb * cs) / d, nz: (ea * cs - eb * sn) / d, push, x: o.x, z: o.z });
+          out.push({ nx: (ea * sn + eb * cs) / d, nz: (ea * cs - eb * sn) / d, push, x: x + sn * qa + cs * qb, z: z + cs * qa - sn * qb });
           continue;
         }
         if (Math.hypot(o.x - x, o.z - z) > Math.hypot(o.hx, o.hz) + 2.6) continue;
         let deep = null;
+        const into = [];
         for (const [px, pz] of pts) {
           const dx = px - o.x, dz = pz - o.z, u = dx * o.c - dz * o.s, v = dx * o.s + dz * o.c, pu = o.hx - Math.abs(u), pv = o.hz - Math.abs(v);
           if (pu <= 0 || pv <= 0) continue;
           const p = Math.min(pu, pv);
+          into.push([p, px, pz]);
           if (!deep || p > deep.push) {
             const su = Math.sign(u) || 1, sv = Math.sign(v) || 1;
             deep = pu < pv ? { nx: -su * o.c, nz: su * o.s, push: p, x: px, z: pz } : { nx: -sv * o.s, nz: -sv * o.c, push: p, x: px, z: pz };
           }
+        }
+        // стена прижата к борту целиком — удар приходится в середину, а не в один угол
+        if (deep && into.length > 1) {
+          let w = 0, sx = 0, sz = 0;
+          for (const [p, px, pz] of into) { const k = Math.max(0, 1 - (deep.push - p) / 0.06); (w += k), (sx += px * k), (sz += pz * k); }
+          (deep.x = sx / w), (deep.z = sz / w);
         }
         // угол дома между точками машины
         if (!deep)
@@ -742,7 +805,7 @@ export class OpenTrack {
             deep = pa < pb ? { nx: sa * sn, nz: sa * cs, push: pa, x: cx, z: cz } : { nx: sb * cs, nz: -sb * sn, push: pb, x: cx, z: cz };
             break;
           }
-        if (deep) out.push(deep);
+        if (deep) (deep.body = o.body), out.push(deep);
       }
     // отбойники вдоль шоссе и горных дорог
     let rail = null;
@@ -886,8 +949,7 @@ export class OpenTrack {
     // машины на стоянках
     this.parked = [];
     const ids = ['coupe', 'hatch', 'sedan', 'jeep', 'bus', 'sport'], put = (x, z, yaw) => {
-      this.parked.push({ x, z, yaw, y: this.groundAt(x, z), id: ids[Math.floor(r() * 6)], c: Math.floor(r() * 6) });
-      this.box(x, z, 1, 2.3, yaw, 2);
+      this.park(x, z, yaw, ids[Math.floor(r() * 6)], Math.floor(r() * 6));
     };
     for (const p of this.lots) for (let x = p.x0 + 29.5; x < p.x1 - 28; x += 3) for (const [z, y] of [[p.z0 + 29.8, 0], [p.z1 - 29.8, Math.PI]]) if (r() < 0.42) put(x, z, y);
     for (let k = 0; k < 7; k++) if (r() < 0.75) put(-690 + k * 7, 560, 0);

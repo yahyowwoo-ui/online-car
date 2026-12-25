@@ -15,7 +15,7 @@ import { Shards, hitDents, levelOf as dentAt, withLevel, repairCost, ZONES, MAX_
 import { Cabin } from './cabin.js';
 import { Traffic } from './traffic.js';
 import { frameTick, diagFrame, initDiag, toggleDiag, spend, gpuBegin, gpuEnd } from './diag.js';
-import { carContact, CAR_STATS, PLAIN, figures, chassisOf, modeOf, MODES } from './drive.js';
+import { carContact, CAR_STATS, PLAIN, figures, chassisOf, inertiaOf, modeOf, MODES } from './drive.js';
 import { download, plantWheels,
   createCar, modelsLoaded, animateCar, loading, setTurn, beamLight, setCarDetail, makeLabel, disposeCar, CarPhysics, rideHeight, seat, flightPitch, pieceOf, PARTS, WHEEL_BIT, BOOM, MAX_SPEED, CAR_MODELS, loadModel, loadRest, onModel, hasModel,
   PAINTS, POLICE_MODELS, CAR_SPECS, DEFAULT_MODEL, DEFAULT_PAINT, paintHex,
@@ -116,6 +116,11 @@ function shadowSize(r) {
   SHADOW_R = r;
   Object.assign(sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r });
   sun.shadow.camera.updateProjectionMatrix();
+  shadowBias();
+}
+// отступ тени — по размеру её точки: иначе на стене под косым солнцем появляются полосы
+function shadowBias() {
+  sun.shadow.normalBias = Math.max(0.04, (SHADOW_R * 2 * 2.2) / SHADOW_PX);
 }
 // ближний свет: настоящий прожектор только в открытом мире (на трассах всегда день)
 const headLamp = new THREE.SpotLight(0xfff1d6, 0, 110, 0.5, 0.85, 0.55);
@@ -125,7 +130,7 @@ let SHADOW_PX = 1024;
 sun.shadow.mapSize.set(SHADOW_PX, SHADOW_PX);
 Object.assign(sun.shadow.camera, { left: -SHADOW_R, right: SHADOW_R, top: SHADOW_R, bottom: -SHADOW_R, near: 1, far: 260 });
 sun.shadow.bias = -0.0006;
-sun.shadow.normalBias = 0.04;
+shadowBias();
 sun.shadow.radius = 2.2; // мягкий край тени
 scene.add(sun, sun.target);
 
@@ -160,6 +165,7 @@ function applyQuality() {
     sun.shadow.mapSize.set(SHADOW_PX, SHADOW_PX);
     sun.shadow.map?.dispose();
     sun.shadow.map = null;
+    shadowBias();
   }
   renderer.setPixelRatio((Q.pr < 1 ? devicePixelRatio * Q.pr : Math.min(devicePixelRatio, Q.pr)) * Q.scale);
   onResize();
@@ -450,7 +456,8 @@ function stopFoot() {
 function leaveCar() {
   if (!canLeave()) return;
   // дверь водителя слева; занято стеной — выходим справа, потом сзади
-  const c = Math.cos(phys.yaw), s = Math.sin(phys.yaw), door = [[1.55, 0.2], [-1.55, 0.2], [0, -3], [0, 3.2]].map(([u, v]) => [phys.pos.x + c * u + s * v, phys.pos.z - s * u + c * v]).find(([x, z]) => track.clear(x, z, 0.36) && Math.abs(track.groundAt(x, z) - phys.pos.y) < 1.2);
+  const taken = (x, z) => [...remotes.values()].some((r) => { if (!r.shown) return false; const u = x - r.x, v = z - r.z, a = Math.cos(r.yaw), b = Math.sin(r.yaw); return Math.abs(u * a - v * b) < 1.35 && Math.abs(u * b + v * a) < 2.65; }); // рядом чужая машина
+  const c = Math.cos(phys.yaw), s = Math.sin(phys.yaw), door = [[1.55, 0.2], [-1.55, 0.2], [0, -3], [0, 3.2]].map(([u, v]) => [phys.pos.x + c * u + s * v, phys.pos.z - s * u + c * v]).find(([x, z]) => track.clear(x, z, 0.36) && !taken(x, z) && Math.abs(track.groundAt(x, z) - phys.pos.y) < 1.2);
   if (!door) return hud.message(tr('Здесь не выйти: мало места'), 1500);
   const key = myColor + myId;
   if (!hero || heroKey !== key) {
@@ -468,6 +475,7 @@ function takeCar() {
   if (walker.on && !boarding && nearCar()) boarding = 0.001;
 }
 const footKey = () => (walker.on ? takeCar() : leaveCar());
+const footGround = (x, z) => track.groundAt(x, z); // земля под каждой стопой: бордюры и склоны
 function updateFoot(dt) {
   const b = $('footBtn'), text = walker.on ? (nearCar() && !boarding ? tr('Сесть в машину') : '') : canLeave() ? tr('Выйти из машины') : '';
   if (b.dataset.t !== text) (b.dataset.t = text), (b.lastElementChild.textContent = text), b.classList.toggle('hidden', !text);
@@ -479,7 +487,6 @@ function updateFoot(dt) {
     walker.pos.x += (phys.pos.x + c * sd * 1.15 - walker.pos.x) * k;
     walker.pos.z += (phys.pos.z - s * sd * 1.15 - walker.pos.z) * k;
     walker.yaw = phys.yaw - sd * Math.PI / 2;
-    hero.animate(dt, 1.4, false);
     if (boarding > 0.45) (camYaw = phys.yaw), stopFoot();
   } else {
     const off = shopOpen || !!free.view || !$('settings').classList.contains('hidden');
@@ -491,10 +498,11 @@ function updateFoot(dt) {
     // камеру давно не трогали — сама плавно заходит за спину
     const d = Math.atan2(Math.sin(walker.yaw - walker.look), Math.cos(walker.yaw - walker.look));
     if (walker.speed > 0.5 && performance.now() - lookAt > 1500 && Math.abs(d) < 2.2) walker.look += d * (1 - Math.exp(-dt * 0.9));
-    hero.animate(dt, walker.speed, walker.air);
-  }
+      }
   hero.group.position.copy(walker.pos);
   hero.group.rotation.y = walker.yaw;
+  if (boarding) hero.animate(dt, 1.4, false, footGround);
+  else hero.animate(dt, walker.speed, walker.air, footGround);
 }
 // друг вышел из машины: его машина стоит, а сам он идёт
 function walkRemote(r, s, last, dt) {
@@ -506,7 +514,9 @@ function walkRemote(r, s, last, dt) {
   g.position.z += (s.z - g.position.z) * k;
   g.position.y += (last.p[1] - g.position.y) * k;
   g.rotation.y += Math.atan2(Math.sin(s.r - g.rotation.y), Math.cos(s.r - g.rotation.y)) * k;
-  p.animate(dt, Math.min(8, Math.abs(s.s)), last.w[3] > 0);
+  const far = Math.hypot(g.position.x - camera.position.x, g.position.z - camera.position.z);
+  p.detail(far);
+  p.animate(dt, Math.min(8, Math.abs(s.s)), last.w[3] > 0, far < 22 && highQuality ? footGround : null);
   const [x, z, yaw] = last.w, y = track.groundAt(x, z);
   Object.assign(r, { x, z, yaw, vx: 0, vz: 0, ground: y });
   r.car.group.position.set(x, y, z);
@@ -2509,6 +2519,7 @@ function updateLocal(dt, now) {
   while (physAcc >= PHYS_DT && steps < 30) {
     savePose();
     phys.update(PHYS_DT, inp, track);
+    if (track.moved?.size) track.tickParked(PHYS_DT, phys.pos.x, phys.pos.z);
     hitMax = Math.max(hitMax, phys.wallHit);
     land = Math.max(land, phys.land);
     if (phys.ride.air > 0) airT = phys.ride.air;
@@ -2517,6 +2528,7 @@ function updateLocal(dt, now) {
     steps++;
   }
   if (steps === 30) physAcc = 0;
+  if (track.moved) for (const b of track.moved) if (b.dirty) (b.dirty = false), b.mesh?.position.set(b.x, b.y + 0.02, b.z), b.mesh?.rotation.set(b.pitch, b.yaw, b.roll, 'YXZ');
   phys.wallHit = hitMax; // удары между шагами не теряются
   phys.scrape = scrape;
   if (!phys.proj) phys.proj = track.project(phys.pos.x, phys.pos.z);
@@ -2860,6 +2872,8 @@ function collideRemotes(dt, now, gas) {
       const away = side ? (1 - Math.max(0, vn)) * Math.min(1, dt * 12) : 0;
       phys.vx += nx * (j + away);
       phys.vz += nz * (j + away);
+      // удар в край кузова закручивает: в корму сбоку — разворот
+      if (vn < -2) phys.twist((((c.z - phys.pos.z) * nx - (c.x - phys.pos.x) * nz) * j) / inertiaOf(phys.chassis));
     }
     const turn = Math.sign(hz * nx - hx * nz) || 1; // куда крутить руль, чтобы отвернуть от неё
     if (side && face < 0) phys.yaw += turn * Math.min(1, -face * 4) * 1.3 * dt;
@@ -2932,6 +2946,7 @@ function updateTraffic(dt, now) {
   Object.assign(eyeT, { x: q.x, z: q.z, hx: tmpV.x / L, hz: tmpV.z / L, v: Math.abs(phys.fwd) });
   const others = [{ x: phys.pos.x, y: phys.pos.y, z: phys.pos.z, vx: phys.vx, vz: phys.vz }], near = [];
   if (walker.on) others.push({ x: q.x, y: q.y, z: q.z, r: 0.5 });
+  for (const b of track.moved || []) others.push(b); // сдвинутую с обочины машину поток объезжает
   for (const [id, r] of remotes) if (r.shown) others.push({ x: r.x, y: r.car.group.position.y, z: r.z, vx: r.vx, vz: r.vz }), r.bot || near.push({ id, x: r.x, z: r.z });
   // днём машин больше, ночью меньше; во время заезда на время — вдвое меньше
   const h = free.hour, busy = h > 7 && h < 20 ? 1 : h > 5.5 && h < 22.5 ? 0.7 : 0.4, o = { eye: eyeT, others, near, me: myId, cam: camera.position, want: Q.cars * busy * (free.active ? 0.5 : 1), lights: free.night > 0.35 || free.rain > 0.5 || free.fog > 0.35 };

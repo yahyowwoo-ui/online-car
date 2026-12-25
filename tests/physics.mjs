@@ -2,7 +2,7 @@
 // node tests/physics.mjs
 import * as THREE from 'three';
 import { CarPhysics, animateCar, SUSPENSION } from '../public/js/car.js';
-import { CHASSIS, CAR_STATS, PLAIN, MODES } from '../public/js/drive.js';
+import { CHASSIS, CAR_STATS, PLAIN, MODES, strike, inertiaOf } from '../public/js/drive.js';
 let bad = 0;
 const ok = (n, c, x = '') => { console.log((c ? 'OK   ' : 'FAIL ') + n, x); if (!c) bad++; };
 // ровная бесконечная площадка: проверяем саму машину, а не карту
@@ -46,4 +46,10 @@ ok('привод меняет поведение: RWD скользит силь�
   const lean = (m) => { const q = mk(m); return drive(q, 90, () => 20, (k) => k * 0.012)[2]; }; ok('джип кренится сильнее спортивной', lean('jeep') > lean('sport') * 1.5, `${(lean('jeep') * 57.3).toFixed(1)}° и ${(lean('sport') * 57.3).toFixed(1)}°`);
   c = mk('coupe'); const kerb = drive(c, 40, () => 10, undefined, (k) => [k > 10 ? 0.1 : 0, 0, 0, 0]); ok('одно колесо на бордюре наклоняет кузов по диагонали', kerb[2] > 0.01 && Math.min(kerb[0], -kerb[1]) < -0.005, `крен ${(kerb[2] * 57.3).toFixed(1)}°`);
   drive(c, 240, () => 0, undefined, () => [0, 0, 0, 0]); const q = c._susp; ok('после толчка успокаивается, не дрожит', Math.abs(q.h) + Math.abs(q.p) + Math.abs(q.r) < 1e-3, (Math.abs(q.h) + Math.abs(q.p) + Math.abs(q.r)).toExponential(1)); }
+// удары: точка касания важна, энергия не появляется из ничего, стоящая машина отлетает
+{ const K = CHASSIS.coupe, car = (o) => ({ x: 0, z: 0, vx: 0, vz: 20, w: 0, m: K.m, i: inertiaOf(K), ...o }), E = (...l) => l.reduce((e, b) => e + b.m * (b.vx ** 2 + b.vz ** 2 + b.i * b.w ** 2), 0);
+  let A = car(); strike(A, null, { x: 0, z: 2.3, nx: 0, nz: 1 }); ok('стена прямо: останавливает, не крутит', Math.abs(A.w) < 1e-9 && A.vz <= 0 && A.vz > -5, A.vz.toFixed(1));
+  A = car(); strike(A, null, { x: 0.97, z: 2.3, nx: 0, nz: 1 }); ok('столб углом: закручивает в сторону удара', A.w > 1 && A.vz > 0, `${A.w.toFixed(1)} рад/с, осталось ${A.vz.toFixed(1)} м/с`);
+  A = car(); const B = car({ z: 4.6, vz: 0 }), e0 = E(A, B), p0 = A.m * A.vz; strike(A, B, { x: 0.3, z: 2.3, nx: 0, nz: 1 }); ok('стоящая машина отлетает, импульс сохраняется', B.vz > 8 && Math.abs(A.m * A.vz + B.m * B.vz - p0) < 1e-6 * p0 && E(A, B) < e0, `${A.vz.toFixed(1)} и ${B.vz.toFixed(1)} м/с`);
+  let worst = 0; for (let k = 0; k < 5000; k++) { const r = (q) => (Math.random() - 0.5) * q, a = r(6.28), P = car({ vx: r(60), vz: r(60), w: r(6) }), Q = car({ x: r(5), z: r(5), vx: r(60), vz: r(60), w: r(6), m: 1000 + Math.random() * 1500 }), e = E(P, Q); strike(P, Q, { x: r(4), z: r(4), nx: Math.sin(a), nz: Math.cos(a) }); worst = Math.max(worst, E(P, Q) / e); } ok('5000 случайных ударов: энергия не растёт', worst < 1 + 1e-9, worst.toFixed(4)); }
 console.log(bad ? 'ОШИБОК: ' + bad : 'ВСЁ ХОРОШО'); process.exit(bad ? 1 : 0);

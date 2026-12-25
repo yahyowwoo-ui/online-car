@@ -19,7 +19,7 @@ MATS = {
     'plastic': ('matte', (26, 27, 30)), 'black': ('matte', (7, 7, 8)), 'rubber': ('matte', (21, 21, 23)), 'tread': ('matte', (12, 12, 13)), 'line': ('matte', (4, 4, 5)),
     'seat': ('matte', (44, 40, 40)), 'seat2': ('matte', (120, 32, 30)), 'dash': ('matte', (30, 31, 35)), 'wood': ('matte', (150, 96, 52)), 'case': ('matte', (118, 52, 36)), 'canvas': ('matte', (92, 88, 74)), 'yellow': ('coat', (240, 180, 20)),
     'glass': ('glass', (20, 26, 32)), 'lens': ('lens', (235, 240, 245)),
-    'lamp': ('lamp', (255, 250, 238)), 'tail': ('tail', (150, 6, 8)), 'amber': ('coat', (235, 110, 10)), 'reverse': ('reverse', (225, 225, 228)), 'screen': ('lamp', (90, 170, 255)),
+    'lamp': ('lamp', (255, 250, 238)), 'tail': ('tail', (150, 6, 8)), 'amber': ('amber', (190, 78, 6)), 'reverse': ('reverse', (225, 225, 228)), 'screen': ('lamp', (90, 170, 255)),
 }
 NAMES = list(MATS)
 MI = {n: i for i, n in enumerate(NAMES)}

@@ -115,25 +115,52 @@ def interior(C, wheelpart, rows=2, seat='seat', dy=0.0, width=0.62, dashz=None, 
     # полка под лобовым стеклом: доходит до самого капота, под него из салона не заглянуть
     zs = C['screens'][0][1]
     bow = Curve(C.get('bow', [(-3, 0), (3, 0)]))
-    for k in range(9):
-        t = -1 + k * 0.25
-        w = 1 - abs(t) ** 2.2
-        zc, yc = zs + bow(zs) * w + 0.02, lerp(Curve([(z, y) for z, _, y in C['edge']])(zs), Curve(C['top'])(zs), max(0, 1 - abs(t) ** 3)) - 0.014
-        p.box((t * 0.64, yc - 0.2, zc - 0.02), (0.165, 0.4, 0.03), 'black', 0)
-        p.box((t * 0.64, yc - 0.012, (zc + zf - 0.2) / 2), (0.165, 0.024, max(0.05, zc - zf + 0.2)), 'dash', 0)
-    p.box((0, yb - 0.10, zf - 0.13), (1.5, 0.2, 0.34), 'dash', 0.05, tz=0.7, seg=3)
-    p.box((0, yb - 0.03, zf - 0.2), (0.34, 0.12, 0.02), 'screen', 0.01, rx=-0.25)
-    # руль слева, приборы за ним
+    edge, crown = Curve([(z, y) for z, _, y in C['edge']])(zs), Curve(C['top'])(zs)
+    # панель — одна гладкая поверхность от стекла до колен: полка, мягкий валик, светлая вставка, низ
+    N, line = 24, []
+    bm = bmesh.new()
+    for k in range(N + 1):
+        t = -1 + 2 * k / N
+        x, w = t * 0.735, 1 - abs(t) ** 2.2
+        zc, yc = zs + bow(zs) * w + 0.02, lerp(edge, crown, max(0, 1 - abs(t) ** 3)) - 0.014
+        near = zf - 0.20 - 0.035 * (1 - t * t)      # валик чуть выгнут к водителю
+        prof = [(yc - 0.38, zc - 0.03, 'black'), (yc - 0.012, zc - 0.03, 'dash'), (lerp(yc, yb + 0.012, 0.55), lerp(zc, near, 0.5), 'dash'), (yb + 0.012, near + 0.05, 'dash'), (yb - 0.004, near, 'dash'), (yb - 0.034, near - 0.014, 'dash'),
+                (yb - 0.046, near - 0.006, 'gun'), (yb - 0.058, near - 0.006, 'dash'), (yb - 0.12, near + 0.012, 'seat'), (yb - 0.27, near + 0.05, 'seat'), (yb - 0.30, near + 0.16, 'black')]
+        line.append([(bm.verts.new(B(x, y, z)), m) for y, z, m in prof])
+    for a, b in zip(line, line[1:]):
+        for q in range(len(a) - 1): bm.faces.new((a[q][0], b[q][0], b[q + 1][0], a[q + 1][0])).material_index = MI[a[q][1]]
+    bm.normal_update()
+    bm.faces.ensure_lookup_table()
+    if bm.faces[N // 2 * 10 + 1].normal.z < 0:  # полка должна смотреть вверх
+        for f in bm.faces: f.normal_flip()
+    p.add(bm)
+    # щиток водителя: козырёк, рамка и тёмное стекло; сам рисунок приборов кладёт игра (public/js/cabin.js)
     sx, sy, sz = 0.36, yb - 0.08, zf - 0.43
-    ring = [(sx + 0.17 * math.cos(a), sy + 0.17 * math.sin(a) * 0.93, sz - 0.17 * math.sin(a) * 0.36) for a in (k * 2 * math.pi / 20 for k in range(20))]
+    gy, gz = yb + 0.018, zf - 0.262
+    p.box((sx, gy + 0.062, gz + 0.045), (0.372, 0.016, 0.13), 'dash', 0.007, rx=0.10, seg=3)
+    for e in (-1, 1): p.box((sx + e * 0.178, gy + 0.004, gz + 0.045), (0.016, 0.122, 0.12), 'dash', 0.006)
+    p.box((sx, gy - 0.002, gz + 0.02), (0.344, 0.122, 0.02), 'black', 0.004, rx=0.16)
+    C['gauge'] = [sx, gy, gz + 0.006, 0.330, 0.1134, 0.16]
+    # большой экран посередине в тонкой рамке
+    my, mz = yb - 0.012, zf - 0.272
+    p.box((-0.03, my, mz + 0.012), (0.285, 0.170, 0.016), 'gloss', 0.007, rx=0.20, seg=3)
+    C['media'] = [-0.03, my, mz + 0.0022, 0.268, 0.154, 0.20]
+    # воздуховоды и крутилки
+    for x in (0.655, -0.255, -0.66):
+        p.box((x, yb - 0.085, zf - 0.232), (0.125, 0.052, 0.03), 'gun', 0.008)
+        for k in range(3): p.box((x, yb - 0.099 + k * 0.014, zf - 0.249), (0.108, 0.004, 0.012), 'black', 0)
+    for x in (-0.10, -0.03, 0.04): p.lathe((x, yb - 0.150, zf - 0.228), [(0.02, 0.021, 'gun'), (-0.012, 0.020, 'gun'), (-0.016, 0.014, 'plastic')], 14)
+    # руль: толстый обод, три широкие спицы, подушка, рычаги за рулём
+    ring = [(sx + 0.176 * math.cos(a), sy + 0.176 * math.sin(a) * 0.93 * (0.90 if math.sin(a) < -0.75 else 1), sz - 0.176 * math.sin(a) * 0.36) for a in (k * 2 * math.pi / 28 for k in range(28))]
     p.steer = [sx, sy, sz]
-    wheelpart.tube(ring, 0.014, 'seat', 6, closed=True)
-    wheelpart.box((sx, sy, sz), (0.1, 0.09, 0.03), 'plastic', 0.012, rx=0.36)
-    for a in (0.0, math.pi, -math.pi / 2):
-        wheelpart.tube([(sx, sy, sz), (sx + 0.165 * math.cos(a), sy + 0.153 * math.sin(a), sz - 0.059 * math.sin(a))], 0.01, 'gun', 5)
-    p.tube([(sx, sy, sz), (sx, sy + 0.02, zf - 0.2)], 0.022, 'plastic', 6)
-    p.box((sx, yb + 0.0, zf - 0.2), (0.3, 0.1, 0.05), 'black', 0.02)
-    p.box((sx, yb - 0.005, zf - 0.228), (0.24, 0.07, 0.006), 'screen', 0.002)
+    wheelpart.tube(ring, 0.0165, 'seat', 8, closed=True)
+    wheelpart.box((sx, sy, sz + 0.004), (0.125, 0.105, 0.038), 'plastic', 0.018, rx=0.36, seg=3)
+    for e in (-1, 1):
+        wheelpart.box((sx + e * 0.112, sy + 0.004, sz + 0.004), (0.115, 0.040, 0.016), 'gun', 0.006, rx=0.36)
+        wheelpart.box((sx + e * 0.092, sy + 0.006, sz - 0.008), (0.042, 0.026, 0.008), 'black', 0.004, rx=0.36)
+    wheelpart.box((sx, sy - 0.098, sz + 0.038), (0.050, 0.110, 0.014), 'gun', 0.006, rx=0.36)
+    p.tube([(sx, sy, sz + 0.03), (sx, sy + 0.02, zf - 0.2)], 0.030, 'plastic', 8)
+    for e in (-1, 1): p.tube([(sx, sy + 0.012, sz + 0.075), (sx + e * 0.155, sy + 0.035, sz + 0.055)], 0.007, 'plastic', 6)
     p.box((0, floor + 0.17 + dy, (zf + zb) / 2 + 0.05), (0.2, 0.24, (zf - zb) * 0.62), 'plastic', 0.03)
     p.tube([(0, floor + 0.28 + dy, zf - 0.62), (0, floor + 0.4 + dy, zf - 0.66)], 0.012, 'chrome', 6)
     p.box((0, floor + 0.41 + dy, zf - 0.66), (0.045, 0.05, 0.045), 'seat', 0.02)

@@ -12,7 +12,7 @@ from cardefs import CARS
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 ARGV = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
 opt = lambda n: ARGV[ARGV.index(n) + 1] if n in ARGV else None
-CLASSES = ['paint', 'coat', 'metal', 'matte', 'glass', 'lens', 'lamp', 'tail', 'reverse']
+CLASSES = ['paint', 'coat', 'metal', 'matte', 'glass', 'lens', 'lamp', 'tail', 'reverse', 'amber']
 
 
 def lin(v):
@@ -141,7 +141,7 @@ def material(n, car):
     c = [lin(v) for v in rgb] + [1]
     s.inputs['Base Color'].default_value = c
     m.diffuse_color = c
-    met, rough, coat = dict(paint=(0.35, 0.32, 1), coat=(0, 0.3, 1), metal=(1, 0.2, 0), matte=(0, 0.75, 0), glass=(0, 0.03, 0), lens=(0, 0.02, 0), lamp=(0, 0.3, 0), tail=(0, 0.2, 0.6), reverse=(0, 0.2, 0.6))[cls]
+    met, rough, coat = dict(paint=(0.35, 0.32, 1), coat=(0, 0.3, 1), metal=(1, 0.2, 0), matte=(0, 0.75, 0), glass=(0, 0.03, 0), lens=(0, 0.02, 0), lamp=(0, 0.3, 0), tail=(0, 0.2, 0.6), reverse=(0, 0.2, 0.6), amber=(0, 0.2, 0.6))[cls]
     s.inputs['Metallic'].default_value, s.inputs['Roughness'].default_value, s.inputs['Coat Weight'].default_value = met, rough, coat
     if cls in ('glass', 'lens'):
         s.inputs['Alpha'].default_value = 0.55 if cls == 'glass' else 0.12
@@ -174,7 +174,7 @@ for name, C in CARS.items():
         hi, wh, ca = pack(lod['hi'], 'body'), pack([(None, whi)], 'wheel'), pack([(None, cal)], 'caliper')
         P = hi['pos']
         size = [round(max(P[a::3]) - min(P[a::3]), 3) for a in range(3)]
-        ex = dict(R=C['R'], wheels=hubs, size=size, roof=C['roofy'], cab=C['cab'][0], **{k: C[k] for k in ('exhaust', 'plateF', 'plateR', 'flag', 'steer')})
+        ex = dict(R=C['R'], wheels=hubs, size=size, roof=C['roofy'], cab=C['cab'][0], **{k: C[k] for k in ('exhaust', 'plateF', 'plateR', 'flag', 'steer', 'gauge', 'media') if k in C})
         d = os.path.join(ROOT, 'public', 'models')
         write_glb(os.path.join(d, name + '.glb'), [mid, wl, fr], ex)
         write_glb(os.path.join(d, name + '-hi.glb'), [hi, wh, ca], ex)

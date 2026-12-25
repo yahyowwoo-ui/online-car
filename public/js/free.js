@@ -30,10 +30,25 @@ const blend = (out, a, b, k) => out.copy(cA.setHex(a)).lerp(cB.setHex(b), k);
 // день длиннее ночи
 export const hourAt = (now) => { const f = (((now % DAY_MS) + DAY_MS) % DAY_MS) / DAY_MS, h = f < 0.74 ? 6 + (f / 0.74) * 13.8 : 19.8 + ((f - 0.74) / 0.26) * 10.2; return h % 24; };
 const rnd = (n) => { const s = Math.sin(n * 91.7 + 3.1) * 43758.5; return s - Math.floor(s); };
+const cloudy = (now, F) => F.forceRain === undefined && skyAt(now, F.hour).cloud > 0.45;
 export function rainAt(now) {
   // погода меняется каждые 4 минуты, переход плавный
   const s = now / 240000, i = Math.floor(s), f = s - i, on = (k) => (rnd(k % 100000) > 0.7 ? 0.55 + rnd((k % 100000) + 0.5) * 0.45 : 0);
   return mixN(on(i - 1), on(i), step(0, 0.12, f));
+}
+
+// Туман и облака: та же сетка по 4 минуты. Погода считается от часов сервера, поэтому у всех игроков одинаковая.
+export function skyAt(now, hour) {
+  const s = now / 240000, i = Math.floor(s), f = step(0, 0.2, s - i), q = (k) => rnd((k % 100000) + 0.25);
+  const cloud = mixN(q(i - 1), q(i), f), morning = hour > 4.5 && hour < 9.5 ? 0.45 : 0.1; // туман чаще утром
+  const mist = (k) => (rnd((k % 100000) + 0.75) < morning ? 0.55 + 0.45 * q(k) : 0);
+  return { cloud: cloud * cloud, fog: mixN(mist(i - 1), mist(i), f) };
+}
+// Насколько мокрая дорога: намокает за полминуты дождя, сохнет две с половиной минуты после него
+export function wetAt(now) {
+  let w = 0;
+  for (let k = 0; k <= 15; k++) w = Math.max(w, rainAt(now - k * 10000) * (k < 1 ? 0.35 : k < 2 ? 0.7 : k < 3 ? 1 : 1 - (k - 3) / 12));
+  return w;
 }
 
 // ---------- испытания ----------
@@ -199,7 +214,9 @@ export class Free {
   // возвращает настройки света; небо, окна и мокрый асфальт меняет сам
   mood(now, rainOff) {
     const h = (this.hour = hourAt(now + (this.shift || 0))), k = Math.max(0, KEYS.findIndex((q, i) => i < KEYS.length - 1 && h >= q[0] && h < KEYS[i + 1][0])), a = KEYS[k], b = KEYS[k + 1], t = (h - a[0]) / (b[0] - a[0]), L = this.light;
-    const rain = (this.rain = rainOff ? 0 : this.forceRain ?? rainAt(now)), grey = rain * 0.75;
+    const rain = (this.rain = rainOff ? 0 : this.forceRain ?? rainAt(now)), S = skyAt(now, h), fog = (this.fog = rainOff ? 0 : this.forceFog ?? S.fog * (1 - rain)), cloud = this.forceRain === undefined ? S.cloud : 0, grey = Math.max(rain * 0.75, fog * 0.5, cloud * 0.4);
+    if (!(Math.abs(now - this.wetT) < 500)) (this.wetT = now), (this.wetGoal = this.forceWet ?? (this.forceRain !== undefined ? this.forceRain : wetAt(now)));
+    this.wet = rainOff ? 0 : (this.wet ?? this.wetGoal) + (this.wetGoal - (this.wet ?? this.wetGoal)) * 0.02;
     blend(L.sun, a[5], b[5], t);
     L.power = mixN(a[6], b[6], t) * (1 - grey * 0.75);
     blend(L.sky, a[7], b[7], t);
@@ -207,7 +224,7 @@ export class Free {
     L.hemi = mixN(a[9], b[9], t) * (1 - grey * 0.18);
     const night = (this.night = mixN(a[10], b[10], t));
     MOOD.night.value = Math.max(night, grey * 0.35);
-    MOOD.wet.value = rain;
+    MOOD.wet.value = this.wet;
     // солнце идёт по небу, ночью светит луна; у самого горизонта свет слабый — смены не видно
     const day = h > 5.6 && h < 20, f = day ? (h - 5.6) / 14.4 : (((h - 20 + 24) % 24) / 9.6), el = Math.sin(f * Math.PI) * (day ? 0.98 : 0.85) + 0.07, az = 2.4 + f * 2.6;
     L.power *= step(0, 0.12, Math.min(f, 1 - f));
@@ -215,8 +232,8 @@ export class Free {
     const u = this.world.skyMesh.material.uniforms, dull = night > 0.6 ? 0x141a28 : 0x9aa6b2;
     for (const [n, i] of [['uTop', 1], ['uMid', 2], ['uLow', 3], ['uCloud', 4]]) blend(u[n].value, a[i], b[i], t).lerp(cA.setHex(dull), grey * 0.8);
     u.uSun.value.copy(this.sun);
-    u.uCover.value = mixN(0.42, 1, rain);
-    u.uStars.value = night * (1 - grey);
+    u.uCover.value = mixN(mixN(0.36, 0.86, cloud), 1, Math.max(rain, fog * 0.7));
+    u.uStars.value = night * (1 - grey) * (1 - Math.min(1, fog * 1.5));
     u.uWarm.value = h > 17 && h < 20 ? 1 : 0;
     L.fog.copy(u.uLow.value).lerp(u.uMid.value, 0.35);
     MOOD.sky.value.copy(u.uLow.value).lerp(u.uMid.value, 0.5);
@@ -229,8 +246,9 @@ export class Free {
     w.uLow.value.copy(u.uLow.value);
     w.uSun.value.copy(this.sun);
     // дальность: в дождь видно хуже
-    L.near = mixN(330, 140, rain);
-    L.far = mixN(1900, 1100, rain);
+    L.near = mixN(mixN(330, 140, rain), 6, fog);
+    L.far = mixN(mixN(1900, 1100, rain), mixN(520, 240, fog), Math.min(1, fog * 1.4));
+    if (fog > 0.01) L.fog.lerp(cA.setHex(0xc9d0d4).multiplyScalar(mixN(1, 0.09, night)), fog * 0.8), u.uLow.value.lerp(cA, fog * 0.9), u.uMid.value.lerp(cA, fog * 0.7);
     return L;
   }
 
@@ -252,7 +270,7 @@ export class Free {
       if (d !== this.district) (this.district = d), hud.message(d, 2200);
       const h = this.hour, mm = Math.floor((h % 1) * 60);
       $('fhClock').textContent = `${String(Math.floor(h)).padStart(2, '0')}:${String(mm - (mm % 5)).padStart(2, '0')}`;
-      $('fhWeather').textContent = this.rain > 0.35 ? tr('Дождь') : this.night > 0.6 ? tr('Ночь') : tr('Ясно');
+      $('fhWeather').textContent = this.rain > 0.72 ? tr('Ливень') : this.rain > 0.2 ? tr('Дождь') : this.fog > 0.3 ? tr('Туман') : this.night > 0.6 ? tr('Ночь') : this.wet > 0.25 ? tr('После дождя') : cloudy(now, this) ? tr('Облачно') : tr('Ясно');
       if (this.target) this.guide(p);
     }
     // пешком: ни наград за езду, ни испытаний

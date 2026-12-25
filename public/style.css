@@ -532,9 +532,9 @@ body.swapped.wheelmode #touch .rs { right: calc(208px + var(--sr)); }
 #diag button { flex: 1; min-height: 32px; padding: 4px 8px; font: inherit; color: #f4f6f8; background: #232a33; border-radius: 6px; }
 #diag button[data-a=x] { flex: 0 0 36px; }
 /* ручная коробка */
-#touch .gbox { position: absolute; right: calc(24px + var(--sr)); top: 30%; display: none; gap: 8px; }
-body.swapped #touch .gbox { right: auto; left: calc(24px + var(--sl)); }
+#touch .gbox { position: absolute; left: calc(156px + var(--sl)); bottom: calc(124px + var(--sb)); display: none; gap: 10px; }
+body.swapped #touch .gbox { left: auto; right: calc(156px + var(--sr)); }
 body.manualbox #touch .gbox { display: flex; }
-#touch b.gb { display: none; width: 56px; height: 56px; font-size: 30px; font-weight: 800; }
+#touch b.gb { display: none; width: 52px; height: 52px; font-size: 30px; font-weight: 800; }
 body.manualbox #touch b.gb { display: flex; }
 #tach.shift i.on { background: #ff3b30; }

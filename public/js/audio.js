@@ -151,6 +151,15 @@ export class EngineAudio {
     this.windG = ctx.createGain();
     this.windG.gain.value = 0;
     wind.connect(this.windLp).connect(this.windG).connect(this.bus);
+    // дождь по крыше и шуршание мокрой дороги
+    const drops = this.noise(this.noiseBuf);
+    this.rainBp = ctx.createBiquadFilter();
+    this.rainBp.type = 'bandpass';
+    this.rainBp.frequency.value = 2600;
+    this.rainBp.Q.value = 0.35;
+    this.rainG = ctx.createGain();
+    this.rainG.gain.value = 0;
+    drops.connect(this.rainBp).connect(this.rainG).connect(this.bus);
     const road = this.noise(this.brownBuf);
     this.roadLp = ctx.createBiquadFilter();
     this.roadLp.type = 'lowpass';
@@ -318,6 +327,7 @@ export class EngineAudio {
     const v = Math.min(1, s.speed / 80);
     this.windLp.frequency.setTargetAtTime(300 + v * 1300, t, 0.2);
     this.windG.gain.setTargetAtTime(v * v * 0.12, t, 0.2);
+    this.rainG.gain.setTargetAtTime((s.rain || 0) * 0.05 + (s.wet || 0) * Math.min(1, s.speed / 30) * 0.045, t, 0.4);
     this.roadLp.frequency.setTargetAtTime(110 + v * 220, t, 0.2);
     this.roadG.gain.setTargetAtTime(Math.min(1, s.speed / 25) * (s.offroad ? 0.45 : 0.16), t, 0.12);
     this.gravG.gain.setTargetAtTime(s.offroad ? Math.min(1, s.speed / 20) * 0.1 : 0, t, 0.08);

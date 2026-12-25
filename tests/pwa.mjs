@@ -19,7 +19,7 @@ const keys = (p) => p.evaluate(() => caches.keys());
 let p = await go(); const first = p.ms;
 for (let i = 0; i < 60 && !(await p.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.active?.state === 'activated')); i++) await sl(300);
 const k1 = await keys(p), list = await p.evaluate(async () => (await (await caches.open((await caches.keys())[0])).keys()).map((r) => new URL(r.url).pathname));
-ok(k1.length === 1 && /^tj-2/.test(k1[0]), 'кэш с версией создан', k1[0]); ok(!list.some((x) => x.startsWith('/api')), 'ответов об игроках в кэше нет', list.length + ' файлов'); await p.close();
+ok(k1.length === 1 && /^tj-\d/.test(k1[0]), 'кэш с версией создан', k1[0]); ok(!list.some((x) => x.startsWith('/api')), 'ответов об игроках в кэше нет', list.length + ' файлов'); await p.close();
 p = await go(); ok(await p.evaluate(() => !!navigator.serviceWorker.controller && window.__nrReady), 'повторный запуск из кэша', first + ' → ' + p.ms + ' мс'); await p.close();
 srv.kill(); await sl(500);
 p = await go(); ok(await p.evaluate(() => !!window.__nrReady), 'без сервера и интернета меню и игра открываются', p.ms + ' мс');

@@ -1047,7 +1047,7 @@ function freeMood(live) {
   eye.fog.copy(L.fog);
   scene.fog.near = L.near;
   scene.fog.far = L.far;
-  track.grip = 1 - 0.14 * free.rain; // мокрый асфальт скользит
+  track.grip = 1 - 0.14 * free.wet; // мокрый асфальт скользит и после дождя, пока не высохнет
   if (++moodT % 30 === 0 || moodT === 1) {
     // тени и отражения не дёргаем каждый кадр
     sunDir.copy(free.sun);
@@ -2391,7 +2391,7 @@ function updateLocal(dt, now) {
   if (phys.ride.air > 0 && !wasAir && phys.ride.vy > 2) rampFire(phys.pos.x, phys.pos.y, phys.pos.z, phys.yaw);
   wasAir = phys.ride.air > 0;
   const dark = track.under(phys.proj.i)?.dark;
-  const lights = track.free ? lampMode !== 2 && (lampMode === 1 || free.night > 0.35 || free.rain > 0.5) : !!dark;
+  const lights = track.free ? lampMode !== 2 && (lampMode === 1 || free.night > 0.35 || free.rain > 0.5 || free.fog > 0.35) : !!dark;
   myCar.beams.visible = lights && dmg.boomT <= 0;
   if (track.free) {
     // прожектор светит туда, куда смотрит нос
@@ -2414,6 +2414,15 @@ function updateLocal(dt, now) {
       sprayAcc -= 1;
       const s = Math.random() > 0.5 ? 0.9 : -0.9, h = phys.yaw;
       smoke.emit(phys.pos.x - Math.sin(h) * 1.7 + Math.cos(h) * s, phys.pos.y, phys.pos.z - Math.cos(h) * 1.7 - Math.sin(h) * s, phys.vx * 0.7, phys.vz * 0.7, 0xffffff);
+    }
+  }
+  // мокрая дорога: водяная пыль из-под задних колёс, чем быстрее, тем больше
+  if (track.free && free.wet > 0.3 && phys.onRoad && phys.ride.air <= 0 && Math.abs(phys.fwd) > 11) {
+    sprayAcc += dt * Math.min(22, Math.abs(phys.fwd) * 0.42) * free.wet;
+    while (sprayAcc >= 1) {
+      sprayAcc -= 1;
+      const s = Math.random() > 0.5 ? 0.85 : -0.85, h = phys.yaw;
+      smoke.emit(phys.pos.x - Math.sin(h) * 2 + Math.cos(h) * s, phys.pos.y - 0.1, phys.pos.z - Math.cos(h) * 2 - Math.sin(h) * s, phys.vx * 3.2, phys.vz * 3.2, free.night > 0.5 ? 0x49535f : 0xb4c0c8);
     }
   }
   if (track.padAt(phys.proj.i, phys.proj.along, phys.proj.off) && phys.ride.air <= 0) sparks.emit(phys.pos.x, phys.pos.y - 0.3, phys.pos.z, phys.vx, phys.vz, 1);
@@ -2578,7 +2587,7 @@ function updateLocal(dt, now) {
   const rpm = THREE.MathUtils.clamp(phys.rpm, 0.12, 1); // доля красной зоны, считает коробка в car.js
   engine.update({
     rpm, red: phys.chassis.red, gear, speed: v, throttle: inp.up && !locked && phys.shiftT <= 0 ? 1 : 0, boost: phys.boosting, brake: phys.braking,
-    skid: skidding && phys.onRoad ? Math.min(1, v / 20) : 0, curb: phys.onCurb && v > 5, offroad: dusty,
+    skid: skidding && phys.onRoad ? Math.min(1, v / 20) : 0, curb: phys.onCurb && v > 5, offroad: dusty, rain: track.free ? free.rain : 0, wet: track.free ? free.wet : 0,
   });
 
   // интерфейс
@@ -2824,7 +2833,7 @@ function updateRemotes(dt, now) {
     setCarDetail(r.car, camD * (highQuality ? 1 : 2.2));
     if (r.car.tag) r.car.tag.visible = camD > 11 && camD < 140; // вплотную ник закрывал бы полэкрана
     animateCar(r.car, dt, s.s, 0, !!s.n, !!s.b);
-    r.car.beams.visible = camD < 120 && (track.free ? free.night > 0.35 || free.rain > 0.5 : !!track.under(pr.i)?.dark);
+    r.car.beams.visible = camD < 120 && (track.free ? free.night > 0.35 || free.rain > 0.5 || free.fog > 0.35 : !!track.under(pr.i)?.dark);
     if (fly && !r.wasFly && r.ride.vy > 2 && camD < 90) rampFire(s.x, s.y, s.z, s.r);
     r.wasFly = fly;
     if (r.botLost && now > r.fixAt) r.botLost = 0;

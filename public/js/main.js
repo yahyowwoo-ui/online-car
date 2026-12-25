@@ -446,7 +446,8 @@ function stopFoot() {
 function leaveCar() {
   if (!canLeave()) return;
   // дверь водителя слева; занято стеной — выходим справа, потом сзади
-  const c = Math.cos(phys.yaw), s = Math.sin(phys.yaw), door = [[1.55, 0.2], [-1.55, 0.2], [0, -3], [0, 3.2]].map(([u, v]) => [phys.pos.x + c * u + s * v, phys.pos.z - s * u + c * v]).find(([x, z]) => track.clear(x, z, 0.36) && Math.abs(track.groundAt(x, z) - phys.pos.y) < 1.2);
+  const taken = (x, z) => [...remotes.values()].some((r) => { if (!r.shown) return false; const u = x - r.x, v = z - r.z, a = Math.cos(r.yaw), b = Math.sin(r.yaw); return Math.abs(u * a - v * b) < 1.35 && Math.abs(u * b + v * a) < 2.65; }); // рядом чужая машина
+  const c = Math.cos(phys.yaw), s = Math.sin(phys.yaw), door = [[1.55, 0.2], [-1.55, 0.2], [0, -3], [0, 3.2]].map(([u, v]) => [phys.pos.x + c * u + s * v, phys.pos.z - s * u + c * v]).find(([x, z]) => track.clear(x, z, 0.36) && !taken(x, z) && Math.abs(track.groundAt(x, z) - phys.pos.y) < 1.2);
   if (!door) return hud.message(tr('Здесь не выйти: мало места'), 1500);
   const key = myColor + myId;
   if (!hero || heroKey !== key) {
@@ -464,6 +465,7 @@ function takeCar() {
   if (walker.on && !boarding && nearCar()) boarding = 0.001;
 }
 const footKey = () => (walker.on ? takeCar() : leaveCar());
+const footGround = (x, z) => track.groundAt(x, z); // земля под каждой стопой: бордюры и склоны
 function updateFoot(dt) {
   const b = $('footBtn'), text = walker.on ? (nearCar() && !boarding ? tr('Сесть в машину') : '') : canLeave() ? tr('Выйти из машины') : '';
   if (b.dataset.t !== text) (b.dataset.t = text), (b.lastElementChild.textContent = text), b.classList.toggle('hidden', !text);
@@ -475,7 +477,6 @@ function updateFoot(dt) {
     walker.pos.x += (phys.pos.x + c * sd * 1.15 - walker.pos.x) * k;
     walker.pos.z += (phys.pos.z - s * sd * 1.15 - walker.pos.z) * k;
     walker.yaw = phys.yaw - sd * Math.PI / 2;
-    hero.animate(dt, 1.4, false);
     if (boarding > 0.45) (camYaw = phys.yaw), stopFoot();
   } else {
     const off = shopOpen || !!free.view || !$('settings').classList.contains('hidden');
@@ -487,10 +488,11 @@ function updateFoot(dt) {
     // камеру давно не трогали — сама плавно заходит за спину
     const d = Math.atan2(Math.sin(walker.yaw - walker.look), Math.cos(walker.yaw - walker.look));
     if (walker.speed > 0.5 && performance.now() - lookAt > 1500 && Math.abs(d) < 2.2) walker.look += d * (1 - Math.exp(-dt * 0.9));
-    hero.animate(dt, walker.speed, walker.air);
-  }
+      }
   hero.group.position.copy(walker.pos);
   hero.group.rotation.y = walker.yaw;
+  if (boarding) hero.animate(dt, 1.4, false, footGround);
+  else hero.animate(dt, walker.speed, walker.air, footGround);
 }
 // друг вышел из машины: его машина стоит, а сам он идёт
 function walkRemote(r, s, last, dt) {
@@ -502,7 +504,9 @@ function walkRemote(r, s, last, dt) {
   g.position.z += (s.z - g.position.z) * k;
   g.position.y += (last.p[1] - g.position.y) * k;
   g.rotation.y += Math.atan2(Math.sin(s.r - g.rotation.y), Math.cos(s.r - g.rotation.y)) * k;
-  p.animate(dt, Math.min(8, Math.abs(s.s)), last.w[3] > 0);
+  const far = Math.hypot(g.position.x - camera.position.x, g.position.z - camera.position.z);
+  p.detail(far);
+  p.animate(dt, Math.min(8, Math.abs(s.s)), last.w[3] > 0, far < 22 && highQuality ? footGround : null);
   const [x, z, yaw] = last.w, y = track.groundAt(x, z);
   Object.assign(r, { x, z, yaw, vx: 0, vz: 0, ground: y });
   r.car.group.position.set(x, y, z);

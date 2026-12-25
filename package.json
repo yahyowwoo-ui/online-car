@@ -13,6 +13,7 @@
     "test:fps": "node tests/fps.mjs",
     "test:db": "node tests/db.mjs",
     "test:account": "node tests/account.mjs",
+    "test:proof": "node tests/proof.mjs",
     "test:bots": "node tests/bots.mjs",
     "test:quality": "node tests/quality.mjs",
     "test:repair": "node tests/repair.mjs"

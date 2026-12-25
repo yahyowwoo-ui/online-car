@@ -146,16 +146,12 @@ async function whoIs(tok) {
 }
 
 // ---------- что игрок правда проехал в открытом мире (по сообщениям о положении) ----------
-const trail = new Map(); // игрок → { km: метры для чистого километра, drift: метры для дрифта, p, t, rep }
-const trailOf = (u) => trail.get(u) || trail.set(u, { km: 0, drift: 0, p: null, t: Date.now(), rep: {} }).get(u);
-function moved(user, pos) {
-  const x = trailOf(user), t = Date.now(), dt = (t - x.t) / 1000;
-  if (x.p) {
-    const d = Math.hypot(pos[0] - x.p[0], pos[2] - x.p[2]);
-    if (d < 115 * dt + 5) (x.km = Math.min(6000, x.km + d)), (x.drift = Math.min(3000, x.drift + d));
-  }
-  x.p = [pos[0], 0, pos[2]];
-  x.t = t;
+const proof = require('./proof.js');
+const trail = new Map(); // игрок → что сервер видел сам (proof.js)
+const trailOf = (u) => trail.get(u) || trail.set(u, proof.fresh()).get(u);
+function moved(user, pos, yaw, ct, map) {
+  if (trail.size > 5000) for (const [u, x] of trail) if (Date.now() - x.t > 3600e3) trail.delete(u);
+  proof.seen(trailOf(user), map, pos, yaw, ct, Date.now());
 }
 
 module.exports = function account({ push, cleanName, cleanLook, cleanTune, version }) {
@@ -237,8 +233,8 @@ module.exports = function account({ push, cleanName, cleanLook, cleanTune, versi
       return rpc('game_earn', { ...args, p_kind: 'km', p_amount: 50, p_day: DAY.km });
     }
     if (m.kind === 'drift') {
-      const n = Math.floor(Math.min(num(m.n, 0, 400) ?? 0, x.drift * 2)); // не больше двух монет за метр пути
-      x.drift = 0;
+      const n = Math.floor(Math.min(num(m.n, 0, 400) ?? 0, (x.drift / 20) * 1.3)); // занос, который сервер видел сам: 20 очков — монета
+      x.drift = Math.max(0, x.drift - n * 20);
       if (n < 1) return rpc('game_brief', { p_user: user });
       return rpc('game_earn', { ...args, p_kind: 'drift', p_amount: n, p_day: DAY.drift });
     }
@@ -251,8 +247,12 @@ module.exports = function account({ push, cleanName, cleanLook, cleanTune, versi
     if (m.kind === 'mission') {
       const id = String(m.id), shard = /^shard([0-9]|[1-3][0-9])$/.test(id);
       if (!shard && !MISSION.test(id)) return null;
-      const stars = shard ? 1 : Math.floor(num(m.stars, 0, 3) ?? 0), v = shard ? 0 : num(m.v, 0, 1e6);
-      if (v === null) return null;
+      const said = shard ? 0 : num(m.v, 0, 1e6);
+      if (said === null) return null;
+      // звёзды считает сервер по своей записи, число звёзд из браузера не берём
+      const seen = proof.check(x, id, said, Date.now());
+      if (!seen) return rpc('game_brief', { p_user: user });
+      const { stars, v } = seen;
       const t = Date.now(), again = !shard && stars > 0 && t - (x.rep[id] || 0) > 45000;
       if (again) x.rep[id] = t;
       return rpc('game_mission', { p_user: user, p_id: id, p_stars: stars, p_value: v, p_lower: /^(r|g|tr)/.test(id), p_op: 'e:' + m.op, p_repeat: again ? 40 * stars : 0 });

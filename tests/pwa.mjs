@@ -6,7 +6,7 @@ import path from 'node:path';
 const pw = createRequire((process.env.PW || 'D:/Claude/tools/pw') + '/x.js')('playwright'), P = 4060, U = `http://localhost:${P}/`, sl = (ms) => new Promise((r) => setTimeout(r, ms)), out = [];
 const DIR = '.tmp/pwa';
 fs.mkdirSync(DIR, { recursive: true });
-for (const f of ['public', 'server.js', 'account.js', 'package.json']) fs.cpSync(f, path.join(DIR, f), { recursive: true });
+for (const f of ['public', 'server.js', 'account.js', 'proof.js', 'missions.json', 'package.json']) fs.cpSync(f, path.join(DIR, f), { recursive: true });
 const ok = (c, t, x = '') => (out.push(!!c), console.log(c ? 'OK  ' : 'FAIL', t, x));
 let srv; const start = async () => { srv = spawn('node', ['server.js'], { cwd: DIR, env: { ...process.env, PORT: P }, stdio: 'ignore' }); await sl(1500); };
 await start();

@@ -135,7 +135,7 @@ def interior(C, wheelpart, rows=2, seat='seat', dy=0.0, width=0.62, dashz=None, 
         for f in bm.faces: f.normal_flip()
     p.add(bm)
     # щиток водителя: козырёк, рамка и тёмное стекло; сам рисунок приборов кладёт игра (public/js/cabin.js)
-    sx, sy, sz = 0.36, yb - 0.08, zf - 0.43
+    sx, sy, sz = 0.36, yb - (0.13 if C['roofy'] - 0.265 - yb < 0.2 else 0.08), zf - 0.43  # в низких машинах глаза ниже — руль опущен, чтобы не закрывал приборы
     gy, gz = yb + 0.018, zf - 0.262
     p.box((sx, gy + 0.062, gz + 0.045), (0.372, 0.016, 0.13), 'dash', 0.007, rx=0.10, seg=3)
     for e in (-1, 1): p.box((sx + e * 0.178, gy + 0.004, gz + 0.045), (0.016, 0.122, 0.12), 'dash', 0.006)

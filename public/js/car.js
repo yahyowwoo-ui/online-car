@@ -301,7 +301,7 @@ export function createCar(color, model, look = {}) {
   beams.visible = false;
   group.add(beams);
 
-  const car = { group, body, shell, far, detail, wheelMat: carMaterial(Ur), calMat: null, wheels: null, flames, beams, mat, U, rim: id, ride: 0, wheelR: M.R, hubs: M.wheels, seatAt: [0.36, M.roof - 0.265, M.cab - 0.86], hood: M.roof, spin: 0, steerA: 0, model: id, stand: id !== model && !!CAR_MODELS[model], lost: 0, low: gfx.low, lod: 'mid' };
+  const car = { group, body, shell, far, detail, wheelMat: carMaterial(Ur), calMat: null, wheels: null, flames, beams, mat, U, rim: id, ride: 0, wheelR: M.R, hubs: M.wheels, seatAt: [0.36, Math.min(M.roof - 0.265, M.gauge ? M.gauge[1] + 0.34 : 9), M.cab - 0.86], hood: M.roof, spin: 0, steerA: 0, model: id, stand: id !== model && !!CAR_MODELS[model], lost: 0, low: gfx.low, lod: 'mid' };
   car.wheels = four(M.wheel, car.wheelMat);
   const shape = () => {
     const h = car.lod === 'hi';

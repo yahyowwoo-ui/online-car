@@ -172,6 +172,8 @@ body.touch #hpBar { width: 136px; }
 body.touch #footBtn kbd { display: none; }
 body.touch #footBtn { right: auto; left: 50%; bottom: auto; top: calc(20px + var(--st)); transform: translateX(-50%); }
 body.foot :is(#speedo, #drift, #hpBar) { visibility: hidden; }
+/* из салона скорость и передачу показывает щиток машины; на телефоне он мелкий, там цифры остаются */
+body.cabin:not(.touch) :is(#tach, #tach + div) { visibility: hidden; }
 body.foot #touch > * { display: none; }
 #footPad { position: absolute; inset: 0; }
 body:not(.touch) #footPad, body:not(.foot) #footPad { display: none; }

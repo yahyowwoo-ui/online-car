@@ -44,11 +44,13 @@ r = await a.go('/api/save', { name: 'Рустам<b>', coins: 1e9, xp: 1e9, car:
 r = await a.go('/api/earn', { op: op(), kind: 'km' }); ok(r.coins === 600, 'километр без езды не оплачен');
 r = await a.go('/api/earn', { op: op(), kind: 'drift', n: 400 }); ok(r.coins === 600, 'дрифт без езды не оплачен');
 r = await a.go('/api/earn', { op: op(), kind: 'money', n: 9999 }); ok(r.code === 400, 'выдуманная награда: отказ');
-const m1 = op(); await a.go('/api/earn', { op: m1, kind: 'mission', id: 's1', stars: 2, v: 190 }); r = await a.go('/api/earn', { op: m1, kind: 'mission', id: 's1', stars: 2, v: 190 }); ok(r.coins === 600 + 300 + 80, 'новая звезда и повтор оплачены, повторная отправка нет', r.coins);
+r = await a.go('/api/earn', { op: op(), kind: 'mission', id: 's1', stars: 3, v: 400 }); ok(r.coins === 600, 'радар, мимо которого не ехали, не оплачен', r.coins);
+const ws = async (d, room = 'DUSH') => { const t = (await d.go('/api/account')).ticket, w = new WebSocket('ws://localhost:' + P), got = []; w.on('message', (x) => got.push(JSON.parse(x))); await new Promise((f) => w.on('open', f)); w.send(JSON.stringify({ type: 'join', name: 'Т', room, acc: t })); await sl(200); return { w, got }; };
+const F = await ws(a, 'FREE'); for (let z = 250; z < 420; z += 5.2) { F.w.send(JSON.stringify({ type: 'state', p: [561.6, 0, z], r: 0, s: 52, prog: 0 })); await sl(100); } F.w.close();
+const m1 = op(); await a.go('/api/earn', { op: m1, kind: 'mission', id: 's1', stars: 2, v: 160 }); r = await a.go('/api/earn', { op: m1, kind: 'mission', id: 's1', stars: 2, v: 160 }); ok(r.coins === 600 + 300 + 80, 'новая звезда и повтор оплачены, повторная отправка нет', r.coins);
 r = await a.go('/api/buy', { op: op(), car: 'sport', stat: 'v', from: 2 }, { origin: 'https://evil.example' }); ok(r.code === 403, 'запрос с чужого сайта отклонён');
 r = await new Dev().go('/api/buy', { op: op(), car: 'sport', stat: 'v', from: 0 }); ok(r.code === 401, 'без входа купить нельзя');
 // езда в открытом мире
-const ws = async (d) => { const t = (await d.go('/api/account')).ticket, w = new WebSocket('ws://localhost:' + P), got = []; w.on('message', (x) => got.push(JSON.parse(x))); await new Promise((f) => w.on('open', f)); w.send(JSON.stringify({ type: 'join', name: 'Т', room: 'DUSH', acc: t })); await sl(200); return { w, got }; };
 const A = await ws(a); let x = 0; const drive = setInterval(() => A.w.send(JSON.stringify({ type: 'state', p: [(x += 10), 0, 5], r: 0, s: 80, prog: 0 })), 100);
 while (x < 1150) await sl(100); clearInterval(drive); await sl(100);
 const before = (await a.go('/api/account')).user.coins; r = await a.go('/api/earn', { op: op(), kind: 'km' }); ok(r.coins === before + 50, 'проехал километр: +50', Math.round(x) + ' м');

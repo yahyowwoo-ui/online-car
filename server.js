@@ -706,7 +706,7 @@ function handle(p, m) {
       if (p.state && p.state.t && ts <= p.state.t) ts = p.state.t + 1;
       p.state = { t: ts, p: m.p, r: m.r, s: m.s, prog: counted ? progOf(p) : m.prog, n: m.n ? 1 : 0, b: m.b ? 1 : 0 };
       if (room.phase === 'free' && Array.isArray(m.w) && m.w.length === 4 && m.w.every((v) => isNum(v, 1e4))) p.state.w = m.w; // вышел из машины: где она стоит
-      if (room.phase === 'free' && p.user) account.moved(p.user, m.p);
+      if (room.phase === 'free' && p.user) account.moved(p.user, m.p, m.r, ts, room.map);
       if (Number.isInteger(m.d) && m.d > 0 && m.d < 1024) p.state.d = m.d; // какие детали отлетели
       if (Number.isInteger(m.k) && m.k > 0 && m.k <= 0xffffff) p.state.k = m.k; // вмятины: 8 зон по 3 бита
       if (m.g === 1 || m.g === 2 || m.g === 3) p.state.g = m.g; // поворотники и аварийка

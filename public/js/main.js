@@ -3061,6 +3061,7 @@ function updateCamera(dt) {
   const hx = Math.sin(phys.yaw), hz = Math.cos(phys.yaw);
   const inside = camMode === 3 && myCar.lod === 'hi' && dmg.boomT <= 0;
   if (camera.near !== (inside ? 0.09 : 0.3)) camera.near = inside ? 0.09 : 0.3;
+  document.body.classList.toggle('cabin', inside);
   if (camMode < 2 || dmg.boomT > 0) {
     // разгон и нитро — машина чуть убегает от камеры, торможение — камера наезжает
     const acc = dt > 0 ? THREE.MathUtils.clamp((phys.fwd - camSpd) / dt, -40, 32) : 0;
@@ -3099,7 +3100,7 @@ function updateCamera(dt) {
     else tmpV.set(0, myCar.hood * 0.87, s[2] + 1.15);
     myCar.body.localToWorld(tmpV);
     camera.position.copy(tmpV);
-    tmpV.set(inside ? s[0] * 0.6 : 0, (inside ? s[1] : myCar.hood * 0.87) - 1.2, s[2] + 21);
+    tmpV.set(inside ? s[0] * 0.6 : 0, inside ? s[1] - 2.6 : myCar.hood * 0.87 - 1.2, s[2] + 21);
     camera.lookAt(myCar.body.localToWorld(tmpV));
     camera.rotateZ(-myCar.body.rotation.z * 0.6);
   }

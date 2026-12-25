@@ -106,8 +106,10 @@ function noise(x, y) {
 // Цвет → из чего поверхность (асфальт, трава, скала…). Заполняется для каждой карты
 const kinds = new Map();
 const NATURAL = ['grass', 'grassDark', 'grassDry', 'verge', 'sand', 'rock', 'rockDark', 'mid', 'high', 'snow', 'road', 'roadDark', 'poplar', 'poplarLight', 'pine', 'pineTop', 'bush'];
-export function setPalette(id) {
+export function setPalette(id, city) {
   Object.assign(PAL, BASE, THEMES[id].pal);
+  // Душанбе: приглушённая зелень чинар и летняя трава, светлая плитка — без мультяшных цветов
+  if (city) Object.assign(PAL, { poplar: 0x5c7a3a, poplarLight: 0x7d9650, trunk: 0x8f8674, pine: 0x3f5f45, bush: 0x67813f, grass: 0x7c9a4e, grassDark: 0x647f43, grassDry: 0xaaa66a, verge: 0x7b9450, pave: 0xbfb9ad, paveDark: 0xb6b0a4 });
   // мультяшные цвета приглушаем: у природы они темнее и спокойнее
   const c = new THREE.Color(), hsl = {}, [sat, lum] = id === 'snow' ? [0.8, 0.97] : id === 'canyon' ? [0.8, 0.88] : [0.66, 0.8];
   for (const k of NATURAL) {
@@ -126,6 +128,7 @@ export function setPalette(id) {
     for (const h of STONE) kinds.set(h, KIND.tower);
     kinds.set(PLAZA, KIND.sand);
   }
+  if (city) put(15, 'pave', 'paveDark');
   put(id === 'canyon' || id === 'snow' ? KIND.rock : KIND.grass, 'mid');
   put(KIND.rock, 'rock', 'rockDark', 'high');
   put(id === 'canyon' ? KIND.rock : KIND.snow, 'snow');

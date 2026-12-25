@@ -5,6 +5,7 @@ import { GAIN } from './tone.js';
 
 const web = typeof document !== 'undefined'; // на сервере и в проверках картинок нет
 
+// 15 — тротуарная плитка
 // из чего поверхность: по этому коду шейдер выбирает рисунок
 export const KIND = { plain: 0, asphalt: 1, grass: 2, rock: 3, sand: 4, snow: 5, tower: 6, band: 7 };
 
@@ -129,11 +130,11 @@ float relief(vec2 uv, float e, vec4 ch) { return dot(texture2D(uN, uv) - texture
     }
   } else if (k < 2.5) {
     // трава: травинки, сухие и сочные пятна
-    float blade = texture2D(uN, g * 0.27).g, tuft = mix(texture2D(uN, g * 0.06).a, texture2D(uN, g * 0.0117 + 0.7).a, smoothstep(90.0, 420.0, length(vViewPosition))), field = texture2D(uN, g * 0.0037).a;
-    c *= mix(0.55 + 0.9 * blade, 1.0, far * 0.8) * (0.72 + 0.56 * tuft);
+    float blade = texture2D(uN, g * 0.52).g, tuft = mix(texture2D(uN, g * 0.06).a, texture2D(uN, g * 0.0117 + 0.7).a, smoothstep(90.0, 420.0, length(vViewPosition))), field = texture2D(uN, g * 0.0037).a;
+    c *= mix(0.62 + 0.76 * blade, 1.0, far * 0.8) * (0.72 + 0.56 * tuft);
     c = mix(c, c * vec3(1.32, 1.12, 0.62), smoothstep(0.5, 0.74, field) * 0.65);
     c = mix(c, vec3(0.20, 0.145, 0.085), smoothstep(0.66, 0.78, tuft) * (1.0 - smoothstep(0.35, 0.6, blade)) * 0.55 * (1.0 - far));
-    c *= 1.0 + relief(g * 0.27, 0.006, vec4(0.0, 1.0, 0.0, 0.0)) * 1.3 * (1.0 - far);
+    c *= 1.0 + relief(g * 0.52, 0.006, vec4(0.0, 1.0, 0.0, 0.0)) * 1.1 * (1.0 - far);
   } else if (k < 3.5) {
     // скала: слои и трещины; на крутых склонах рисунок идёт по стене
     vec3 an = abs(vN);
@@ -148,6 +149,25 @@ float relief(vec2 uv, float e, vec4 ch) { return dot(texture2D(uN, uv) - texture
     float rip = texture2D(uN, vec2(g.x * 0.05 + g.y * 0.02, g.y * 0.16)).b, grain = texture2D(uN, g * 0.5).r, big = texture2D(uN, g * 0.012).a;
     c *= (0.84 + 0.22 * rip) * mix(0.84 + 0.3 * grain, 1.0, far) * (0.84 + 0.32 * big);
     c *= 1.0 + relief(vec2(g.x * 0.05 + g.y * 0.02, g.y * 0.16), 0.02, vec4(0.0, 0.0, 1.0, 0.0)) * 0.45 * (1.0 - far);
+  } else if (k > 15.5) {
+    // панҷара: восьмиконечные звёзды и кресты между ними, белый шов; вдали — ровный цвет плитки
+    vec2 q = abs(fract(vF) - 0.5), id = floor(vF);
+    float d = min(max(q.x, q.y), (q.x + q.y) * 0.7071), w = max(fwidth(vF.x), 0.002), soft = clamp(w * 5.0, 0.0, 1.0);
+    float line = 1.0 - smoothstep(0.022, 0.03 + w, abs(d - 0.33)), core = 1.0 - smoothstep(0.13, 0.14 + w, d), ring = 1.0 - smoothstep(0.012, 0.018 + w, abs(d - 0.2));
+    vec3 base = c, star = mix(c * 0.62, c * 1.25, step(d, 0.33));
+    c = mix(star, vec3(0.8, 0.77, 0.68), max(line, ring * 0.8));
+    c = mix(c, vec3(0.74, 0.5, 0.2), core);
+    c = mix(c, base * 0.95 + 0.06, soft) * (0.88 + 0.22 * texture2D(uN, vP.xz * 0.05 + vP.y * 0.07).a);
+  } else if (k > 14.5) {
+    // тротуар: плитка 60 × 30 см вразбежку, у каждой свой оттенок; вдали сливается в ровный камень
+    vec2 t = g / vec2(0.6, 0.3); t.x += 0.5 * mod(floor(t.y), 2.0);
+    vec2 e = min(fract(t), 1.0 - fract(t)) * vec2(0.6, 0.3);
+    float near = 1.0 - smoothstep(14.0, 55.0, length(vViewPosition)), seam = 1.0 - smoothstep(0.004, 0.014, min(e.x, e.y));
+    float id = fract(sin(dot(floor(t), vec2(41.3, 17.7))) * 2437.1), dirt = texture2D(uN, g * 0.031).a, grain = texture2D(uN, g * 0.9).r;
+    c *= (0.84 + 0.24 * dirt) * mix(1.0, 0.93 + 0.14 * id, near) * mix(1.0, 0.9 + 0.2 * grain, near);
+    c *= 1.0 - 0.34 * seam * near;
+    c *= 1.0 - 0.16 * smoothstep(0.62, 0.8, texture2D(uN, g * 0.13 + 0.2).b); // старые пятна
+    if (uWet > 0.01) { vec3 V = normalize(cameraPosition - vP); c *= 1.0 - 0.38 * uWet; glow += uSkyC * uWet * (0.02 + 0.4 * pow(1.0 - max(V.y, 0.0), 4.0)); }
   } else if (k > 7.5) {
     // дома Душанбе: семейства 8…13 и витрины 14. vF — место в сетке «окно × этаж»
     float st = k - 8.0;
@@ -394,6 +414,7 @@ export class Leaves {
     this.u = [];
     this.c = [];
     this.w = [];
+    this.r = []; // корень дерева: рядом с игроком картинку прячем — там стоит объёмное дерево
   }
   add(cell, x, y, z, width, height, planes, turn, shade = 1) {
     const [cx, cy, cw, ch] = CELL[cell], u0 = (cx + 2) / 1024, u1 = (cx + cw - 2) / 1024, v0 = (cy + 2) / 512, v1 = (cy + ch - 2) / 512;
@@ -408,6 +429,7 @@ export class Leaves {
         this.u.push(e < 0 ? u0 : u1, t ? v0 : v1);
         this.c.push(shade, shade, shade);
         this.w.push(t * Math.min(1.4, height * 0.12));
+        this.r.push(x, z);
       }
     }
   }
@@ -418,6 +440,7 @@ export class Leaves {
     g.setAttribute('uv', new THREE.Float32BufferAttribute(this.u, 2));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3));
     g.setAttribute('aSway', new THREE.Float32BufferAttribute(this.w, 1));
+    if (mat.userData.grove) g.setAttribute('aRoot', new THREE.Float32BufferAttribute(this.r, 2));
     g.computeBoundingSphere();
     const m = new THREE.Mesh(g, mat);
     m.matrixAutoUpdate = false;
@@ -426,14 +449,17 @@ export class Leaves {
 }
 // ближе этого расстояния до камеры листва становится сквозной: дерево у дороги не закрывает машину
 export const leafCut = { value: 0 };
-export function leafMaterial(PAL, id, time) {
+export function leafMaterial(PAL, id, time, grove) {
   const mat = new THREE.MeshLambertMaterial({ map: foliageTexture(PAL, id), vertexColors: true, alphaTest: 0.42, side: THREE.DoubleSide });
+  mat.userData.grove = !!grove;
   mat.onBeforeCompile = (s) => {
     s.uniforms.uT = time;
     s.uniforms.uCut = leafCut;
+    if (grove) s.uniforms.uGrove = grove;
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nuniform float uT;\nattribute float aSway;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nfloat ph = position.x * 0.13 + position.z * 0.17;\ntransformed.x += sin(uT * 1.5 + ph) * aSway * 0.13;\ntransformed.z += cos(uT * 1.2 + ph * 1.3) * aSway * 0.09;');
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nfloat ph = position.x * 0.13 + position.z * 0.17;\ntransformed.x += sin(uT * 1.5 + ph) * aSway * 0.13;\ntransformed.z += cos(uT * 1.2 + ph * 1.3) * aSway * 0.09;' + (grove ? '\nif (distance(aRoot, uGrove.xy) < uGrove.z) transformed = vec3(aRoot.x, -900.0, aRoot.y);' : ''));
+    if (grove) s.vertexShader = s.vertexShader.replace('attribute float aSway;', 'attribute float aSway;\nattribute vec2 aRoot;\nuniform vec3 uGrove;');
     // обе стороны листа освещены одинаково
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uCut;')
       .replace('#include <map_fragment>', 'if (vViewPosition.z < uCut) { vec2 q = mod(gl_FragCoord.xy, 4.0); float d = fract(dot(floor(q), vec2(0.4375, 0.8125)) + 0.03); if (smoothstep(uCut * 0.7, uCut, vViewPosition.z) * 0.9 + 0.1 < d) discard; }\n#include <map_fragment>');

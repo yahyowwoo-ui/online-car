@@ -6,6 +6,7 @@ import { groundMaterial, Leaves, leafMaterial, skyMaterial, waterMaterial, KIND,
 import { drawTower, PLAZA } from './city.js';
 import { parkedCar } from './car.js';
 import { SIZE, SEA, CHUNK, CELL, GRID, noise, seeded } from './open.js';
+import { Grove, groveAt } from './grove.js';
 import { drawSights, peaksGeometry, PEAK_K, COVER, SIGHTS } from './dushanbe.js';
 
 const NEAR = 430, SECTOR = 500, SECTOR_R = 1500;
@@ -20,11 +21,12 @@ export class OpenWorld {
     this.track = track;
     this.sunDir = sunDir;
     this.group = new THREE.Group();
-    setPalette('bay');
+    setPalette('bay', track.def.city);
     this.time = { value: 0 };
     this.t = 0;
     this.mat = groundMaterial(sunDir);
-    this.leaf = leafMaterial(PAL, 'bay', this.time);
+    this.leaf = leafMaterial(PAL, 'bay', this.time, track.def.city && groveAt);
+    if (track.def.city && typeof document !== 'undefined') this.grove = new Grove(track.trees, this.time), this.group.add(this.grove.group);
     this.high = true;
     this.reach = 1; // дальность: на слабых устройствах меньше
     this.chunks = new Map(); // ближние участки
@@ -762,7 +764,7 @@ void main(){
     }
     if (L.p.length) {
       const m = L.mesh(this.leaf);
-      m.castShadow = true;
+      m.castShadow = !this.grove; // в городе тень даёт объёмное дерево
       m.customDepthMaterial = this.leafShadow ??= new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: this.leaf.map, alphaTest: 0.42, side: THREE.DoubleSide });
       grp.add(m);
     }
@@ -871,6 +873,7 @@ void main(){
     if (x === undefined) return;
     this.tick = (this.tick || 0) + 1;
     this.stream(x, z, vx, vz);
+    this.grove?.update(x, z, (this.high ? 72 : 45) * Math.min(1, this.reach));
     this.skyMesh.position.set(x, 0, z);
     if (this.peakMesh && this.eye) this.peakMesh.position.set(this.eye.x * (1 - 1 / PEAK_K), this.eye.y * (1 - 1 / PEAK_K), this.eye.z * (1 - 1 / PEAK_K));
     this.lampMat.opacity = MOOD.night.value;
@@ -893,7 +896,8 @@ void main(){
   }
   dispose() {
     this.group.removeFromParent();
-    const mats = new Set([this.mat, this.leaf, this.lampMat, this.bulbMat]);
+    const mats = new Set([this.mat, this.leaf, this.lampMat, this.bulbMat, this.grove?.mat]);
+    mats.delete(undefined);
     for (const m of this.lamps) mats.add(m);
     this.group.traverse((o) => {
       if (o.userData.keep) return;
@@ -904,6 +908,7 @@ void main(){
     this.lampMat.map?.dispose();
     for (const m of mats) m.dispose();
     this.leafShadow?.dispose();
+    this.grove?.dispose();
     MOOD.night.value = MOOD.wet.value = 0;
   }
   sky() {

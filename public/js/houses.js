@@ -14,6 +14,15 @@ export const FAM = [
 const [SOVIET, STONE_, GLASS, CLASSIC, OFFICE, BRICK] = [0, 1, 2, 3, 4, 5];
 const GOLD = 0xc9a24a, DARK = 0x3a3f45, PANE = 0x3b5563, RAILC = 0x596068, CONC = 0xb9b3a7, SHOPW = [0x1f8a5a, 0xb8362b, 0x2a62a6, 0xd6901c, 0x6d3a86, 0x187f86];
 const WALLS = [0xefe6d4, 0xe8dcc4, 0xdfcdb0, 0xe6e4dc, 0xd9c3a2, 0xcfd6d2], ROOFS = [0x8a4a3a, 0x7e8a90, 0x5d7168, 0xa8583c, 0x6f7a82, 0x7a5a48];
+// облицовка по ярусам: [низ, акцент] — у каждого семейства свои сочетания, вместе с выступами это 24 вида фасадов
+const LOOK = [
+  [[0xa9a294, 0xc98a62], [0x9f978a, 0x7fa3a6], [0xb0a48f, 0xd9b27a], [0x8f8b84, 0xe5ddcc]],
+  [[0xb89f7c, 0xf7f1e4], [0x8d7a66, 0xd8bf95], [0xcbbb9e, 0xb98f66], [0x9b9186, 0xffffff]],
+  [[0x3c444c, 0xd9dde0], [0x4a4038, 0xb99a6a], [0x59636b, 0x8fa9b5], [0x2f363d, 0xe9e6de]],
+  [[0xd9c7a0, 0xffffff], [0xcdb48a, 0xf7e7c2], [0xc9b9a0, 0xe7f0ee], [0xd8b98e, 0xfaf3e2]],
+  [[0x8a8f92, 0xb5553c], [0x6d747a, 0xe8c27a], [0xa39a8a, 0x5f8a94], [0x7a7f83, 0xf4f2ec]],
+  [[0x8a7a6c, 0xe3d3b4], [0x9a8f80, 0x8f4f3c], [0x77706a, 0xf0e6d2], [0xa08a70, 0xc7a27c]],
+];
 const rnd = (a, b = 0) => { const s = Math.sin(a * 127.1 + b * 311.7 + 74.7) * 43758.5453; return s - Math.floor(s); };
 
 export const isLow = (h) => h.H < 7.6;
@@ -45,15 +54,44 @@ function sides(h) {
     out.push({ i, L, n: L < 2.2 ? 0 : Math.max(1, Math.round((L - 0.5) / F.cw)), nx: -uz, nz: ux, ux, uz, at: (u, o = 0) => [a[0] + ux * u - uz * o, a[1] + uz * u + ux * o], a, q });
     if (L > (out[best]?.L ?? 0)) best = out.length - 1;
   }
+  // магазины на первом этаже и выступы фасада: решаем здесь, чтобы ближний и дальний вид совпадали
+  const f = family(h), shopAll = f !== SOVIET && h.w * h.d > 260 && rnd(h.id, 5) < 0.75, low = isLow(h);
+  out.forEach((s, k) => {
+    s.shop = !low && shopAll && s.n > 2 && s.L > 9 && (k === best || rnd(h.id, k + 20) < 0.4);
+    s.segs = [{ u0: 0, u1: s.L, o: 0, up: 0 }];
+    if (low || s.shop || s.n < 7 || s.L < 20) return;
+    const n = s.n, cw = s.L / n, pick = Math.floor(rnd(h.id, 60) * 4), deep = [0.55, 0.8, 0.45, 1, 0.7, 0.5][f], up = f === GLASS ? 0 : [0, 0.9, 1.8][Math.floor(rnd(h.id, 61) * 3)], cut = [];
+    const mid = Math.min(n - 4, 2 * Math.max(2, Math.round(n / 9)) + (n % 2)); // середина той же чётности, что и весь ряд: вход остаётся по центру
+    if (f === CLASSIC || pick === 0) cut.push([(n - mid) / 2, (n + mid) / 2, up]);
+    else if (pick === 1) cut.push([0, 2, up], [n - 2, n, up]);
+    else if (pick === 2 && n > 11) for (let c = 2; c < n - 2; c += 6) cut.push([c, Math.min(n, c + 2), 0]);
+    else cut.push([0, 2, 0], [(n - mid) / 2, (n + mid) / 2, up], [n - 2, n, 0]);
+    s.segs = [];
+    let u = 0;
+    for (const [a, b, t] of cut) { if (a < u) continue; if (a > u) s.segs.push({ u0: u * cw, u1: a * cw, o: 0, up: 0 }); s.segs.push({ u0: a * cw, u1: b * cw, o: deep, up: t }); u = b; }
+    if (u < n) s.segs.push({ u0: u * cw, u1: s.L, o: 0, up: 0 });
+    const raw = s.at;
+    s.raw = raw;
+    s.at = (x, o = 0) => { const g = s.segs.find((q) => x < q.u1 - 1e-4) || s.segs[s.segs.length - 1]; return raw(x, o + g.o); };
+  });
   out.floors = floors;
   out.fh = h.H / floors;
   out.main = best;
   return (h.sides = out);
 }
 const wall = (b, a, q, lo, hi, c, k = 1) => b.quad([a[0], lo, a[1]], [q[0], lo, q[1]], [q[0], hi, q[1]], [a[0], hi, a[1]], c, k);
-// брусок на стене: от u0 до u1 вдоль, от o0 до o1 наружу
+// брусок на стене: от u0 до u1 вдоль, от o0 до o1 наружу; на выступах фасада он идёт вместе со стеной
 function bar(b, S, u0, u1, lo, hi, o0, o1, c, k = 1, ends = true, under = true) {
-  const A = S.at(u0, o1), B = S.at(u1, o1), C = S.at(u1, o0), D = S.at(u0, o0);
+  if (S.raw && S.segs.length > 1) {
+    const last = S.segs.length - 1;
+    S.segs.forEach((g, i) => {
+      const a = i ? Math.max(u0, g.u0) : u0, z = i < last ? Math.min(u1, g.u1) : u1;
+      if (z - a > 1e-3) beam(b, S.raw, a, z, lo, hi, o0 + g.o, o1 + g.o, c, k, ends || g.o > 0, under);
+    });
+  } else beam(b, S.at, u0, u1, lo, hi, o0, o1, c, k, ends, under);
+}
+function beam(b, at, u0, u1, lo, hi, o0, o1, c, k, ends, under) {
+  const A = at(u0, o1), B = at(u1, o1), C = at(u1, o0), D = at(u0, o0);
   wall(b, A, B, lo, hi, c, k);
   if (ends) wall(b, D, A, lo, hi, c, k * 0.86), wall(b, B, C, lo, hi, c, k * 0.86);
   b.quad([A[0], hi, A[1]], [B[0], hi, B[1]], [C[0], hi, C[1]], [D[0], hi, D[1]], c, k * 1.05);
@@ -70,17 +108,44 @@ function roofFlat(b, h, y, c) {
 }
 const frameOf = (h) => { const c = Math.cos(h.yaw), s = Math.sin(h.yaw); return (x, y, z) => [h.bx + x * c + z * s, y, h.bz - x * s + z * c]; };
 
+// стены с окнами: нижний ярус, основная часть и выступы — своей облицовки, над выступом башенка
+function walls(b, h, s, S, y0, top, off) {
+  const f = family(h), F = FAM[f], hex = F.wall[h.id % F.wall.length], [low, acc] = LOOK[f][Math.floor(rnd(h.id, 62) * 4)], base = S.floors > 3 && rnd(h.id, 63) < 0.72 ? (S.floors > 8 ? 2 : 1) : 0;
+  const cw = s.L / s.n, raw = s.raw || s.at;
+  for (const g of s.segs) {
+    const A = raw(g.u0, g.o), B = raw(g.u1, g.o), a = off + Math.round(g.u0 / cw), z = off + Math.round(g.u1 / cw), y1 = h.y + base * S.fh, main = g.o ? acc : hex;
+    if (base) b.facade(A, B, y0, y1, low, 8 + f, a, z, (y0 - h.y) / S.fh, base);
+    b.facade(A, B, base ? y1 : y0, top, main, 8 + f, a, z, base || (y0 - h.y) / S.fh, S.floors);
+    if (!g.o) continue;
+    for (const [u, p, q] of [[g.u0, 0, g.o], [g.u1, g.o, 0]]) if (u > 0.01 && u < s.L - 0.01) { wall(b, raw(u, p), raw(u, q), y0, y1, low, 0.9); wall(b, raw(u, p), raw(u, q), base ? y1 : y0, top, main, 0.9); } else wall(b, raw(u, p), raw(u, q), y0, top, main, 0.9);
+    // крышка выступа и башенка над карнизом
+    const t = top + 0.1 + g.up, C = raw(g.u1, g.up ? -3.2 : 0), D = raw(g.u0, g.up ? -3.2 : 0);
+    if (g.up) wall(b, A, B, top, t + 0.7, main), wall(b, D, A, top, t + 0.7, main, 0.88), wall(b, B, C, top, t + 0.7, main, 0.88), wall(b, C, D, top, t + 0.7, main, 0.8);
+    b.quad([A[0], t, A[1]], [B[0], t, B[1]], [C[0], t, C[1]], [D[0], t, D[1]], 0xa7a49c);
+  }
+}
+// панҷара: восьмиконечные звёзды плиткой. m — размер звезды, метров
+const panjara = (b, s, u0, u1, lo, hi, o, m, hex) => { if (s.raw) for (const g of s.segs) { const a = Math.max(u0, g.u0), z = Math.min(u1, g.u1); if (z - a > m) b.facade(s.raw(a, o + g.o), s.raw(z, o + g.o), lo, hi, hex, 16, 0, Math.round((z - a) / m), 0, Math.max(1, Math.round((hi - lo) / m))); } else b.facade(s.at(u0, o), s.at(u1, o), lo, hi, hex, 16, 0, Math.max(1, Math.round((u1 - u0) / m)), 0, Math.max(1, Math.round((hi - lo) / m))); };
+const TILE = [0x2b7f8f, 0x2f6ea5, 0x9a4f36, 0x3d7f66];
+function ornament(b, h, s, S, k, top) {
+  const f = family(h), t = TILE[Math.floor(rnd(h.id, 64) * 4)];
+  // глухой торец панельного дома — орнамент во всю высоту, как у домов на Рӯдакӣ
+  if (f === SOVIET && k !== S.main && s.L > 8 && s.L < 17 && rnd(h.id, 65) < 0.6) { const w = 3.2; panjara(b, s, s.L / 2 - w / 2, s.L / 2 + w / 2, h.y + S.fh, top - 0.6, 0.06, 1.6, t); }
+  // фриз на парапете над карнизом
+  if ((f === CLASSIC || f === STONE_) && s.L > 6 && rnd(h.id, 66) < 0.6) panjara(b, s, 0.1, s.L - 0.1, top + 0.12, top + 0.83, 0.09, 0.71, t);
+}
+
 // ---------- дом целиком: силуэт, виден издалека ----------
 // lite — вид издалека: стены с окнами, карниз и крыша
 export function drawHouse(b, h, lite = false) {
   if (isLow(h)) return drawPrivate(b, h, lite);
   if (lite) return drawLite(b, h);
-  const f = family(h), F = FAM[f], S = sides(h), hex = F.wall[h.id % F.wall.length], y0 = h.low - 1.5, top = h.y + h.H, off = 1 + (h.id % 61), big = h.w * h.d > 260, near = S.main;
-  const shopAll = f !== SOVIET && big && rnd(h.id, 5) < 0.75, trim = F.trim;
+  const f = family(h), F = FAM[f], S = sides(h), hex = F.wall[h.id % F.wall.length], y0 = h.low - 1.5, top = h.y + h.H, off = 1 + (h.id % 61), near = S.main;
+  const trim = F.trim;
   S.forEach((s, k) => {
     const { L, n } = s, face = k === near || L > 14;
     // стена с окнами: координаты в окнах и этажах, поэтому на стене всегда целое их число
-    if (n) b.facade(s.a, s.q, y0, top, hex, 8 + f, off, off + n, (y0 - h.y) / S.fh, S.floors);
+    if (n) walls(b, h, s, S, y0, top, off), ornament(b, h, s, S, k, top);
     else wall(b, s.a, s.q, y0, top, hex, 0.96);
     // цоколь
     bar(b, s, -0.06, L + 0.06, y0, h.y + (f === CLASSIC ? 1 : 0.6), 0, 0.14, f === GLASS ? DARK : 0xa89f90, 1, false, false);
@@ -127,7 +192,7 @@ export function drawHouse(b, h, lite = false) {
       if (k === near) for (let c = 2; c < n; c += 6) entrance(b, h, s, c * cw + cw * 0.5, 0x6a4a34, 1.4);
     }
     // первый этаж: витрины, входы, навесы
-    if (shopAll && n > 2 && L > 9 && (k === near || rnd(h.id, k + 20) < 0.4)) shops(b, h, s, f);
+    if (s.shop) shops(b, h, s, f);
     else if (k === near && f !== SOVIET && f !== BRICK && !(f === CLASSIC && n >= 4)) entrance(b, h, s, L / 2, 0x2c3a42, 2.6);
   });
   // крыша: парапет изнутри, надстройки, машинное отделение лифта, вентиляция
@@ -194,7 +259,6 @@ export function shopPlan(h, s) {
 }
 function shops(b, h, s, f) {
   const H = Math.min(4, h.sides.fh + 0.55), y = h.y;
-  s.shop = true;
   bar(b, s, -0.1, s.L + 0.1, y + H - 0.35, y + H, 0, 0.7, 0xdad4c7, 1, false);
   for (const p of shopPlan(h, s)) {
     const c = SHOPW[p.id % 6], w = p.u1 - p.u0;
@@ -213,9 +277,9 @@ function shops(b, h, s, f) {
 function drawLite(b, h) {
   const f = family(h), F = FAM[f], S = sides(h), hex = F.wall[h.id % F.wall.length], y0 = h.low - 1.5, top = h.y + h.H, off = 1 + (h.id % 61);
   for (const s of S) {
-    if (s.n) b.facade(s.a, s.q, y0, top, hex, 8 + f, off, off + s.n, (y0 - h.y) / S.fh, S.floors);
+    if (s.n) walls(b, h, s, S, y0, top, off), ornament(b, h, s, S, S.indexOf(s), top);
     else wall(b, s.a, s.q, y0, top, hex, 0.96);
-    wall(b, s.at(-0.3, 0.35), s.at(s.L + 0.3, 0.35), top - 0.5, top + 0.8, F.trim);
+    for (const g of s.segs) wall(b, (s.raw || s.at)(g.u0 - 0.3, 0.35 + g.o), (s.raw || s.at)(g.u1 + 0.3, 0.35 + g.o), top - 0.5, top + 0.8, F.trim);
   }
   if (f === CLASSIC && h.rect && Math.min(h.w, h.d) < 26 && Math.min(h.w, h.d) > 8) hip(b, frameOf(h), h.w / 2 + 0.7, h.d / 2 + 0.7, top + 0.6, 0x7d5344, 0.42);
   else roofFlat(b, h, top + 0.12, 0xa7a49c);

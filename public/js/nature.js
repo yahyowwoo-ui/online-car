@@ -137,6 +137,20 @@ float relief(vec2 uv, float e, vec4 ch) { return dot(texture2D(uN, uv) - texture
   vec2 g = vP.xz;
   vec3 c = diffuseColor.rgb;
   float far = smoothstep(30.0, 190.0, length(vViewPosition));
+  if (vF.y > 6.5 && k < 4.5 && vF.x < 9.0) {
+    // набережная: каменная кладка рядами вдоль русла, сверху светлый борт, у воды тёмная влажная полоса, ниже галька
+    float d = vF.x, w = max(fwidth(d), 0.02), st = texture2D(uN, g * 0.13).a, sm = texture2D(uN, g * 0.6).r;
+    vec3 wall = mix(vec3(0.27, 0.245, 0.215), vec3(0.40, 0.375, 0.335), st) * (0.82 + 0.36 * sm);
+    float row = abs(fract(d / 1.15) - 0.5) * 1.15;
+    wall *= 1.0 - 0.38 * (1.0 - smoothstep(0.03, 0.05 + w, 0.575 - row)) * (1.0 - smoothstep(0.15, 0.6, w));
+    wall *= mix(0.52, 1.0, smoothstep(3.1, 4.3, d + (st - 0.5) * 0.8));
+    vec3 bed = mix(vec3(0.20, 0.19, 0.16), vec3(0.36, 0.34, 0.29), sm) * (0.7 + 0.5 * st);
+    wall = mix(bed, wall, smoothstep(1.4, 2.4, d));
+    wall = mix(wall, vec3(0.62, 0.60, 0.55) * (0.92 + 0.16 * sm), smoothstep(7.6 - w, 7.6 + w, d));
+    float on = 1.0 - smoothstep(8.3 - w, 8.3 + w, d);
+    c = mix(c, wall, on);
+    if (on > 0.5) k = 9.0; // остальные рисунки (трава, песок) сюда не добавляем
+  }
   if (k < 0.5) glow = c * smoothstep(1.02, 1.3, max(c.r, max(c.g, c.b))) * uNight * 0.8;
   if (k < 0.5) c *= 0.93 + 0.14 * texture2D(uN, vec2(g.x + g.y, vP.y) * 0.11).a;
   else if (k < 1.5) {
@@ -607,32 +621,77 @@ void main() {
 }
 
 // ---------- вода: волны из двух бегущих карт, отражение неба, блики солнца ----------
-export function waterMaterial(PAL, sun, time) {
+// river: лента реки с атрибутом aR — глубина от берега, поглощение света в толще воды, течение вдоль русла
+export function waterMaterial(PAL, sun, time, river = false) {
   const c = (h) => new THREE.Color(h);
   const fogU = THREE.UniformsUtils.clone(THREE.UniformsLib.fog);
   return new THREE.ShaderMaterial({
     fog: true,
+    defines: river ? { RIVER: 1 } : {},
+    transparent: river,
+    depthWrite: !river,
+    side: river ? THREE.DoubleSide : THREE.FrontSide,
     uniforms: { ...fogU, uGain: { value: 1.05 }, uN: { value: noiseTexture() }, uT: time, uDeep: { value: c(PAL.waterDeep).multiplyScalar(0.55) }, uShal: { value: c(PAL.water).multiplyScalar(0.75) }, uSky: { value: c(PAL.skyMid) }, uLow: { value: c(PAL.skyLow) }, uSun: { value: sun.clone().normalize() } },
     vertexShader: `#include <fog_pars_vertex>
 varying vec3 vW;
-void main() { vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vec4 mvPosition = viewMatrix * w; gl_Position = projectionMatrix * mvPosition;
+#ifdef RIVER
+attribute vec3 aR; varying vec3 vR;
+#endif
+void main() {
+#ifdef RIVER
+  vR = aR;
+#endif
+  vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vec4 mvPosition = viewMatrix * w; gl_Position = projectionMatrix * mvPosition;
 #include <fog_vertex>
 }`,
     fragmentShader: `#include <fog_pars_fragment>
 uniform sampler2D uN; uniform float uT, uGain; uniform vec3 uDeep, uShal, uSky, uLow, uSun; varying vec3 vW;
+#ifdef RIVER
+varying vec3 vR;
+#endif
 float wave(vec2 p) { return texture2D(uN, p * 0.018 + vec2(uT * 0.011, uT * 0.004)).a + texture2D(uN, p * 0.05 - vec2(uT * 0.013, uT * 0.018)).a * 0.6 + texture2D(uN, p * 0.17 + uT * 0.02).a * 0.22; }
 void main() {
   vec3 V = normalize(cameraPosition - vW);
-  float dist = length(cameraPosition - vW), e = 0.7, h0 = wave(vW.xz), k = 1.5 / (1.0 + dist * 0.012);
-  vec3 n = normalize(vec3((h0 - wave(vW.xz + vec2(e, 0.0))) * k, e * 0.62, (h0 - wave(vW.xz + vec2(0.0, e))) * k));
+#ifdef RIVER
+  // узор едет по течению: у берега медленнее, чем на стрежне
+  float side = clamp(abs(vR.x) / vR.y, 0.0, 1.0);
+  vec2 P = vec2(vR.x, (vR.z - uT * (1.7 - side * side)) * 0.62) * 1.15;
+#else
+  vec2 P = vW.xz;
+#endif
+  float dist = length(cameraPosition - vW), e = 0.7, h0 = wave(P), k = 1.5 / (1.0 + dist * 0.012);
+#ifdef RIVER
+  k *= 0.42;
+#endif
+  vec3 n = normalize(vec3((h0 - wave(P + vec2(e, 0.0))) * k, e * 0.62, (h0 - wave(P + vec2(0.0, e))) * k));
   float f = 0.03 + 0.97 * pow(1.0 - max(dot(n, V), 0.0), 5.0);
   vec3 R = reflect(-V, n);
   vec3 sky = mix(uLow, uSky, smoothstep(0.0, 0.45, abs(R.y)));
+#ifdef RIVER
+  // глубина в метрах — тот же профиль русла, что в dushanbe.js; путь света внутри воды длиннее при взгляде вскользь
+  float bank = smoothstep(vR.y - 3.0, vR.y + 13.0, abs(vR.x)), depth = max(0.0, 6.0 * (1.0 - bank) - 4.3);
+  float way = depth / max(0.35, V.y);
+  vec3 T = exp(-vec3(1.05, 0.62, 0.52) * way);
+  float edge = 1.0 - smoothstep(vR.y - 0.6, vR.y + 2.0, abs(vR.x) + (h0 - 0.9) * 0.9);
+  // горная вода с мутью: серо-бирюзовая, яркость берём у общей воды — она уже знает время суток
+  vec3 body = mix(uShal, uDeep, 1.0 - T.g);
+  body = mix(vec3(dot(body, vec3(0.3, 0.55, 0.15))), body, 0.42) * vec3(1.05, 1.0, 0.84);
+  float a = clamp(max(1.0 - dot(T, vec3(0.3333)), f), 0.0, 1.0);
+  vec3 col = mix(body, sky, clamp(f, 0.0, 0.85));
+#else
   vec3 col = mix(mix(uDeep, uShal, smoothstep(0.75, 1.15, h0)), sky, clamp(f, 0.0, 0.85));
+#endif
   float s = max(dot(R, uSun), 0.0);
   col += vec3(1.0, 0.93, 0.78) * (pow(s, 180.0) * 1.6 + pow(s, 22.0) * 0.12);
   col += smoothstep(1.2, 1.36, h0) * 0.16;
+#ifdef RIVER
+  // тонкая светлая кромка у самого берега
+  float foam = smoothstep(0.35, 0.8, edge) * (1.0 - smoothstep(0.8, 1.0, edge)) * smoothstep(0.8, 1.15, h0);
+  col += foam * 0.22 * uLow;
+  gl_FragColor = vec4(col * uGain, max(a, foam * 0.6) * edge);
+#else
   gl_FragColor = vec4(col * uGain, 1.0);
+#endif
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
   #include <fog_fragment>

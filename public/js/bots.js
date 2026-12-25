@@ -49,6 +49,18 @@ function speedLine(track) {
   return (track.botLine = { v, off });
 }
 
+// правила «Симулятора»: настоящее сцепление шин, торможение и мощность — как у машины игрока в этом режиме (drive.js)
+const SIM = { grip: 0.7 * 9.81, brake: 8, launch: 6, power: 135, drag: 0.00036, top: 72 };
+function simLine(track) {
+  if (track.botSim) return track.botSim;
+  const N = track.N, v = track.curv.map((c) => Math.min(SIM.top, Math.sqrt((SIM.grip * track.grip) / Math.max(1e-4, Math.abs(c)))));
+  for (let k = 2 * N; k > 0; k--) {
+    const i = k % N, j = (i + 1) % N;
+    v[i] = Math.min(v[i], Math.sqrt(v[j] * v[j] + 2 * SIM.brake * track.seg));
+  }
+  return (track.botSim = v);
+}
+
 export class BotField {
   // list — боты с полем slot (место на стартовой решётке)
   constructor(track, list) {
@@ -82,6 +94,9 @@ export class BotField {
     this.t += dt;
     const all = this.cars.map((c) => ({ c, q: ((c.q % L) + L) % L, off: c.off, v: c.v }));
     let lead = -Infinity;
+    // все живые игроки едут в «Симуляторе» — боты едут по тем же правилам; хоть один в другом режиме — по обычным
+    const live = humans.filter((h) => !h.finished), sim = live.length ? live.every((h) => h.sim) : !!this.sim, speed = sim ? simLine(track) : line.v;
+    this.sim = sim;
     for (const h of humans) {
       const pr = track.project(h.p[0], h.p[2], h.hint ?? -1);
       h.hint = pr.i;
@@ -95,7 +110,7 @@ export class BotField {
       const gap = lead === -Infinity ? 0 : c.q - lead + Math.max(0, c.q / L - 1) * 22;
       // к концу гонки отпускают вперёд: каждый бот держит свой отрыв, слабые пропускают сразу
       const mood = gap > c.hold ? 1 - Math.min(0.32, (gap - c.hold) / 160) : gap < -30 ? 1 + Math.min(0.08, -gap / 1500) : 1;
-      let vmax = line.v[(i + 2) % N] * c.skill * mood * (c.b.finished ? 0.6 : 1);
+      let vmax = speed[(i + 2) % N] * c.skill * mood * (c.b.finished ? 0.6 : 1);
       let want = clamp(line.off[(i + 14) % N] + c.lane + Math.sin(this.t * 0.25 + c.phase) * 0.8, -5.8, 5.8);
       for (const o of all) {
         if (o.c === c) continue;
@@ -126,7 +141,7 @@ export class BotField {
         if (Math.abs(want) > 6.6 && Math.abs(r.off + Math.sign(d) * (r.w / 2 + 1.8)) > track.wall - 4) want = r.off;
       }
       want = clamp(want, -Math.max(6.6, track.half - 1), Math.max(6.6, track.half - 1));
-      const a = c.v < vmax ? Math.max(1, engineAccel(c.v) * 0.95 - airDrag(c.v)) : -Math.min(30, (c.v - vmax) * 6);
+      const a = c.v < vmax ? Math.max(sim ? 0.3 : 1, sim ? Math.min(SIM.launch, SIM.power / Math.max(1, c.v)) - SIM.drag * c.v * c.v : engineAccel(c.v) * 0.95 - airDrag(c.v)) : -Math.min(sim ? SIM.brake * 1.15 : 30, (c.v - vmax) * 6);
       c.brake = a < -6 ? 1 : 0;
       c.v = Math.max(0, c.v + a * dt);
       const vo = clamp((want - c.off) * 1.6, -1, 1) * Math.min(5, Math.max(this.t > 6 ? 1.5 : 0, c.v * 0.2)); // даже медленно — объезжает, а не упирается

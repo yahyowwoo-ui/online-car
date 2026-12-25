@@ -7,6 +7,12 @@
 - BLOCKED: база и Google. В Render нет `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `GOOGLE_CLIENT_ID`.
 - Главные файлы: `public/js/open.js`, `openworld.js`, `drive.js`, `car.js`, `main.js`, `houses.js`, `nature.js`, `grove.js`, `free.js`, `diag.js`, `audio.js`, `account.js`, `server.js`, `tests/physics.mjs`.
 
+## Этап 2 (25.12.2026), версия 3.0.0-alpha.2: графика
+- COMPLETED: G-01…G-08 из плана. Подробности: PERFORMANCE_REPORT.md, DAMAGE_SYSTEM_REPORT.md.
+- COMPLETED: кузова из V3-20 (джип и фургон), B-04, B-05, B-06, B-08, B-09, B-10. Частично: B-01, B-03.
+- Новые файлы: `atmo.js` (небо), `clouds.js`, `quality.js`, `damage.js`, `props.js`, `db/002_repair.sql`, `tests/quality.mjs`, `tests/repair.mjs`.
+- Перед публикацией: применить `db/002_repair.sql` к проекту `tojikiston-rp`.
+
 ## Правила
 - `main` публикует сайт сразу. Работать в `v3`, публиковать только с разрешения владельца.
 - После правок в `public/js`: `npm run build`, файл `public/dist/game.js` хранится в git.

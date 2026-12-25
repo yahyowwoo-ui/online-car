@@ -12,7 +12,7 @@ import { MOOD, setCarSky, leafCut } from './nature.js';
 import { Quality } from './quality.js';
 import { clouds } from './clouds.js';
 import { Shards, hitDents, levelOf as dentAt, withLevel, repairCost, ZONES, MAX_DENTS } from './damage.js';
-import { frameTick, diagFrame, initDiag, toggleDiag, spend } from './diag.js';
+import { frameTick, diagFrame, initDiag, toggleDiag, spend, gpuBegin, gpuEnd } from './diag.js';
 import { carContact, CAR_STATS, PLAIN, figures, chassisOf, modeOf, MODES } from './drive.js';
 import { download, plantWheels,
   createCar, modelsLoaded, animateCar, setCarDetail, makeLabel, disposeCar, CarPhysics, rideHeight, seat, flightPitch, pieceOf, PARTS, WHEEL_BIT, BOOM, MAX_SPEED, CAR_MODELS, loadModel, loadRest, onModel, hasModel,
@@ -2750,6 +2750,7 @@ function updateLocal(dt, now) {
       b: phys.braking ? 1 : 0,
       d: dmg.mask || undefined,
       k: dmg.dents || undefined,
+      y: settings.mode === 'sim' ? 1 : undefined,
       m: chase.online && chase.role === 'runner' && chase.meter > 0 ? Math.round(chase.meter * 100) / 100 : undefined,
     });
   }
@@ -3205,7 +3206,7 @@ initDiag(() => {
     [tr('Вызовов отрисовки'), drawn.calls], [tr('Треугольников'), Math.round(drawn.tris / 1000) + 'k'], [tr('Текстур'), `${R.memory.textures} · geo ${R.memory.geometries}`],
     [tr('Участков'), world.chunks ? `${world.chunks.size} · ${tr('в очереди')} ${world.pending || 0}` : '—'], [tr('Машин рядом'), [...remotes.values()].filter((r) => r.shown).length],
     ...(mem ? [[tr('Память'), Math.round(mem.usedJSHeapSize / 1048576) + ' MB']] : []), [tr('Пинг'), pingMs ? Math.round(pingMs) + ' ms' : '—'],
-    [tr('Качество'), `${qual.label} · ×${Q.scale.toFixed(2)}`], [tr('Облака'), clouds.failed ? '✕' : clouds.level], [tr('Экран'), `${s.x}×${s.y}`],
+    [tr('Качество'), `${qual.label} · ×${Q.scale.toFixed(2)}`], ...(qual.cut ? [[tr('Упрощено'), qual.why]] : []), [tr('Облака'), clouds.failed ? '✕' : clouds.level], [tr('Экран'), `${s.x}×${s.y}`],
   ];
 });
 $('diagBtn').onclick = () => (openSettings(false), toggleDiag(true));
@@ -3281,7 +3282,9 @@ function frame(at = 0) {
     (u.uCl.value = clouds.out.value), (u.uClK.value = clouds.flag.value), u.uRes.value.copy(clouds.res.value);
   }
   const t1 = performance.now();
+  gpuBegin(renderer);
   renderer.render(scene, camera);
+  gpuEnd();
   spend('draw', performance.now() - t1);
   (drawn.calls = renderer.info.render.calls), (drawn.tris = renderer.info.render.triangles);
   diagFrame(t1);

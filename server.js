@@ -698,6 +698,7 @@ function handle(p, m) {
         } else p.budget = 0; // возврат на трассу (R) в пройденный путь не идёт
       }
       p.lastAt = now;
+      p.sim = m.y === 1; // режим «Симулятор»: по нему боты выбирают правила езды
       const counted = tracks && p.racing && !p.finished && room.game === 'race';
       if (counted) trackRun(p, m.p, moved);
       // время отправки по часам сервера: по нему друзья плавно ведут машину, даже если сообщения пришли неровно
@@ -847,7 +848,7 @@ setInterval(() => {
     const list = [];
     if (room.field) {
       const dt = Math.min(0.25, (t - (room.botT || t)) / 1000);
-      if (t >= room.startAt) room.field.step(dt, joinedPlayers(room).filter((p) => p.racing && p.state && !p.away).map((p) => Object.assign(p.state, { finished: p.finished })));
+      if (t >= room.startAt) room.field.step(dt, joinedPlayers(room).filter((p) => p.racing && p.state && !p.away).map((p) => Object.assign(p.state, { finished: p.finished, sim: p.sim })));
       if (room.phase === 'race')
         for (const b of room.field.done(lapsOf(room))) {
           if (b.finished) continue; // заезд уже закончился на этом же шаге

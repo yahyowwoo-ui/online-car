@@ -7,6 +7,29 @@ const ft = new Float32Array(N); // мс между кадрами
 let n = 0, last = 0, panel = null, text = null, cv = null, shownAt = 0, recAt = 0, recFrom = 0, done = '';
 const spent = { phys: 0, draw: 0, phys0: 0, draw0: 0 };
 
+// Время видеокарты: асинхронный таймер, ответ приходит через несколько кадров, поэтому игра его не ждёт.
+// Меряем, только пока панель открыта; где браузер таймер не даёт — честно пишем «нет данных».
+const gpu = { gl: null, ext: undefined, q: [], on: null, ms: null };
+export function gpuBegin(renderer) {
+  if (!diagOpen()) return;
+  const gl = renderer.getContext();
+  if (gpu.gl !== gl || gpu.ext === undefined) Object.assign(gpu, { gl, ext: gl.getExtension('EXT_disjoint_timer_query_webgl2'), q: [], on: null, ms: null });
+  if (!gpu.ext || gl.isContextLost()) return;
+  while (gpu.q.length && gl.getQueryParameter(gpu.q[0], gl.QUERY_RESULT_AVAILABLE)) {
+    const q = gpu.q.shift(), v = gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6;
+    if (!gl.getParameter(gpu.ext.GPU_DISJOINT_EXT)) gpu.ms = gpu.ms === null ? v : gpu.ms * 0.9 + v * 0.1;
+    gl.deleteQuery(q);
+  }
+  if (gpu.q.length > 8) return;
+  gpu.on = gl.createQuery();
+  gl.beginQuery(gpu.ext.TIME_ELAPSED_EXT, gpu.on);
+}
+export function gpuEnd() {
+  if (!gpu.on) return;
+  gpu.gl.endQuery(gpu.ext.TIME_ELAPSED_EXT);
+  gpu.q.push(gpu.on);
+  gpu.on = null;
+}
 export const diagOpen = () => !!panel && !panel.hidden;
 // время куска кадра: mark('phys', () => …) не нужен — передаём готовые миллисекунды
 export function spend(kind, ms) { spent[kind] = spent[kind] * 0.95 + ms * 0.05; }
@@ -21,7 +44,7 @@ export function stats(count) {
   const k = Math.min(count, n, N);
   if (k < 10) return null;
   const a = Array.from({ length: k }, (_, i) => ft[(n - 1 - i) % N]).sort((p, q) => q - p), sum = a.reduce((s, v) => s + v, 0), worst = a.slice(0, Math.max(1, Math.round(k / 100)));
-  return { frames: k, avg: (k * 1000) / sum, low: (worst.length * 1000) / worst.reduce((s, v) => s + v, 0), p95: a[Math.floor(k * 0.05)], max: a[0], long: a.filter((v) => v > 33.4).length, sec: sum / 1000 };
+  return { frames: k, avg: (k * 1000) / sum, low: (worst.length * 1000) / worst.reduce((s, v) => s + v, 0), mid: a[Math.floor(k * 0.5)], p95: a[Math.floor(k * 0.05)], p99: a[Math.floor(k * 0.01)], over50: a.filter((v) => v > 50).length, over100: a.filter((v) => v > 100).length, max: a[0], long: a.filter((v) => v > 33.4).length, sec: sum / 1000 };
 }
 let info = () => [];
 let server = null;
@@ -37,7 +60,8 @@ async function askServer() {
 const base = () => (!server ? '…' : server.lost ? tr('нет связи') : !server.accounts.configured ? tr('не настроена') : server.accounts.database ? tr('отвечает') : tr('не отвечает'));
 function lines() {
   const s = stats(600), f = (v, d = 0) => (v === undefined || v === null ? '—' : v.toFixed(d)), rows = [];
-  if (s) rows.push([tr('Среднее'), f(s.avg) + ' FPS'], [tr('Худший 1 %'), f(s.low) + ' FPS'], [tr('Время кадра'), `${f(1000 / s.avg, 1)} · p95 ${f(s.p95, 1)} · max ${f(s.max)} ms`]);
+  if (s) rows.push([tr('Среднее'), f(s.avg) + ' FPS'], [tr('Худший 1 %'), f(s.low) + ' FPS'], [tr('Время кадра'), `${f(s.mid, 1)} · p95 ${f(s.p95, 1)} · p99 ${f(s.p99, 1)} · max ${f(s.max)} ms`], [tr('Длинные кадры'), `>50 ms: ${s.over50} · >100 ms: ${s.over100}`]);
+  rows.push([tr('Видеокарта'), gpu.ms === null ? tr('нет данных') : f(gpu.ms, 1) + ' ms']);
   rows.push([tr('Физика'), f(spent.phys, 2) + ' ms'], [tr('Отрисовка'), f(spent.draw, 2) + ' ms'], ...info(), [tr('База данных'), base()]);
   if (server && !server.lost) rows.push(['Google', server.accounts.google ? tr('отвечает') : tr('не настроена')], [tr('Версия'), `${server.version}${server.build ? ' · ' + server.build : ''}`]);
   if (done) rows.push(['30 s', done]);

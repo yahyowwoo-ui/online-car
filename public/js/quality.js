@@ -60,6 +60,8 @@ export class Quality {
     this.onChange(this.now());
   }
   get name() { return this.safe ? 'min' : this.pick === 'auto' ? this.base : this.pick; }
+  // что уже убрано и почему — для диагностики
+  get why() { return CUTS.slice(0, this.cut).map((c) => c[0]).join(', ') + (this.tried ? ` (${this.tried.ms.toFixed(0)} ms)` : ''); }
   // готовый набор чисел с учётом того, что уже убрано
   now() {
     const q = { scale: 1, ...LEVELS[this.name] };

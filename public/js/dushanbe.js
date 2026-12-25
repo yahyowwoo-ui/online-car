@@ -43,7 +43,7 @@ function build(D) {
     return lerp(lerp(G[j * n + i], G[j * n + i + 1], a), lerp(G[(j + 1) * n + i], G[(j + 1) * n + i + 1], a), b);
   };
   // ---------- покрытие и русло ----------
-  const cover = new Uint8Array(W * W), deep = new Float32Array(W * W), cell = (v) => Math.round((v + HALF) / CELL);
+  const cover = new Uint8Array(W * W), deep = new Float32Array(W * W), shore = new Float32Array(W * W).fill(40), cell = (v) => Math.round((v + HALF) / CELL);
   const fill = (p, k) => {
     const xs = p.map((q) => q[0]), zs = p.map((q) => q[1]);
     for (let j = Math.max(0, cell(Math.min(...zs))); j <= Math.min(W - 1, cell(Math.max(...zs))); j++)
@@ -60,6 +60,7 @@ function build(D) {
         for (let i = Math.max(0, cell(Math.min(ax, bx) - R)); i <= Math.min(W - 1, cell(Math.max(ax, bx) + R)); i++) {
           const x = i * CELL - HALF, z = j * CELL - HALF, t = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (z - az) * (bz - az)) / (L * L))), d = Math.hypot(x - ax - (bx - ax) * t, z - az - (bz - az) * t), k = 1 - smoothstep(r.w / 2 - 3, r.w / 2 + 13, d), o = j * W + i;
           if (k > deep[o]) deep[o] = k;
+          if (d - r.w / 2 < shore[o]) shore[o] = d - r.w / 2; // сколько метров от кромки русла — по этому числу шейдер рисует ровную набережную
           if (d < r.w / 2 + 4) cover[o] = COVER.river;
         }
     }
@@ -84,7 +85,7 @@ function build(D) {
     id: 'dushanbe', name: tr('Душанбе'), city: true, data: D, sea: false, gap: 12, passes: 420,
     y: D.y ? unpack(D.y) : null, lift: new Set(D.lift || []),
     nodes: D.nodes, roads: D.roads.map((r) => ({ ...r, loop: !!r.loop, one: !!r.one })),
-    base, over: ground, under: (x, z) => sample(deep, x, z) > 0.25, coverAt, rivers, lakes, parks, at, district,
+    base, over: ground, under: (x, z) => sample(deep, x, z) > 0.25, coverAt, shoreAt: (x, z) => (Math.max(Math.abs(x), Math.abs(z)) > HALF - CELL ? 40 : sample(shore, x, z)), rivers, lakes, parks, at, district,
     ring: { ...D.ring, low: low - 12 },
     pads: [], garages: [], events: null, stats: {},
     surface: (x, z) => (coverAt(x, z) === COVER.town ? 'road' : 'grass'),

@@ -31,7 +31,7 @@ export class Net {
     const t = Date.now(), p = this.me;
     const dt = Math.min(0.25, (t - (this.botT || t)) / 1000);
     this.botT = t;
-    if (t >= this.startAt) this.field.step(dt, p.state ? [Object.assign(p.state, { finished: p.finished })] : []);
+    if (t >= this.startAt) this.field.step(dt, p.state ? [Object.assign(p.state, { finished: p.finished, sim: p.state.y === 1 })] : []);
     if (this.phase === 'race')
       for (const b of this.field.done(this.laps)) {
         Object.assign(b, { finished: true, place: ++this.order, time: t - this.startAt });

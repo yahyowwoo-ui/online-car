@@ -48,6 +48,7 @@ export class OpenWorld {
     this.group.add(this.skyMesh);
     // море до горизонта, а в городе — река и озёра
     const w = new Builder(), y = SEA - 0.05;
+    this.sunDir = sunDir;
     if (track.def.city) this.cityWater(w);
     else for (let i = -8; i < 8; i++) for (let j = 0; j < 9; j++) {
       const x0 = i * 420, z0 = 820 + j * 330;
@@ -55,6 +56,7 @@ export class OpenWorld {
     }
     this.water = w.mesh(waterMaterial(PAL, sunDir, this.time));
     this.water.renderOrder = -5;
+    if (this.river) this.river.material.uniforms = this.water.material.uniforms; // небо и солнце у реки те же, что у озёр
     this.group.add(this.water);
     this.lampMat = new THREE.MeshBasicMaterial({ map: glowTexture(), color: 0xffd9a0, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: true, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 });
     this.bulbMat = new THREE.PointsMaterial({ map: glowTexture(), color: 0xffe2b0, size: 3.4, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
@@ -251,7 +253,7 @@ export class OpenWorld {
   soilColor(x, z, y, flat) {
     if (this.track.def.city) {
       const k = this.track.def.coverAt(x, z), q = noise(x * 0.021 + 3, z * 0.021);
-      return k === COVER.river ? (q > 0.5 ? PAL.rock : PAL.rockDark) : k === COVER.park ? (q > 0.5 ? PAL.grass : PAL.grassDark) : q > 0.66 ? PAL.grass : q > 0.5 ? PAL.grassDry : TOWN;
+      return k === COVER.park ? (q > 0.5 ? PAL.grass : PAL.grassDark) : q > 0.66 ? PAL.grass : q > 0.5 ? PAL.grassDry : TOWN;
     }
     const n = noise(x * 0.021 + 3, z * 0.021), canyon = x < -860 && z < 430 && z > -620;
     if (y < SEA + 2.4 || (z > 975 && flat > 0.7)) return PAL.sand;
@@ -303,6 +305,17 @@ export class OpenWorld {
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     geo.setAttribute('aKind', new THREE.Uint8BufferAttribute(kin, 1));
+    if (T.def.shoreAt) {
+      // участок у реки: расстояние до русла в каждой вершине; 7 — метка «это берег»
+      const F = new Float32Array((pos.length / 3) * 2);
+      let near = false;
+      for (let q = 0, o = 0; q < pos.length; q += 3, o += 2) {
+        const d = T.def.shoreAt(pos[q], pos[q + 2]);
+        if (d < 16) near = true;
+        (F[o] = d), (F[o + 1] = 7);
+      }
+      if (near) geo.setAttribute('aF', new THREE.BufferAttribute(F, 2));
+    }
     geo.computeBoundingSphere();
     const land = new THREE.Mesh(geo, this.mat);
     land.matrixAutoUpdate = false;
@@ -642,15 +655,37 @@ export class OpenWorld {
   // ---------- Душанбе: вода, флаг, горы ----------
   cityWater(w) {
     const T = this.track, D = T.def;
-    for (const r of D.rivers)
+    // Река — одна гладкая лента вдоль русла: соседние куски делят общие точки, поэтому нет ни щелей, ни двойного слоя.
+    // aR = (расстояние от оси, полуширина, путь по течению): по ним шейдер считает глубину, прозрачность у берега и движение воды.
+    const pos = [], riv = [], idx = [];
+    for (const r of D.rivers) {
+      const P = [];
       for (let q = 0; q < r.p.length - 1; q++) {
-        const [ax, az] = r.p[q], [bx, bz] = r.p[q + 1], L = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.ceil(L / 40)), sx = (-(bz - az) / L) * (r.w / 2 + 7), sz = ((bx - ax) / L) * (r.w / 2 + 7);
-        for (let k = 0; k < n; k++) {
-          const p = (u) => { const x = mix(ax, bx, u), z = mix(az, bz, u); return [x, D.over(x, z) - 4.3, z]; }, a = p(k / n), c = p((k + 1.06) / n);
-          if (Math.max(Math.abs(a[0]), Math.abs(a[2])) > 2080) continue;
-          w.quad([a[0] - sx, a[1], a[2] - sz], [a[0] + sx, a[1], a[2] + sz], [c[0] + sx, c[1], c[2] + sz], [c[0] - sx, c[1], c[2] - sz], PAL.water);
-        }
+        const [ax, az] = r.p[q], [bx, bz] = r.p[q + 1], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 20));
+        for (let k = 0; k < n; k++) P.push([mix(ax, bx, k / n), mix(az, bz, k / n)]);
       }
+      P.push(r.p[r.p.length - 1]);
+      const h = r.w / 2, off = [-h - 2.2, -h + 1, -h * 0.5, 0, h * 0.5, h - 1, h + 2.2];
+      let s = 0, last = -1;
+      P.forEach(([x, z], q) => {
+        const a = P[Math.max(0, q - 1)], b = P[Math.min(P.length - 1, q + 1)], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / L, nz = (b[0] - a[0]) / L;
+        if (q) s += Math.hypot(x - P[q - 1][0], z - P[q - 1][1]);
+        if (Math.max(Math.abs(x), Math.abs(z)) > 2080) return void (last = -1);
+        const y = D.over(x, z) - 4.3, at = pos.length / 3;
+        for (const o of off) pos.push(x + nx * o, y, z + nz * o), riv.push(o, h, s);
+        if (last >= 0) for (let k = 0; k < off.length - 1; k++) idx.push(last + k, last + k + 1, at + k + 1, last + k, at + k + 1, at + k);
+        last = at;
+      });
+    }
+    if (idx.length) {
+      const g = new THREE.BufferGeometry(), m = waterMaterial(PAL, this.sunDir, this.time, true);
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('aR', new THREE.Float32BufferAttribute(riv, 3));
+      g.setIndex(idx);
+      this.river = new THREE.Mesh(g, m);
+      this.river.renderOrder = -4;
+      this.group.add(this.river);
+    }
     for (const l of D.lakes) {
       const v = l.p.map(([x, z]) => new THREE.Vector2(x, z));
       let y = -1e9;
